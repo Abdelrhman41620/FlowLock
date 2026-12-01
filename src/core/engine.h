@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -103,6 +104,7 @@ class Engine {
     bool throttled = false;
     bool isGame = false;
     bool allowed = false;
+    std::atomic<bool> neverNarrow{false};  // game/companion/essential/unknown/allowed: driver fast-path
     std::mutex qm;
     Limiter lim[2];  // 0 = down (inbound), 1 = up (outbound)
     bool pending = false;
@@ -123,6 +125,7 @@ class Engine {
 
   void netLoop();
   void sniffLoop();
+  void resolveLoop();
   void lightLoop();
   void flowLoop();
   void pumpLoop();
@@ -131,9 +134,11 @@ class Engine {
   void handlePacket(char* data, unsigned len, void* addr);
   void countPacket(char* data, unsigned len, void* addr);
   void sendPacket(const char* data, unsigned len, void* addr);
-  bool openIntercept();
-  void closeIntercept();
-  bool openSniffLocked();  // tapMu_ held
+  void queueResolve(uint32_t pid);
+  void ensureNetwork(bool want, const std::string& portsKey, const std::string& incF,
+                     const std::string& excF);
+  void swapSniff(const std::string& filter);        // tapMu_ held
+  void openInterceptLocked(const std::string& filter);  // tapMu_ held
   std::shared_ptr<Proc> getProc(uint32_t pid);
   uint32_t lookupPid(uint8_t proto, uint16_t lport, uint16_t rport);
   void refreshFallback();
@@ -148,7 +153,12 @@ class Engine {
   std::thread netThread_, sniffThread_;
   std::mutex tapMu_;
   std::mutex resMu_;
-  std::unordered_set<uint32_t> resolveQueue_;  // pids controlLoop must identify
+  std::condition_variable resCv_;
+  std::deque<uint32_t> resolveQueue_;  // pids the resolver thread must identify
+  std::atomic<bool> dirtyTick_{false};  // resolver finished: controlLoop wakes early
+  std::string activePortsKey_;          // protected-ports set installed in the driver filters
+  std::chrono::steady_clock::time_point lastFilterChange_{};
+  std::chrono::steady_clock::time_point lastWantAt_{};
   bool light_ = false;
   std::thread lightThread_;
   std::unique_ptr<LightRules> lightRules_;

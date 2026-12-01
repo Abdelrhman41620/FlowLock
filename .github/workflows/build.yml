@@ -519,9 +519,12 @@ jobs:
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 6
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
-            Write-Host "TEST after-game-exit engaged=$($st.gameMode) detected='$($st.detectedGame)' interceptOn=$($st.interceptOn) (idle again: must flip back to False)"
+            Write-Host "TEST after-game-exit engaged=$($st.gameMode) detected='$($st.detectedGame)' interceptOn=$($st.interceptOn) (may still be True: close is hysteretic, 15s)"
             $t0 = Get-Date; $r3 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\g4.bin -TimeoutSec 60; $r3 = "ok" } catch { $r3 = "fail" }
             Write-Host "TEST after-exit download=$r3 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
+            Start-Sleep -Seconds 16
+            $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+            Write-Host "TEST idle-again interceptOn=$($st.interceptOn) sniffOn=$($st.sniffOn) (hysteresis elapsed: intercept must be False, tap True)"
           } finally {
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue

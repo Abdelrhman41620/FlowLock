@@ -53,7 +53,7 @@ target_link_options(FlowLock PRIVATE
   "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
   $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF /MAP:FlowLock.map>)
 target_link_libraries(FlowLock PRIVATE imgui ${WD_DIR}/x64/WinDivert.lib
-  d3d11 dxgi dwmapi iphlpapi ws2_32 shell32 user32 gdi32 ole32 oleaut32 advapi32 shlwapi)
+  d3d11 dxgi dwmapi iphlpapi ws2_32 shell32 user32 gdi32 ole32 oleaut32 advapi32 shlwapi winmm)
 
 add_custom_command(TARGET FlowLock POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
