@@ -156,6 +156,11 @@ bool LightRules::addBlock(const std::string& path, std::string& err) {
     err = "firewall not open";
     return false;
   }
+  // The firewall API rejects over-long paths and a few characters outright.
+  if (path.size() > 250 || path.find('|') != std::string::npos) {
+    err = "Windows Firewall cannot take a rule for " + ExeNameOf(path) + " (path not accepted)";
+    return false;
+  }
   INetFwRule* r = nullptr;
   HRESULT hr = CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule),
                                 (void**)&r);
