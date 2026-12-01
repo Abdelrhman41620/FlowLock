@@ -495,8 +495,15 @@ jobs:
           $url = "https://speed.cloudflare.com/__down?bytes=50000000"
           $fake = Join-Path $env:TEMP "VALORANT-Win64-Shipping.exe"
           Copy-Item "$env:WINDIR\System32\curl.exe" $fake -Force
-          $app = $null
+          # A same-named keepalive must RUN for the whole leg: game mode ends
+          # itself when the game it was entered for is no longer running.
+          $keepExe = Join-Path $env:TEMP "keepalive\VALORANT-Win64-Shipping.exe"
+          New-Item -ItemType Directory -Force (Split-Path $keepExe) | Out-Null
+          Copy-Item "$env:WINDIR\System32\PING.EXE" $keepExe -Force
+          $app = $null; $game = $null
           try {
+            $game = Start-Process $keepExe -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
+            Start-Sleep -Seconds 2
             $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray","--engage=valorant-win64-shipping.exe" -PassThru
             Start-Sleep -Seconds 7
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
@@ -517,6 +524,7 @@ jobs:
             Write-Host "TEST gm game-not-blocked=$($bn -notmatch 'valorant') system-not-blocked=$($bn -notmatch 'svchost|msmpeng|lsass') unknown-not-blocked=$($bn -notmatch 'unknown')"
           } finally {
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
             Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
           }
       - name: Throttle test (real traffic through WinDivert)
