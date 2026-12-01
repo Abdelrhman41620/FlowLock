@@ -733,16 +733,13 @@ void UiRuntime::drawAbout() {
   ImVec2 p = ImGui::GetCursorScreenPos();
   float s = 108 * scale_;
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s), ImGui::ColorConvertFloat4ToU32(t.cardHi), 26 * scale_);
-  ImU32 ac = ImGui::ColorConvertFloat4ToU32(t.accent);
-  ImU32 bgc = ImGui::ColorConvertFloat4ToU32(t.cardHi);
-  float cx = p.x + s * 0.5f;
-  float bw = s * 0.46f, bh = s * 0.33f, by = p.y + s * 0.52f;
-  dl->AddRectFilled(ImVec2(cx - bw / 2, by), ImVec2(cx + bw / 2, by + bh), ac, 9 * scale_);
-  dl->PathArcTo(ImVec2(cx, by), s * 0.16f, 3.14159265f, 6.28318531f, 40);
-  dl->PathStroke(ac, 0, s * 0.052f);
-  dl->AddCircleFilled(ImVec2(cx, by + bh * 0.40f), s * 0.032f, bgc);
-  dl->AddRectFilled(ImVec2(cx - s * 0.012f, by + bh * 0.40f), ImVec2(cx + s * 0.012f, by + bh * 0.78f), bgc, s * 0.012f);
+  dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s), IM_COL32(17, 17, 20, 255), 26 * scale_);
+  ImVec2 c(p.x + s * 0.5f, p.y + s * 0.5f);
+  dl->AddCircleFilled(c, s * 0.33f, IM_COL32(255, 140, 50, 255), 48);
+  ImVec2 bolt[6] = {{c.x + s * 0.05f, c.y - s * 0.24f}, {c.x - s * 0.15f, c.y + s * 0.03f},
+                    {c.x - s * 0.01f, c.y + s * 0.03f}, {c.x - s * 0.06f, c.y + s * 0.24f},
+                    {c.x + s * 0.15f, c.y - s * 0.05f}, {c.x + s * 0.01f, c.y - s * 0.05f}};
+  dl->AddConvexPolyFilled(bolt, 6, IM_COL32(17, 17, 20, 255));
   ImGui::Dummy(ImVec2(s, s));
   ImGui::SameLine(0, 24 * scale_);
   ImGui::BeginGroup();

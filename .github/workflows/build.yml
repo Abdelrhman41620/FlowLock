@@ -99,18 +99,23 @@ jobs:
           $dir = Join-Path $env:APPDATA "FlowLock"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
-          @{ games=@("valorant-win64-shipping.exe"); allow=@("pwsh.exe","powershell.exe","runner.worker.exe","runner.listener.exe","node.exe"); strictCut=$true; overlay=$true; gameMode=$true; theme=0; lang=0 } | ConvertTo-Json | Set-Content (Join-Path $dir "config.json")
+          $json = '{"games":["valorant-win64-shipping.exe"],"allow":["pwsh.exe","powershell.exe","runner.worker.exe","runner.listener.exe","node.exe"],"strictCut":true,"overlay":true,"gameMode":true,"theme":0,"lang":0}'
+          $json | Set-Content (Join-Path $dir "config.json")
+          Write-Host "TEST config = $json"
           New-Item -ItemType Directory -Force dist/shots | Out-Null
           $url = "https://speed.cloudflare.com/__down?bytes=2000000"
           $fake = Join-Path $env:TEMP "VALORANT-Win64-Shipping.exe"
-          Copy-Item "$env:SystemRoot\System32\notepad.exe" $fake -Force
+          Copy-Item (Join-Path $PSHOME "pwsh.exe") $fake -Force
           $game = $null; $app = $null
           try {
-            $game = Start-Process $fake -PassThru
+            $game = Start-Process $fake -ArgumentList "-NoProfile","-Command","Start-Sleep 900" -PassThru
+            Start-Sleep -Seconds 2
+            Write-Host "TEST fake game pid=$($game.Id) alive=$(-not $game.HasExited) name=$($game.ProcessName)"
             $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
             Start-Sleep -Seconds 9
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
-            Write-Host "TEST detected=$($st.detectedGame) engaged=$($st.gameMode) overlay=$($st.overlayVisible) engineOk=$($st.engineOk)"
+            Write-Host "TEST detected=$($st.detectedGame) engaged=$($st.gameMode) overlayVisible=$($st.overlayVisible) engineOk=$($st.engineOk) cfgOverlay=$($st.overlay)"
+            Get-Content (Join-Path $dir "status.json") -Raw | Write-Host
             $t0 = Get-Date; $r1 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\g1.bin -TimeoutSec 60; $r1 = "ok" } catch { $r1 = "fail" }
             Write-Host "TEST before-press download=$r1 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
             $h = [FL.W]::FindWindow("FlowLockGameButton", $null)
