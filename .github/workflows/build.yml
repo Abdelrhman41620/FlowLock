@@ -24,6 +24,22 @@ jobs:
           Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
           Copy-Item LICENSE, README.md dist/FlowLock/
           Get-ChildItem dist/FlowLock
+      - name: Connection Doctor tests (no driver)
+        shell: pwsh
+        timeout-minutes: 4
+        continue-on-error: true
+        run: |
+          $d = Join-Path $env:APPDATA "FlowLock"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--selftest-doctor" -PassThru -Wait
+          Write-Host "TEST doctor selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $d "doctor-selftest.txt") | ForEach-Object { Write-Host "TEST doctor $_" }
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--doctor-run=12" -PassThru -Wait
+          Write-Host "TEST doctor run exit=$($p.ExitCode)"
+          $j = Get-Content (Join-Path $d "doctor-result.json") -Raw | ConvertFrom-Json
+          Write-Host "TEST doctor result adapter=$($j.adapter) wifi=$($j.wifi) gateway=$($j.haveGateway) verdict=$($j.verdict)"
+          foreach ($k in @("router","cloudflare","google")) { $x = $j.$k; Write-Host "TEST doctor $k addr=$($x.addr) sent=$($x.sent) lost=$($x.lost) avg=$($x.avgMs)" }
+          $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
+          Write-Host "TEST doctor driver-service-present-after-run = $($null -ne $drv)"
       - name: Screenshot tour
         shell: pwsh
         timeout-minutes: 6
@@ -31,14 +47,15 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("settings-eye",3,0,0),@("about-eye",4,0,0),
-                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("settings-ar",3,0,1),@("about-ar",4,0,1),
-                    @("apps-light",0,1,0),@("about-light",4,1,0),@("apps-nebula",0,4,0),
+          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("settings-eye",4,0,0),@("features-eye",5,0,0),@("about-eye",6,0,0),
+                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("doctor-ar",3,0,1),@("settings-ar",4,0,1),@("features-ar",5,0,1),@("about-ar",6,0,1),
+                    @("apps-light",0,1,0),@("about-light",6,1,0),@("apps-nebula",0,4,0),
                     @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0))
           foreach ($t in $tour) {
-            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }
+            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "doctor-*") { $extra = " --autodoctor=12 --no-driver" }
             $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3])$extra" -PassThru
-            Start-Sleep -Seconds 5
+            $wait = 5; if ($t[0] -like "doctor-*") { $wait = 22 }
+            Start-Sleep -Seconds $wait
             $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             $g = [System.Drawing.Graphics]::FromImage($bmp)

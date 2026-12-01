@@ -4,6 +4,7 @@
 #include <windows.h>
 #include "config.h"
 #include "core/engine.h"
+#include "core/doctor.h"
 
 struct AppState {
   Config* cfg = nullptr;
@@ -11,6 +12,8 @@ struct AppState {
   bool engineOk = false;
   std::string engineErr;
   int startTab = 0;
+  bool driverOff = false;   // user chose to run without the driver
+  int autoDoctor = 0;       // seconds; >0 starts a test at launch (CI screenshots)
 };
 
 void SetAutostart(bool on);
@@ -38,6 +41,8 @@ class UiRuntime {
   void drawApps();
   void drawGame();
   void drawPing();
+  void drawDoctor();
+  void drawFeatures();
   void drawSettings();
   void drawAbout();
   bool createDevice();
@@ -55,6 +60,7 @@ class UiRuntime {
   bool minimized_ = false;
   float scale_ = 1.0f;
   int tab_ = 0;
+  Doctor doctor_;
   int appliedTheme_ = -1;
   int appliedLang_ = -1;
   double lastRows_ = -1;

@@ -7,6 +7,7 @@
 #include <string>
 #include "config.h"
 #include "core/engine.h"
+#include "core/doctor.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/i18n.h"
@@ -182,11 +183,77 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   return DefWindowProcW(h, m, w, l);
 }
+static std::filesystem::path DataDir() {
+  PWSTR p = nullptr;
+  std::filesystem::path dir = L".";
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) {
+    dir = std::filesystem::path(p) / L"FlowLock";
+    CoTaskMemFree(p);
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  return dir;
+}
+
+static DoctorTarget MkT(int sent, int lost, double avg, double jit, double mx) {
+  DoctorTarget t;
+  t.sent = sent; t.lost = lost; t.avg = avg; t.jitter = jit; t.maxMs = mx;
+  return t;
+}
+
+// CI check of the verdict logic: synthetic measurements in, expected verdict out.
+static int SelfTestDoctor() {
+  struct C { const char* name; DoctorInput in; Verdict want; };
+  auto mk = [](bool gwOk, bool wifi, DoctorTarget gw, DoctorTarget a, DoctorTarget b) {
+    DoctorInput i; i.haveGateway = gwOk; i.wifi = wifi; i.gw = gw; i.net[0] = a; i.net[1] = b; return i;
+  };
+  DoctorTarget clean = MkT(90, 0, 4, 1, 9), cleanNet = MkT(90, 0, 25, 3, 40);
+  DoctorTarget lossy = MkT(90, 6, 30, 8, 90), lossyGw = MkT(90, 5, 6, 3, 30);
+  DoctorTarget dead = MkT(90, 90, 0, 0, 0);
+  C cases[] = {
+    {"healthy", mk(true, false, clean, cleanNet, cleanNet), Verdict::Healthy},
+    {"too-short", mk(true, false, MkT(5, 0, 4, 1, 9), MkT(5, 0, 25, 3, 40), MkT(5, 0, 25, 3, 40)), Verdict::TooShort},
+    {"router-or-isp", mk(true, false, clean, lossy, lossy), Verdict::RouterOrIsp},
+    {"one-route", mk(true, false, clean, lossy, cleanNet), Verdict::OneRoute},
+    {"wifi-local", mk(true, true, lossyGw, lossy, lossy), Verdict::LocalWifi},
+    {"wired-local", mk(true, false, lossyGw, cleanNet, cleanNet), Verdict::LocalWired},
+    {"no-replies", mk(true, false, clean, dead, dead), Verdict::NoReplies},
+    {"spikes", mk(true, false, clean, MkT(90, 0, 30, 35, 200), cleanNet), Verdict::Spikes},
+    {"no-gateway-healthy", mk(false, false, MkT(), cleanNet, cleanNet), Verdict::Healthy},
+    {"no-gateway-router-or-isp", mk(false, false, MkT(), lossy, lossy), Verdict::RouterOrIsp},
+  };
+  int fails = 0;
+  std::ofstream f(DataDir() / L"doctor-selftest.txt", std::ios::trunc);
+  for (auto& c : cases) {
+    Verdict got = Judge(c.in);
+    bool ok = got == c.want;
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << c.name << " want=" << VerdictKey(c.want) << " got=" << VerdictKey(got) << "\n";
+  }
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
+static int RunDoctorHeadless(int seconds) {
+  Doctor d;
+  d.start(seconds);
+  while (d.running()) Sleep(200);
+  DoctorSnapshot s = d.snapshot();
+  std::ofstream f(DataDir() / L"doctor-result.json", std::ios::trunc);
+  f << DoctorJson(s);
+  return 0;
+}
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_inst = inst;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  {
+    std::wstring c0 = cmdLine ? cmdLine : L"";
+    if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
+    size_t dp = c0.find(L"--doctor-run=");
+    if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
+  }
   HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\FlowLockSingleInstance");
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND other = FindWindowW(L"FlowLockTrayWnd", nullptr);
@@ -208,12 +275,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (th >= 0) g_cfg.theme = th;
     if (lg >= 0) g_cfg.lang = lg;
     if (c.find(L"--osd") != std::wstring::npos) g_cfg.osd = true;
+    g_state.autoDoctor = num(L"--autodoctor=", 0);
+    if (c.find(L"--no-driver") != std::wstring::npos) g_cfg.noDriver = true;
   }
   Engine engine(g_cfg);
   g_eng = &engine;
   g_state.cfg = &g_cfg;
   g_state.eng = &engine;
-  g_state.engineOk = engine.start(g_state.engineErr);
+  g_state.driverOff = g_cfg.noDriver;
+  g_state.engineOk = g_state.driverOff ? false : engine.start(g_state.engineErr);
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);

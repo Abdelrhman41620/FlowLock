@@ -214,6 +214,7 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   ImGui_ImplDX11_Init((ID3D11Device*)dev_, (ID3D11DeviceContext*)ctx_);
   appliedTheme_ = -1;
   tab_ = st->startTab;
+  if (st->autoDoctor > 0) doctor_.start(st->autoDoctor);
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   UpdateWindow(hwnd_);
   SetForegroundWindow(hwnd_);
@@ -297,7 +298,9 @@ void UiRuntime::draw() {
     case 0: drawApps(); break;
     case 1: drawGame(); break;
     case 2: drawPing(); break;
-    case 3: drawSettings(); break;
+    case 3: drawDoctor(); break;
+    case 4: drawSettings(); break;
+    case 5: drawFeatures(); break;
     default: drawAbout(); break;
   }
   ImGui::EndChild();
@@ -323,7 +326,8 @@ void UiRuntime::drawHeader() {
   // status pill
   const char* msg;
   ImVec4 col = Mix(t.card, t.good, 0.25f);
-  if (!st_->engineOk) { msg = Tr("engine_off", lang); col = Mix(t.card, t.danger, 0.35f); }
+  if (st_->driverOff) { msg = Tr("drv_off", lang); col = Mix(t.card, t.accent2, 0.3f); }
+  else if (!st_->engineOk) { msg = Tr("engine_off", lang); col = Mix(t.card, t.danger, 0.35f); }
   else if (st_->eng->panic()) { msg = Tr("panic_on", lang); col = Mix(t.card, t.danger, 0.35f); }
   else if (st_->eng->engaged()) { msg = Tr("game_on", lang); col = Mix(t.card, t.good, 0.35f); }
   else if (!st_->eng->detectedGame().empty()) { msg = Tr("game_detected", lang); col = Mix(t.card, t.accent, 0.3f); }
@@ -343,8 +347,8 @@ void UiRuntime::drawHeader() {
   ImGui::PopStyleColor();
 
   ImGui::Dummy(ImVec2(0, 4));
-  const char* keys[5] = {"apps", "game", "ping", "settings", "about"};
-  for (int i = 0; i < 5; i++) {
+  const char* keys[7] = {"apps", "game", "ping", "doctor", "settings", "features", "about"};
+  for (int i = 0; i < 7; i++) {
     if (i) ImGui::SameLine();
     bool sel = tab_ == i;
     ImGui::PushStyleColor(ImGuiCol_Button, sel ? Mix(t.cardHi, t.accent, 0.35f) : t.card);
@@ -369,7 +373,11 @@ void UiRuntime::drawApps() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
-  if (!st_->engineOk) {
+  if (st_->driverOff) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextWrapped("%s", Tr("drv_off_note", lang));
+    ImGui::PopStyleColor();
+  } else if (!st_->engineOk) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
     ImGui::TextWrapped("%s", Tr("eng_err", lang));
     ImGui::PopStyleColor();
@@ -665,6 +673,174 @@ void UiRuntime::drawPing() {
   }
 }
 
+void UiRuntime::drawDoctor() {
+  Config& cfg = *st_->cfg;
+  int lang, theme;
+  bool pg;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+    pg = cfg.pingGuard;
+  }
+  const Theme& t = GetTheme(theme);
+  DoctorSnapshot s = doctor_.snapshot();
+  const DoctorInput& in = s.in;
+  bool hasData = s.running || s.done;
+
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("doc_intro", lang));
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 4));
+  if (s.running) {
+    if (ImGui::Button(Lbl("doc_stop", lang, "docstop").c_str())) doctor_.cancel();
+    ImGui::SameLine();
+    ImGui::ProgressBar(s.progress, ImVec2(260 * scale_, 0), "");
+    ImGui::SameLine();
+    ImGui::TextUnformatted(Tr("doc_running", lang));
+  } else {
+    if (ImGui::Button(Lbl(s.done ? "doc_again" : "doc_start", lang, "docgo").c_str())) doctor_.start(45);
+  }
+  ImGui::Dummy(ImVec2(0, 6));
+
+  // ---- the path: PC - (Wi-Fi or cable) - router - provider line - internet ----
+  const ImVec4 warn(0.93f, 0.70f, 0.25f, 1.f);
+  auto lossy = [](const DoctorTarget& x) { return x.sent >= 20 && x.lossPct() >= 1.5; };
+  auto silent = [](const DoctorTarget& x) { return x.sent >= 20 && x.lossPct() >= 90.0; };
+  // 0 unknown, 1 good, 2 warn, 3 bad
+  int segA = 0, segB = 0;
+  char capA[48] = "", capB[48] = "";
+  if (hasData && in.haveGateway && in.gw.sent >= 20) {
+    segA = lossy(in.gw) ? 3 : (in.gw.jitter > 12 || in.gw.maxMs > 100 ? 2 : 1);
+    std::snprintf(capA, sizeof capA, "%.1f%%  %.0f ms", in.gw.lossPct(), in.gw.avg);
+  }
+  if (hasData && in.net[0].sent >= 20 && in.net[1].sent >= 20) {
+    bool a = lossy(in.net[0]) && !silent(in.net[0]), b = lossy(in.net[1]) && !silent(in.net[1]);
+    if (silent(in.net[0]) && silent(in.net[1])) segB = 2;
+    else if (a && b) segB = 3;
+    else if (a || b) segB = 2;
+    else segB = (in.net[0].jitter > 20 || in.net[1].jitter > 20) ? 2 : 1;
+    double l = std::max(in.net[0].lossPct(), in.net[1].lossPct());
+    double ms = (in.net[0].avg + in.net[1].avg) / 2;
+    std::snprintf(capB, sizeof capB, "%.1f%%  %.0f ms", l, ms);
+  }
+  auto col = [&](int st) { return st == 1 ? t.good : st == 2 ? warn : st == 3 ? t.danger : t.dim; };
+  {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float W = ImGui::GetContentRegionAvail().x;
+    float H = 112 * scale_;
+    dl->AddRectFilled(p, ImVec2(p.x + W, p.y + H), ImGui::ColorConvertFloat4ToU32(t.card), 14 * scale_);
+    const int N = 4;
+    float pad = 70 * scale_;
+    float x[N];
+    for (int i = 0; i < N; i++) {
+      float f = (float)i / (N - 1);
+      x[i] = p.x + pad + (W - 2 * pad) * (lang == 1 ? 1.f - f : f);
+    }
+    float cy = p.y + 38 * scale_;
+    float r = 17 * scale_;
+    // segments: 0-1 (PC to router), 1-2 and 2-3 (router, provider line, internet)
+    int segs[3] = {segA, segB, segB};
+    for (int i = 0; i < 3; i++)
+      dl->AddLine(ImVec2(x[i], cy), ImVec2(x[i + 1], cy), ImGui::ColorConvertFloat4ToU32(col(segs[i])), 5 * scale_);
+    const char* nameKeys[N] = {"doc_n_pc", "doc_n_router", "doc_n_isp", "doc_n_net"};
+    int nodeSt[N] = {hasData ? 1 : 0, segA == 0 ? 0 : (segA == 3 ? 3 : 1), segB, segB};
+    // The router node reflects the PC-router leg; the provider and internet nodes the outward leg.
+    nodeSt[1] = segA;
+    for (int i = 0; i < N; i++) {
+      dl->AddCircleFilled(ImVec2(x[i], cy), r, ImGui::ColorConvertFloat4ToU32(t.cardHi));
+      dl->AddCircle(ImVec2(x[i], cy), r, ImGui::ColorConvertFloat4ToU32(col(nodeSt[i])), 0, 3.5f * scale_);
+      const char* nm = Tr(nameKeys[i], lang);
+      float w = ImGui::CalcTextSize(nm).x;
+      dl->AddText(ImVec2(x[i] - w / 2, cy + r + 6 * scale_), ImGui::ColorConvertFloat4ToU32(t.text), nm);
+    }
+    const char* linkName = Tr(in.wifi ? "doc_n_wifi" : "doc_n_cable", lang);
+    float lw = ImGui::CalcTextSize(linkName).x;
+    float mx = (x[0] + x[1]) / 2;
+    dl->AddText(ImVec2(mx - lw / 2, cy - r - 18 * scale_), ImGui::ColorConvertFloat4ToU32(t.dim), hasData ? linkName : "");
+    float ay = cy + r + 6 * scale_ + ImGui::GetTextLineHeight() + 4 * scale_;
+    if (capA[0]) {
+      float w = ImGui::CalcTextSize(capA).x;
+      dl->AddText(ImVec2(mx - w / 2, cy - r - 2 * scale_ - 0), ImGui::ColorConvertFloat4ToU32(col(segA)), "");
+      dl->AddText(ImVec2(x[1] - w / 2, ay), ImGui::ColorConvertFloat4ToU32(col(segA)), capA);
+    }
+    if (capB[0]) {
+      float w = ImGui::CalcTextSize(capB).x;
+      dl->AddText(ImVec2(x[3] - w / 2, ay), ImGui::ColorConvertFloat4ToU32(col(segB)), capB);
+    }
+    ImGui::Dummy(ImVec2(W, H));
+  }
+  ImGui::Dummy(ImVec2(0, 6));
+
+  // ---- numbers ----
+  if (hasData) {
+    if (ImGui::BeginTable("##doctbl", 4, ImGuiTableFlags_SizingStretchProp)) {
+      ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthStretch, 2.4f);
+      ImGui::TableSetupColumn("b");
+      ImGui::TableSetupColumn("c");
+      ImGui::TableSetupColumn("d");
+      const DoctorTarget* rows[3] = {&in.gw, &in.net[0], &in.net[1]};
+      const char* rk[3] = {"doc_r_router", "doc_r_cf", "doc_r_g"};
+      ImGui::TableNextRow();
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(Tr("doc_col_loss", lang));
+      ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(Tr("doc_col_ping", lang));
+      ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(Tr("doc_col_jit", lang));
+      ImGui::PopStyleColor();
+      for (int i = 0; i < 3; i++) {
+        if (i == 0 && !in.haveGateway) continue;
+        const DoctorTarget& x = *rows[i];
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(Tr(rk[i], lang));
+        char b[40];
+        ImGui::TableSetColumnIndex(1);
+        bool bad = x.sent >= 20 && x.lossPct() >= 1.5;
+        ImGui::PushStyleColor(ImGuiCol_Text, bad ? t.danger : t.text);
+        std::snprintf(b, sizeof b, "%.1f%%  (%d/%d)", x.lossPct(), x.lost, x.sent);
+        ImGui::TextUnformatted(b);
+        ImGui::PopStyleColor();
+        ImGui::TableSetColumnIndex(2); std::snprintf(b, sizeof b, "%.0f ms", x.avg); ImGui::TextUnformatted(b);
+        ImGui::TableSetColumnIndex(3); std::snprintf(b, sizeof b, "%.0f ms", x.jitter); ImGui::TextUnformatted(b);
+      }
+      ImGui::EndTable();
+    }
+    ImGui::Dummy(ImVec2(0, 4));
+  }
+
+  // ---- verdict card ----
+  Verdict v = s.verdict;
+  const char* vk = VerdictKey(v);
+  ImVec4 vc = (v == Verdict::Healthy) ? t.good
+              : (v == Verdict::LocalWifi || v == Verdict::LocalWired || v == Verdict::RouterOrIsp) ? t.danger
+              : (v == Verdict::None || v == Verdict::TooShort) ? t.dim : warn;
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, Mix(t.card, vc, 0.16f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * scale_);
+  ImGui::BeginChild("##verdict", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+  std::string tk = std::string(vk) + "_t", dk = std::string(vk) + "_d";
+  ImGui::PushStyleColor(ImGuiCol_Text, vc);
+  ImGui::SetWindowFontScale(1.2f);
+  ImGui::TextWrapped("%s", Tr(tk.c_str(), lang));
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::PopStyleColor();
+  ImGui::TextWrapped("%s", Tr(dk.c_str(), lang));
+  if (s.done) {
+    ImGui::Dummy(ImVec2(0, 4));
+    const char* ctx = st_->driverOff || !st_->engineOk ? "doc_ctx_off"
+                      : (pg || st_->eng->blockedApps() + st_->eng->throttledApps() > 0) ? "doc_ctx_on" : "doc_ctx_idle";
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextWrapped("%s", Tr(ctx, lang));
+    ImGui::PopStyleColor();
+  }
+  ImGui::Dummy(ImVec2(0, 2));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("doc_footer", lang));
+  ImGui::PopStyleColor();
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+}
+
 void UiRuntime::drawSettings() {
   Config& cfg = *st_->cfg;
   std::unique_lock<std::mutex> lk(cfg.m);
@@ -672,6 +848,7 @@ void UiRuntime::drawSettings() {
   int theme = cfg.theme;
   bool auto_ = cfg.autostart;
   bool osd = cfg.osd;
+  bool noDrv = cfg.noDriver;
   lk.unlock();
   const Theme& t = GetTheme(theme);
   bool changed = false;
@@ -699,6 +876,13 @@ void UiRuntime::drawSettings() {
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(Tr("osd", lang));
+  if (Toggle("##nodrv", &noDrv, t)) changed = true;
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("nodrv", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("nodrv_hint", lang));
+  ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 10));
   bool panic = st_->eng->panic();
   if (Toggle("##panic", &panic, t)) st_->eng->setPanic(panic);
@@ -716,8 +900,45 @@ void UiRuntime::drawSettings() {
     cfg.lang = lang;
     cfg.autostart = auto_;
     cfg.osd = osd;
+    cfg.noDriver = noDrv;
     cfg.dirty = true;
   }
+}
+
+void UiRuntime::drawFeatures() {
+  Config& cfg = *st_->cfg;
+  int lang, theme;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+  }
+  const Theme& t = GetTheme(theme);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+  ImGui::SetWindowFontScale(1.3f);
+  ImGui::TextWrapped("%s", Tr("feat_head", lang));
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::PopStyleColor();
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("feat_sub", lang));
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 4));
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12 * scale_);
+  for (int i = 1; i <= 8; i++) {
+    char tk[16], dk[16], id[16];
+    std::snprintf(tk, sizeof tk, "feat_%d_t", i);
+    std::snprintf(dk, sizeof dk, "feat_%d_d", i);
+    std::snprintf(id, sizeof id, "##f%d", i);
+    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
+    ImGui::TextUnformatted(Tr(tk, lang));
+    ImGui::PopStyleColor();
+    ImGui::TextWrapped("%s", Tr(dk, lang));
+    ImGui::EndChild();
+  }
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
 }
 
 void UiRuntime::drawAbout() {
