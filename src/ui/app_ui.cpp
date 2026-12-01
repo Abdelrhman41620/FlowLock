@@ -1223,7 +1223,11 @@ void UiRuntime::drawVoiceFix() {
   ImGui::Dummy(ImVec2(0, 6));
   VfDl dl = g_vfState.load();
   if (dl == VfDl::Idle) {
-    if (ImGui::Button(Lbl("vf_install", lang, "vfinst").c_str())) g_vfState = VfDl::Confirm;
+    // The consent wording stays on the page beside the button, so the single
+    // press is informed consent (no extra confirmation screen).
+    ImGui::TextWrapped("%s", Tr("vf_consent", lang));
+    ImGui::Dummy(ImVec2(0, 6));
+    if (ImGui::Button(Lbl("vf_install", lang, "vfinst").c_str())) VfStartDownload();
     ImGui::SameLine();
     if (ImGui::SmallButton(Lbl("vf_or_page", lang, "vfpage").c_str()))
       ShellExecuteW(hwnd_, L"open", L"https://github.com/xmope/TalkU/releases", nullptr, nullptr,
@@ -1232,12 +1236,6 @@ void UiRuntime::drawVoiceFix() {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextWrapped("%s", Tr("vf_get_hint", lang));
     ImGui::PopStyleColor();
-  } else if (dl == VfDl::Confirm) {
-    ImGui::TextWrapped("%s", Tr("vf_consent", lang));
-    ImGui::Dummy(ImVec2(0, 6));
-    if (ImGui::Button(Lbl("vf_confirm", lang, "vfok").c_str())) VfStartDownload();
-    ImGui::SameLine();
-    if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel").c_str())) g_vfState = VfDl::Idle;
   } else if (dl == VfDl::Fetching || dl == VfDl::Downloading || dl == VfDl::Verifying) {
     const char* key = dl == VfDl::Fetching ? "vf_fetching" : dl == VfDl::Downloading ? "vf_downloading" : "vf_verifying";
     ImGui::TextUnformatted(Tr(key, lang));
@@ -1289,7 +1287,7 @@ void UiRuntime::drawVoiceFix() {
       ImGui::PopStyleColor();
     }
     ImGui::Dummy(ImVec2(0, 4));
-    if (ImGui::Button(Lbl("vf_retry", lang, "vfretry").c_str())) g_vfState = VfDl::Confirm;
+    if (ImGui::Button(Lbl("vf_retry", lang, "vfretry").c_str())) VfStartDownload();
     ImGui::SameLine();
     if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel2").c_str())) g_vfState = VfDl::Idle;
   }

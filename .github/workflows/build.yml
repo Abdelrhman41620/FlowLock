@@ -195,7 +195,7 @@ jobs:
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory -Force dist/shots | Out-Null
           $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("settings-eye",4,0,0),@("features-eye",5,0,0),@("about-eye",6,0,0),@("voicefix-eye",7,0,0),
-                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("doctor-ar",3,0,1),@("settings-ar",4,0,1),@("features-ar",5,0,1),@("about-ar",6,0,1),@("voicefix-ar",7,0,1),@("voicefix-confirm",7,0,0),@("voicefix-ready",7,0,0),
+                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("doctor-ar",3,0,1),@("settings-ar",4,0,1),@("features-ar",5,0,1),@("about-ar",6,0,1),@("voicefix-ar",7,0,1),@("voicefix-ready",7,0,0),
                     @("apps-light",0,1,0),@("about-light",6,1,0),@("apps-nebula",0,4,0),
                     @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1))
           foreach ($t in $tour) {
