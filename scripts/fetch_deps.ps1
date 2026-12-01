@@ -26,5 +26,5 @@ Move-Item (Join-Path $tmp "imgui-1.91.9") $im
 # nlohmann/json 3.11.3
 $nl = Join-Path $tp "nlohmann"
 New-Item -ItemType Directory -Force $nl | Out-Null
-Invoke-WebRequest "https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp" -OutFile (Join-Path $nl "json.hpp")
+Invoke-WebRequest "https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp" -OutFile (Join-Path $nl "json.hpp")
 Write-Host "Dependencies ready in $tp"
