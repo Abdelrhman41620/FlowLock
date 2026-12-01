@@ -1071,6 +1071,6 @@ void UiRuntime::drawAbout() {
   if (ImGui::Button(Lbl("support_whatsapp", lang, "wa").c_str()))
     ShellExecuteW(hwnd_, L"open", L"https://wa.me/201013881428", nullptr, nullptr, SW_SHOWNORMAL);
   ImGui::SameLine();
-  if (ImGui::Button(Lbl("support_discord", lang, "dc").c_str()))
-    ShellExecuteW(hwnd_, L"open", L"https://discord.gg/wpJt8gT3Tk", nullptr, nullptr, SW_SHOWNORMAL);
+  if (ImGui::Button(Lbl("support_email", lang, "em").c_str()))
+    ShellExecuteW(hwnd_, L"open", L"mailto:vyron.tvn@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
 }
