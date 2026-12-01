@@ -93,15 +93,17 @@ void SpeedCell(double bps, double scaleMax, const Theme& t) {
   float frac = (float)std::min(1.0, std::log10(1.0 + bps / 1024.0) / std::log10(1.0 + scaleMax / 1024.0));
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float bh = 5.f * ImGui::GetFontSize() / 17.f;
-  float y = p.y + ImGui::GetTextLineHeight() + 2.f;
+  // Text sits at the top of the cell; the live bar goes clearly below it
+  // (a 2px gap read as the bar touching the numbers).
+  float gap = 6.f * ImGui::GetFontSize() / 17.f;
+  float y = p.y + ImGui::GetTextLineHeight() + gap;
   dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + w, y + bh), ImGui::ColorConvertFloat4ToU32(t.cardHi), bh);
   if (frac > 0.005f)
     dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + std::max(bh, w * frac), y + bh),
                       ImGui::ColorConvertFloat4ToU32(Mix(t.accent, t.accent2, frac)), bh);
   ImGui::TextUnformatted(s.c_str());
-  // Reserve exactly what the bar uses: gap (2) + bar height + margin (2).
-  // The old math left the bar bleeding 1px into the next row.
-  ImGui::Dummy(ImVec2(0, bh + 4));
+  // Reserve exactly what the bar uses: gap + bar height + margin (2).
+  ImGui::Dummy(ImVec2(0, gap + bh + 2));
 }
 }  // namespace
 
@@ -341,8 +343,8 @@ void UiRuntime::drawHeader() {
   Pill(msg, col, t.text);
   // right side: totals
   char tot[96];
-  std::snprintf(tot, sizeof tot, "%s %s   %s %s", Tr("down", 0), Rate(st_->eng->totalDownBps()).c_str(),
-                Tr("up", 0), Rate(st_->eng->totalUpBps()).c_str());
+  std::snprintf(tot, sizeof tot, "%s %s   %s %s", Tr("down", lang), Rate(st_->eng->totalDownBps()).c_str(),
+                Tr("up", lang), Rate(st_->eng->totalUpBps()).c_str());
   float tw = ImGui::CalcTextSize(tot).x;
   ImGui::SameLine(ImGui::GetWindowWidth() - tw - ImGui::GetStyle().WindowPadding.x);
   ImGui::AlignTextToFramePadding();
@@ -1036,6 +1038,7 @@ void UiRuntime::drawAbout() {
   ImGui::PopStyleColor();
   ImGui::SetWindowFontScale(1.0f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextUnformatted(Tr("about_by", lang));
   ImGui::TextUnformatted(Tr("about_tag", lang));
   char ver[64];
   std::snprintf(ver, sizeof ver, "%s %s", Tr("version", lang), FLOWLOCK_VERSION);

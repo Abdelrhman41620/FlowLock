@@ -150,6 +150,7 @@ const Entry kEntries[] = {
     {"no_data", "Waiting for traffic...", "بانتظار حركة الشبكة..."},
     {"eng_err", "The network engine could not start", "تعذّر تشغيل محرك الشبكة"},
     {"about_tag", "Free network manager for gamers", "مدير شبكة مجاني للاعبين"},
+    {"about_by", "by VYRON", "من VYRON"},
     {"about_desc", "Per-app speeds, speed limits and one-click block. When a game is running, one press narrows the connection to the game and the apps you allow, and everything else waits.",
      "سرعات لكل تطبيق، حدود سرعة، وحظر بضغطة. ولما لعبة تشتغل، ضغطة واحدة تخلي النت للعبة والتطبيقات اللي بتسمح بيها بس، والباقي يستنى."},
     {"about_engine", "Engine: WinDivert 2.2.2, a separate open-source packet driver by basil00. The WinDivert driver file carries a valid digital signature, and CI prints the signer on every build. TCP/UDP shaping runs in user mode and Administrator is required. FlowLock's own exe is not code-signed, so Windows may warn the first time it runs. Light mode needs no driver.",

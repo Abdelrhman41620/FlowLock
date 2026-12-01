@@ -2,7 +2,7 @@
 ; Start Menu entry, optional desktop icon and start-with-Windows, clean uninstall.
 #define AppName "FlowLock"
 #define AppVersion "1.1.0"
-#define AppPublisher "Abdelrhman Mohamed"
+#define AppPublisher "VYRON"
 #define AppExe "FlowLock.exe"
 
 [Setup]
