@@ -14,7 +14,8 @@ jobs:
         with:
           arch: x64
       - name: Configure
-        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_BUILD=$($env:GITHUB_SHA.Substring(0,7))
+        # github.sha is substituted into the script before it runs: no shell quoting involved.
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_BUILD=${{ github.sha }}
       - name: Build
         run: cmake --build build
       - name: Package

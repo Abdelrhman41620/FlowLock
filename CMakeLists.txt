@@ -7,6 +7,7 @@ project(FlowLock VERSION 1.1.0 LANGUAGES CXX RC)
 if(NOT FLOWLOCK_BUILD)
   set(FLOWLOCK_BUILD "dev")
 endif()
+string(SUBSTRING "${FLOWLOCK_BUILD}" 0 7 FLOWLOCK_BUILD)
 file(WRITE "${CMAKE_BINARY_DIR}/flowlock_build.h" "#pragma once\n#define FLOWLOCK_BUILD \"${FLOWLOCK_BUILD}\"\n")
 
 set(CMAKE_CXX_STANDARD 20)
