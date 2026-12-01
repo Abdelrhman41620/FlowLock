@@ -47,6 +47,7 @@ class UiRuntime {
   void drawFeatures();
   void drawSettings();
   void drawAbout();
+  void drawVoiceFix();
   bool createDevice();
   void createRtv();
 

@@ -2,10 +2,12 @@
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <winreg.h>
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cwctype>
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
@@ -19,6 +21,130 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 namespace {
 UiRuntime* g_ui = nullptr;
 const wchar_t* kUiClass = L"FlowLockUiWindow";
+
+
+// ---- TalkU detection (Voice Fix tab) --------------------------------------
+// Read-only detection of an installed TalkU (the separate Egyptian voice-chat
+// tool). FlowLock never bundles, copies or tunnels anything itself: it only
+// finds the other app's exe so the user can open it from here.
+struct TalkUInfo {
+  bool installed = false;
+  std::wstring exe;      // full path to talku.exe
+  std::wstring version;  // DisplayVersion when the installer recorded one
+};
+
+static bool RegReadStrW(HKEY root, const wchar_t* sub, REGSAM sam, const wchar_t* value,
+                        std::wstring& out) {
+  HKEY k;
+  if (RegOpenKeyExW(root, sub, 0, KEY_READ | sam, &k) != ERROR_SUCCESS) return false;
+  DWORD type = 0, size = 0;
+  bool ok = false;
+  if (RegQueryValueExW(k, value, nullptr, &type, nullptr, &size) == ERROR_SUCCESS &&
+      (type == REG_SZ || type == REG_EXPAND_SZ) && size >= 2) {
+    std::wstring buf(size / 2 + 1, L'\0');
+    if (RegQueryValueExW(k, value, nullptr, &type, (LPBYTE)buf.data(), &size) == ERROR_SUCCESS) {
+      buf.resize(size / 2);
+      while (!buf.empty() && buf.back() == L'\0') buf.pop_back();
+      out = buf;
+      ok = true;
+    }
+  }
+  RegCloseKey(k);
+  return ok;
+}
+
+static bool FileExistsW(const std::wstring& p) {
+  DWORD a = GetFileAttributesW(p.c_str());
+  return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static std::wstring ToLowerW(std::wstring s) {
+  for (auto& c : s) c = (wchar_t)towlower(c);
+  return s;
+}
+
+static std::wstring CleanIconPathW(std::wstring p) {
+  if (p.size() >= 2 && p.front() == L'"') {
+    size_t q = p.find(L'"', 1);
+    if (q != std::wstring::npos) return p.substr(1, q - 1);
+  }
+  size_t comma = p.rfind(L',');
+  if (comma != std::wstring::npos && comma + 1 < p.size()) {
+    bool digits = true;
+    for (size_t i = comma + 1; i < p.size(); i++)
+      if (!iswdigit(p[i])) digits = false;
+    if (digits) p = p.substr(0, comma);
+  }
+  return p;
+}
+
+static TalkUInfo DetectTalkU() {
+  TalkUInfo info;
+  const wchar_t* kUninst = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
+  struct Root { HKEY root; REGSAM sam; };
+  const Root roots[4] = {{HKEY_CURRENT_USER, 0},
+                         {HKEY_LOCAL_MACHINE, 0},
+                         {HKEY_CURRENT_USER, KEY_WOW64_32KEY},
+                         {HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY}};
+  for (const auto& r : roots) {
+    HKEY k;
+    if (RegOpenKeyExW(r.root, kUninst, 0, KEY_READ | r.sam, &k) != ERROR_SUCCESS) continue;
+    wchar_t name[256];
+    for (DWORD idx = 0;; idx++) {
+      DWORD n = 256;
+      if (RegEnumKeyExW(k, idx, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+        break;
+      std::wstring sub = std::wstring(kUninst) + L"\\" + name;
+      std::wstring dn;
+      if (!RegReadStrW(r.root, sub.c_str(), r.sam, L"DisplayName", dn)) continue;
+      if (ToLowerW(dn).find(L"talku") == std::wstring::npos) continue;
+      std::wstring ver;
+      RegReadStrW(r.root, sub.c_str(), r.sam, L"DisplayVersion", ver);
+      std::wstring cand;
+      std::wstring icon;
+      if (RegReadStrW(r.root, sub.c_str(), r.sam, L"DisplayIcon", icon)) {
+        icon = CleanIconPathW(icon);
+        std::wstring low = ToLowerW(icon);
+        if (low.size() >= 9 && low.compare(low.size() - 9, 9, L"talku.exe") == 0)
+          cand = icon;
+        else {
+          size_t sl = icon.find_last_of(L"\\/");
+          if (sl != std::wstring::npos) cand = icon.substr(0, sl + 1) + L"talku.exe";
+        }
+      }
+      if (cand.empty() || !FileExistsW(cand)) {
+        std::wstring loc;
+        if (RegReadStrW(r.root, sub.c_str(), r.sam, L"InstallLocation", loc) && !loc.empty()) {
+          while (!loc.empty() && (loc.back() == L'\\' || loc.back() == L'/')) loc.pop_back();
+          std::wstring c2 = loc + L"\\talku.exe";
+          if (FileExistsW(c2)) cand = c2;
+        }
+      }
+      if (!cand.empty() && FileExistsW(cand)) {
+        info.installed = true;
+        info.exe = cand;
+        info.version = ver;
+        RegCloseKey(k);
+        return info;
+      }
+    }
+    RegCloseKey(k);
+  }
+  // Fallback: common install folders (per-user and per-machine).
+  wchar_t lad[MAX_PATH] = {0}, pf[MAX_PATH] = {0};
+  GetEnvironmentVariableW(L"LOCALAPPDATA", lad, MAX_PATH);
+  GetEnvironmentVariableW(L"ProgramFiles", pf, MAX_PATH);
+  const std::wstring cands[3] = {std::wstring(lad) + L"\\Programs\\TalkU\\talku.exe",
+                                 std::wstring(lad) + L"\\TalkU\\talku.exe",
+                                 std::wstring(pf) + L"\\TalkU\\talku.exe"};
+  for (const auto& c : cands)
+    if (FileExistsW(c)) {
+      info.installed = true;
+      info.exe = c;
+      return info;
+    }
+  return info;
+}
 
 LRESULT CALLBACK UiProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (ImGui_ImplWin32_WndProcHandler(h, m, w, l)) return true;
@@ -324,7 +450,8 @@ void UiRuntime::draw() {
     case 3: drawDoctor(); break;
     case 4: drawSettings(); break;
     case 5: drawFeatures(); break;
-    default: drawAbout(); break;
+    case 6: drawAbout(); break;
+    default: drawVoiceFix(); break;
   }
   // Bottom padding: the last element must never sit clipped at the panel edge.
   ImGui::Dummy(ImVec2(0, 24 * scale_));
@@ -374,8 +501,8 @@ void UiRuntime::drawHeader() {
   Pill(ub, Mix(t.card, t.accent2, 0.22f), t.text);
 
   ImGui::Dummy(ImVec2(0, 4));
-  const char* keys[7] = {"apps", "game", "ping", "doctor", "settings", "features", "about"};
-  for (int i = 0; i < 7; i++) {
+  const char* keys[8] = {"apps", "game", "ping", "doctor", "settings", "features", "about", "voicefix"};
+  for (int i = 0; i < 8; i++) {
     if (i) ImGui::SameLine();
     bool sel = tab_ == i;
     ImGui::PushStyleColor(ImGuiCol_Button, sel ? Mix(t.cardHi, t.accent, 0.35f) : t.card);
@@ -1101,4 +1228,58 @@ void UiRuntime::drawAbout() {
   ImGui::SameLine();
   if (ImGui::Button(Lbl("support_email", lang, "em").c_str()))
     ShellExecuteW(hwnd_, L"open", L"mailto:vyron.tvn@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void UiRuntime::drawVoiceFix() {
+  Config& cfg = *st_->cfg;
+  int lang, theme;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+  }
+  const Theme& t = GetTheme(theme);
+  static TalkUInfo tu;
+  static double lastScan = -100.0;
+  double now = ImGui::GetTime();
+  if (now - lastScan > 5.0) {
+    tu = DetectTalkU();
+    lastScan = now;
+  }
+
+  ImGui::Dummy(ImVec2(0, 4));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+  ImGui::SetWindowFontScale(1.3f);
+  ImGui::TextUnformatted(Tr("vf_head", lang));
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 2));
+  ImGui::TextWrapped("%s", Tr("vf_desc", lang));
+  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("vf_honest", lang));
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 12));
+  if (tu.installed) {
+    Pill(Tr("vf_found", lang), Mix(t.card, t.accent, 0.35f), t.text);
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    if (!tu.version.empty())
+      ImGui::Text("%s: %s", Tr("vf_version", lang), Narrow(tu.version).c_str());
+    ImGui::TextWrapped("%s: %s", Tr("vf_path", lang), Narrow(tu.exe).c_str());
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0, 4));
+    if (ImGui::Button(Lbl("vf_open", lang, "vfopen").c_str()))
+      ShellExecuteW(hwnd_, L"open", tu.exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  } else {
+    Pill(Tr("vf_missing", lang), Mix(t.card, t.accent2, 0.25f), t.text);
+    ImGui::Dummy(ImVec2(0, 6));
+    if (ImGui::Button(Lbl("vf_get", lang, "vfget").c_str()))
+      ShellExecuteW(hwnd_, L"open", L"https://github.com/xmope/TalkU/releases", nullptr, nullptr,
+                    SW_SHOWNORMAL);
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextWrapped("%s", Tr("vf_get_hint", lang));
+    ImGui::PopStyleColor();
+  }
 }

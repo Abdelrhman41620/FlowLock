@@ -194,8 +194,8 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("settings-eye",4,0,0),@("features-eye",5,0,0),@("about-eye",6,0,0),
-                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("doctor-ar",3,0,1),@("settings-ar",4,0,1),@("features-ar",5,0,1),@("about-ar",6,0,1),
+          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("settings-eye",4,0,0),@("features-eye",5,0,0),@("about-eye",6,0,0),@("voicefix-eye",7,0,0),
+                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("doctor-ar",3,0,1),@("settings-ar",4,0,1),@("features-ar",5,0,1),@("about-ar",6,0,1),@("voicefix-ar",7,0,1),
                     @("apps-light",0,1,0),@("about-light",6,1,0),@("apps-nebula",0,4,0),
                     @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1))
           foreach ($t in $tour) {
@@ -212,6 +212,28 @@ jobs:
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
           }
+          # Voice Fix tab, TalkU-installed state: register a fake install
+          # (HKCU uninstall key + a real exe file on disk), shoot, clean up.
+          # The fake exe is never launched - detection checks existence only.
+          $fakeDir = Join-Path $env:TEMP "TalkUFake"
+          New-Item -ItemType Directory -Force $fakeDir | Out-Null
+          Copy-Item "$env:WINDIR\System32\curl.exe" (Join-Path $fakeDir "talku.exe") -Force
+          New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Force | Out-Null
+          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayName -Value "TalkU"
+          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayVersion -Value "3.0.0"
+          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayIcon -Value (Join-Path $fakeDir "talku.exe")
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=7 --theme=0 --lang=0" -PassThru
+          Start-Sleep -Seconds 5
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("dist/shots/voicefix-installed.png")
+          Write-Host "SMOKE voicefix-installed alive=$(-not $p.HasExited) (must show TalkU is installed + Open TalkU)"
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path $fakeDir -Recurse -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
           # Row-order stability: ONE app instance, two captures, a new online
           # process spawned in between. Existing rows must not move; the new
           # app appends at the bottom. Verified visually from the two shots.
