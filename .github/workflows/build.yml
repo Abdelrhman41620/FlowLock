@@ -71,11 +71,13 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "config.json") -Force
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: FlowLock-shots
           path: dist/shots
         continue-on-error: true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: FlowLock-windows-x64
           path: dist/FlowLock
