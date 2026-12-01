@@ -66,7 +66,7 @@ bool HttpGet(const wchar_t* host, const std::wstring& path, const wchar_t* heade
     return false;
   }
   HINTERNET conn = WinHttpConnect(s, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
-  HINTERNET req = conn ? WinHttpOpenRequestW(conn, L"GET", path.c_str(), nullptr,
+  HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr,
                                              WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                              WINHTTP_FLAG_SECURE)
                        : nullptr;
