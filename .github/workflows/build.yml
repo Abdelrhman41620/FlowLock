@@ -299,9 +299,15 @@ jobs:
           # button text.
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           function Invoke-DlgButton($procId, $namePart, $ctype) {
-            $hwnd = (Get-Process -Id $procId -ErrorAction SilentlyContinue).MainWindowHandle
-            if (-not $hwnd -or $hwnd -eq 0) { Write-Host "WIZARD uia no hwnd for $namePart"; return $false }
-            $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            # An elevating Inno setup re-launches itself, so the started process
+            # has no window; find the wizard window on the desktop by title.
+            $desk = [System.Windows.Automation.AutomationElement]::RootElement
+            $wcond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+            $wins = $desk.FindAll([System.Windows.Automation.TreeScope]::Children, $wcond)
+            $win = $null
+            foreach ($w in $wins) { if ($w.Current.Name -like '*FlowLock*') { $win = $w; break } }
+            if (-not $win) { Write-Host "WIZARD uia no window for $namePart"; return $false }
+            $root = $win
             $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $ctype)
             $els = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
             foreach ($e in $els) {
