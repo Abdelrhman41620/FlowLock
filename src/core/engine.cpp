@@ -76,6 +76,18 @@ static const char* kLaunchers[] = {"riotclientservices.exe", "battle.net.exe", "
                                    "epicgameslauncher.exe", "eadesktop.exe", "ubisoftconnect.exe",
                                    "galaxyclient.exe", "riot client.exe"};
 
+static bool IsLauncherName(const std::string& n) {
+  for (const char* l : kLaunchers)
+    if (n == l) return true;
+  return false;
+}
+
+static bool IsSignalExe(const std::string& n) {
+  for (const auto& s : kSignals)
+    if (n == s.exe) return true;
+  return false;
+}
+
 Engine::Engine(Config& cfg) : cfg_(cfg) {
   selfPid_ = GetCurrentProcessId();
   policy_ = std::make_shared<Policy>();
@@ -119,7 +131,7 @@ bool IsGameCompanion(const std::string& name) {
   // (Riot Vanguard) losing its connection is what took Valorant down.
   static const char* kComp[] = {
       "vgc.exe", "vgtray.exe", "riotclientservices.exe", "riotclientux.exe",
-      "riotclientuxrender.exe", "beservice.exe", "beservice_fn.exe",
+      "riotclientuxrender.exe", "riot client.exe", "beservice.exe", "beservice_fn.exe",
       "easyanticheat.exe", "easyanticheat_eos.exe", "eac_launcher.exe",
   };
   for (const char* c : kComp) {
@@ -270,7 +282,10 @@ void Engine::lightLoop() {
         std::string lp = Lower(path);
         std::string name = ExeNameFromPid(pid);
         if (name == "flowlock.exe") continue;
-        if (pol->games.count(name) && (panic_ || name == pol->engagedGame)) continue;
+        // Fail safe: nothing in the games list is ever cut. Detection can
+        // latch onto a bootstrapper (valorant.exe); the real game must keep
+        // its network even when engagement names the wrong process.
+        if (pol->games.count(name)) continue;
         if (pol->allow.count(name)) continue;
         if (!pol->engagedGame.empty() && name == pol->engagedGame) continue;
         if (IsEssentialName(name)) continue;                                     // system and security
@@ -524,7 +539,11 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   uint64_t bg = std::max<uint64_t>(pol.bgBytes, 1024);
   // Game mode: only the allowed apps and the running game keep the network.
   // Nothing here happens until the user pressed the button.
-  if (pol.engaged && !allowlisted && !protectedProc) {
+  // Fail safe: game mode never narrows a process that is itself in the games
+  // list. Detection can latch onto a launcher or bootstrapper (VALORANT.exe
+  // next to valorant-win64-shipping.exe); if engagement names the wrong one,
+  // the real game must still keep its network.
+  if (pol.engaged && !allowlisted && !protectedProc && !game) {
     if (pol.strictCut) {
       blocked = true;
     } else {
@@ -533,7 +552,7 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
       throttled = true;
     }
   }
-  if (pingActive && pol.pingGuard && !allowlisted && !blocked && !protectedProc) {
+  if (pingActive && pol.pingGuard && !allowlisted && !blocked && !protectedProc && !game) {
     down = minNZ(down, bg);
     up = minNZ(up, bg);
     throttled = true;
@@ -562,11 +581,12 @@ void Engine::controlLoop() {
       for (auto& a : cfg_.allow) pol->allow.insert(a);
       pol->gameMode = cfg_.gameMode;
       pol->strictCut = cfg_.strictCut;
-      pol->engaged = engaged_;
       {
         std::lock_guard<std::mutex> dl(detMu_);
         pol->engagedGame = engagedGame_;
       }
+      // Fail safe: engaged with no identified game narrows nothing.
+      pol->engaged = engaged_ && !pol->engagedGame.empty();
       pol->pingGuard = cfg_.pingGuard;
       pol->bgBytes = (uint64_t)std::max(1, cfg_.bgLimitKB) * 1024ull;
       pol->pingTarget = cfg_.pingTarget;
@@ -594,7 +614,15 @@ void Engine::controlLoop() {
           alive.insert(pe.th32ProcessID);
           running.insert(n);
           pidName[pe.th32ProcessID] = n;
-          if (det.empty() && pol->games.count(n)) det = n;
+          // A launcher is never the game: if one slipped into the games list,
+          // it must not win detection (engaging it would cut the real game).
+          if (pol->games.count(n) && !IsLauncherName(n)) {
+            if (det.empty()) det = n;
+            // Prefer a known game exe over a bootstrapper: VALORANT.exe runs
+            // next to valorant-win64-shipping.exe, and engaging the
+            // bootstrapper leaves the real game unnamed by the session.
+            if (IsSignalExe(n) && !IsSignalExe(det)) det = n;
+          }
           if (!launcher) {
             for (const char* l : kLaunchers)
               if (n == l) { launcher = true; break; }

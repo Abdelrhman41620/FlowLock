@@ -1041,7 +1041,7 @@ void UiRuntime::drawAbout() {
   ImGui::TextUnformatted(Tr("about_by", lang));
   ImGui::TextUnformatted(Tr("about_tag", lang));
   char ver[64];
-  std::snprintf(ver, sizeof ver, "%s %s", Tr("version", lang), FLOWLOCK_VERSION);
+  std::snprintf(ver, sizeof ver, "%s %s (%s)", Tr("version", lang), FLOWLOCK_VERSION, FLOWLOCK_BUILD);
   ImGui::TextUnformatted(ver);
   ImGui::PopStyleColor();
   ImGui::EndGroup();

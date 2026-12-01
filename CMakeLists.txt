@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(FlowLock VERSION 1.1.0 LANGUAGES CXX RC)
 
+# Short commit hash, shown on the About screen so bug reports name the build.
+if(NOT FLOWLOCK_BUILD)
+  set(FLOWLOCK_BUILD "dev")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -37,7 +42,8 @@ add_executable(FlowLock WIN32
 target_include_directories(FlowLock PRIVATE src ${CMAKE_SOURCE_DIR}/third_party ${WD_DIR}/include)
 target_compile_definitions(FlowLock PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
-  _WIN32_WINNT=0x0A00 WINVER=0x0A00 _CRT_SECURE_NO_WARNINGS)
+  _WIN32_WINNT=0x0A00 WINVER=0x0A00 _CRT_SECURE_NO_WARNINGS
+  FLOWLOCK_BUILD=\"${FLOWLOCK_BUILD}\")
 target_compile_options(FlowLock PRIVATE /W3 /permissive- /utf-8 /EHsc
   $<$<CONFIG:Release>:/O2 /GL /Gy /Gw>)
 target_link_options(FlowLock PRIVATE

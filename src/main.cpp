@@ -95,6 +95,7 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   std::filesystem::create_directories(dir, ec);
   nlohmann::json j;
   j["version"] = FLOWLOCK_VERSION;
+  j["build"] = FLOWLOCK_BUILD;
   j["engineOk"] = engineOk;
   j["detectedGame"] = eng.detectedGame();
   j["detectedForeground"] = eng.detectedForeground();
