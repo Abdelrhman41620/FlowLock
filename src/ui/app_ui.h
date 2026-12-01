@@ -10,6 +10,7 @@ struct AppState {
   Engine* eng = nullptr;
   bool engineOk = false;
   std::string engineErr;
+  int startTab = 0;
 };
 
 void SetAutostart(bool on);

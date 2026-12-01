@@ -213,6 +213,7 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   ImGui_ImplWin32_Init(hwnd_);
   ImGui_ImplDX11_Init((ID3D11Device*)dev_, (ID3D11DeviceContext*)ctx_);
   appliedTheme_ = -1;
+  tab_ = st->startTab;
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   UpdateWindow(hwnd_);
   SetForegroundWindow(hwnd_);

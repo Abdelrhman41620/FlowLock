@@ -128,6 +128,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   bool startInTray = std::wstring(cmdLine ? cmdLine : L"").find(L"--tray") != std::wstring::npos;
 
   g_cfg.load();
+  {
+    // optional preview switches used by the CI screenshot tour
+    std::wstring c = cmdLine ? cmdLine : L"";
+    auto num = [&](const wchar_t* k, int def) {
+      size_t p = c.find(k);
+      return p == std::wstring::npos ? def : _wtoi(c.c_str() + p + wcslen(k));
+    };
+    g_state.startTab = num(L"--tab=", 0);
+    int th = num(L"--theme=", -1), lg = num(L"--lang=", -1);
+    if (th >= 0) g_cfg.theme = th;
+    if (lg >= 0) g_cfg.lang = lg;
+    if (c.find(L"--osd") != std::wstring::npos) g_cfg.osd = true;
+  }
   Engine engine(g_cfg);
   g_eng = &engine;
   g_state.cfg = &g_cfg;

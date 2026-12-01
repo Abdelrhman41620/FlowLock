@@ -24,24 +24,50 @@ jobs:
           Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
           Copy-Item LICENSE, README.md dist/FlowLock/
           Get-ChildItem dist/FlowLock
-      - name: Smoke test (start, screenshot, keep alive 10s)
+      - name: Throttle test (real traffic through WinDivert)
         shell: pwsh
         continue-on-error: true
         run: |
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -PassThru
-          Start-Sleep -Seconds 10
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $bmp.Save("dist/shots/ui.png")
-          $alive = -not $p.HasExited
-          Write-Host "SMOKE alive=$alive"
-          if ($p.HasExited) { Write-Host "exit code $($p.ExitCode)" }
+          $url = "https://speed.cloudflare.com/__down?bytes=6000000"
+          $t0 = Get-Date; Invoke-WebRequest $url -OutFile $env:TEMP\a.bin -TimeoutSec 120; $base = ((Get-Date) - $t0).TotalSeconds
+          Write-Host "TEST baseline seconds=$base size=$((Get-Item $env:TEMP\a.bin).Length)"
+          $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
+          '{"rules":{"pwsh.exe":{"downKB":200,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 6
+          $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\b.bin -TimeoutSec 100 } catch { Write-Host "TEST limited download error: $_" }
+          $lim = ((Get-Date) - $t0).TotalSeconds
+          Write-Host "TEST limited seconds=$lim size=$((Get-Item $env:TEMP\b.bin -ErrorAction SilentlyContinue).Length) expected about 30s at 200KB/s"
+          '{"rules":{"pwsh.exe":{"downKB":0,"upKB":0,"block":true}}}' | Set-Content (Join-Path $dir "config.json")
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if (-not $alive) { exit 1 }
+          Start-Sleep -Seconds 2
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 6
+          $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\c.bin -TimeoutSec 15; Write-Host "TEST block: download SUCCEEDED (bad)" } catch { Write-Host "TEST block: download failed as expected after $(((Get-Date)-$t0).TotalSeconds)s" }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force
+      - name: Screenshot tour
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory -Force dist/shots | Out-Null
+          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("settings-eye",3,0,0),
+                    @("apps-ar",0,0,1),@("settings-ar",3,0,1),@("apps-light",0,1,0),@("apps-nebula",0,4,0),
+                    @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0))
+          foreach ($t in $tour) {
+            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3])$extra" -PassThru
+            Start-Sleep -Seconds 5
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("dist/shots/$($t[0]).png")
+            Write-Host "SMOKE $($t[0]) alive=$(-not $p.HasExited)"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: FlowLock-shots
