@@ -136,6 +136,10 @@ jobs:
             $ruleSeen = $false
             for ($i = 0; $i -lt 15 -and -not $ruleSeen; $i++) {
               Start-Sleep -Seconds 1
+              if ($i -eq 4 -or $i -eq 9 -or $i -eq 14) {
+                $st2 = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+                Write-Host "TEST light poll$i blocked=$($st2.lightBlocked) err='$($st2.lightError)' want=$($st2.lightWant)"
+              }
               if (netsh advfirewall firewall show rule name=all dir=out | Select-String -Pattern "fl-curl") { $ruleSeen = $true }
             }
             Write-Host "TEST light rule-for-temp-app = $ruleSeen"

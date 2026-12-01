@@ -37,6 +37,8 @@ class Engine {
   int lightBlocked() const { return lightBlocked_; }
   int lightThrottled() const { return lightThrottle_; }
   std::string lightError();
+  // Debug: the exe paths the light engine tried to block on its last apply.
+  std::string lightWantList();
 
   std::vector<ProcRow> snapshot();
   void setPanic(bool on) { panic_ = on; }
@@ -124,6 +126,7 @@ class Engine {
   std::unique_ptr<LightRules> lightRules_;
   std::atomic<int> lightBlocked_{0}, lightThrottle_{0};
   std::string lightErr_;
+  std::string lightWant_;
   std::mutex lightErrMu_;
   void* flow_ = nullptr;
   std::atomic<bool> running_{false};

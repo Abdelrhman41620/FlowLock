@@ -143,6 +143,11 @@ std::string Engine::lightError() {
   return lightErr_;
 }
 
+std::string Engine::lightWantList() {
+  std::lock_guard<std::mutex> lk(lightErrMu_);
+  return lightWant_;
+}
+
 // Light mode: turn the current policy into Windows Firewall block rules and
 // Windows QoS upload limits. No packet ever passes through FlowLock here.
 void Engine::lightLoop() {
@@ -216,6 +221,14 @@ void Engine::lightLoop() {
         if (lp.find("\\programdata\\microsoft\\") != std::string::npos) continue;  // Defender and friends
         if (pol->strictCut || panic_) wantBlock.insert(lp);
         else wantUp[lp] = (long long)std::max<uint64_t>(pol->bgBytes, 1024) * 8;
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lk(lightErrMu_);
+      lightWant_.clear();
+      for (const auto& p : wantBlock) {
+        if (!lightWant_.empty()) lightWant_ += "; ";
+        lightWant_ += p;
       }
     }
     lightRules_->setBlocked(wantBlock, err);

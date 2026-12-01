@@ -111,6 +111,7 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["lightBlocked"] = eng.lightBlocked();
   j["lightThrottled"] = eng.lightThrottled();
   j["lightError"] = eng.lightError();
+  j["lightWant"] = eng.lightWantList();
   j["pid"] = (int)GetCurrentProcessId();
   {
     std::lock_guard<std::mutex> lk(cfg.m);
