@@ -195,7 +195,7 @@ static std::filesystem::path DataDir() {
   return dir;
 }
 
-static DoctorTarget MkT(int sent, int lost, double avg, double jit, double mx) {
+static DoctorTarget MkT(int sent = 0, int lost = 0, double avg = 0, double jit = 0, double mx = 0) {
   DoctorTarget t;
   t.sent = sent; t.lost = lost; t.avg = avg; t.jitter = jit; t.maxMs = mx;
   return t;
