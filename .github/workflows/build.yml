@@ -84,9 +84,11 @@ jobs:
           $json | Set-Content (Join-Path $dir "config.json")
           Write-Host "TEST light config = $json"
           New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $url = "https://speed.cloudflare.com/__down?bytes=2000000"
+          $url = "https://speed.cloudflare.com/__down?bytes=200000000"
           $fake = Join-Path $env:TEMP "VALORANT-Win64-Shipping.exe"
           Copy-Item "$env:WINDIR\System32\PING.EXE" $fake -Force
+          $cutter = Join-Path $env:TEMP "fl-curl.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $cutter -Force
           $game = $null; $app = $null
           try {
             $game = Start-Process $fake -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
@@ -104,7 +106,7 @@ jobs:
             Write-Host "TEST light detected=$($st.detectedGame) engineOk=$($st.engineOk) lightMode=$($st.lightMode) lightError='$($st.lightError)' overlayVisible=$($st.overlayVisible)"
             $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
             Write-Host "TEST light driver-service-present = $($null -ne $drv)"
-            $c = Start-Process curl.exe -ArgumentList "-s","-o","$env:TEMP\l1.bin","--max-time","30",$url -PassThru -Wait
+            $c = Start-Process $cutter -ArgumentList "-s","-o","$env:TEMP\l1.bin","--max-time","60",$url -PassThru -Wait
             Write-Host "TEST light before-press curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l1.bin -ErrorAction SilentlyContinue).Length)"
             $h = [FL.WL]::FindWindow("FlowLockGameButton", "FlowLock")
             $rc = New-Object FL.WL+RECT
@@ -127,15 +129,15 @@ jobs:
               Write-Host "TEST light after-post engaged=$($st.gameMode) firewallRules=$($st.lightBlocked)"
             }
             netsh advfirewall firewall show rule name=all dir=out | Select-String -Pattern "FlowLock" | Select-Object -First 6 | ForEach-Object { Write-Host "TEST light fw: $($_.Line.Trim())" }
-            $c = Start-Process curl.exe -ArgumentList "-s","-o","$env:TEMP\l2.bin","--max-time","20",$url -PassThru -Wait
-            Write-Host "TEST light blocked-app curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l2.bin -ErrorAction SilentlyContinue).Length)"
+            $c = Start-Process $cutter -ArgumentList "-s","-o","$env:TEMP\l2.bin","--max-time","40",$url -PassThru -Wait
+            Write-Host "TEST light blocked-app curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l2.bin -ErrorAction SilentlyContinue).Length) (cut mid-download proves the block)"
             $t0 = Get-Date; $r2 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\l3.bin -TimeoutSec 60; $r2 = "ok" } catch { $r2 = "fail" }
             Write-Host "TEST light allowed-app download=$r2 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 8
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
             Write-Host "TEST light after-game-exit engaged=$($st.gameMode) firewallRules=$($st.lightBlocked)"
-            $c = Start-Process curl.exe -ArgumentList "-s","-o","$env:TEMP\l4.bin","--max-time","30",$url -PassThru -Wait
+            $c = Start-Process $cutter -ArgumentList "-s","-o","$env:TEMP\l4.bin","--max-time","60",$url -PassThru -Wait
             Write-Host "TEST light after-exit curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l4.bin -ErrorAction SilentlyContinue).Length)"
           } finally {
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue

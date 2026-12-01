@@ -218,10 +218,10 @@ void Engine::lightLoop() {
         else wantUp[lp] = (long long)std::max<uint64_t>(pol->bgBytes, 1024) * 8;
       }
     }
-    rules->setBlocked(wantBlock, err);
-    rules->setThrottled(wantUp, err);
-    lightBlocked_ = (int)rules->blocked().size();
-    lightThrottle_ = (int)rules->throttled().size();
+    lightRules_->setBlocked(wantBlock, err);
+    lightRules_->setThrottled(wantUp, err);
+    lightBlocked_ = (int)lightRules_->blocked().size();
+    lightThrottle_ = (int)lightRules_->throttled().size();
     if (!err.empty()) {
       std::lock_guard<std::mutex> lk(lightErrMu_);
       lightErr_ = err;
