@@ -48,9 +48,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "{cm:AutoStartTask}"; GroupDescription: "{cm:StartupGroup}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\FlowLock\FlowLock.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\FlowLock\WinDivert.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\FlowLock\WinDivert64.sys"; DestDir: "{app}"; Flags: ignoreversion
+; restartreplace is the last resort for a file still in use: Windows replaces it
+; on the next boot instead of the setup dying on a DeleteFile code-5 dialog.
+Source: "..\dist\FlowLock\FlowLock.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
+Source: "..\dist\FlowLock\WinDivert.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace
+Source: "..\dist\FlowLock\WinDivert64.sys"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\dist\FlowLock\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\FlowLock\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -75,6 +77,39 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""FlowLock"" /F"; Flags
 Filename: "{app}\{#AppExe}"; Parameters: "--purge-rules"; Flags: runhidden waituntilterminated; RunOnceId: "FlowLockPurge"
 
 [Code]
+// Release everything a previous install can hold: a running FlowLock (tray or
+// foreground) keeps its files open, and the WinDivert kernel driver keeps
+// WinDivert64.sys locked until the service is stopped. Deleting the service
+// lets the driver unload; without this, installing over a used install failed
+// with DeleteFile code 5 (access denied) on WinDivert64.sys.
+procedure KillAppAndDriver;
+var
+  ResultCode: Integer;
+  SysPath: String;
+  I: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im FlowLock.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop WinDivert', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop WinDivert1.4', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'delete WinDivert', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'delete WinDivert1.4', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // The kernel can take a moment to unload the driver image; give the old
+  // driver file a few seconds to become deletable. If it still will not go,
+  // Inno's own extraction (restartreplace above) finishes the job on reboot.
+  SysPath := ExpandConstant('{app}\WinDivert64.sys');
+  if FileExists(SysPath) then
+    for I := 1 to 20 do begin
+      if DeleteFile(SysPath) then break;
+      Sleep(300);
+    end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    KillAppAndDriver;
+end;
+
 // Carry the installer's language choice into the app's first run: seed a
 // minimal config.json with the matching lang value before the app starts.
 // An existing config is never touched, so reinstalls keep the user's choice.
@@ -82,6 +117,8 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   Dir, Cfg, Lang: String;
 begin
+  if CurStep = ssInstall then
+    KillAppAndDriver;
   if CurStep = ssPostInstall then begin
     Dir := ExpandConstant('{userappdata}\FlowLock');
     ForceDirectories(Dir);

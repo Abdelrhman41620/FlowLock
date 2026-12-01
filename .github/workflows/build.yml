@@ -285,6 +285,17 @@ jobs:
           Write-Host "WIZARD post-install-launch running=$($null -ne $launched)"
           Write-Host "WIZARD config-seed = $(Get-Content "$env:APPDATA\FlowLock\config.json" -Raw -ErrorAction SilentlyContinue)"
           Shot "wizard-7-launched"
+          # Upgrade over a running, driver-loaded install: the user's case.
+          # The running app holds WinDivert64.sys; the installer must stop the
+          # driver and replace the file itself, silently, exit 0.
+          Write-Host "UPGRADE service-before: $((sc.exe query WinDivert) -join ' ')"
+          $u2 = Start-Process "dist\installer\FlowLock-Setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru -Wait
+          Write-Host "UPGRADE silent-reinstall exit=$($u2.ExitCode)"
+          $sysOld = (Get-FileHash 'C:\Program Files\FlowLock\WinDivert64.sys' -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+          $sysNew = (Get-FileHash 'dist\FlowLock\WinDivert64.sys' -Algorithm SHA256).Hash
+          Write-Host "UPGRADE sys-replaced=$($sysOld -eq $sysNew) exe-present=$(Test-Path 'C:\Program Files\FlowLock\FlowLock.exe')"
+          # Config from the first install must survive the upgrade.
+          Write-Host "UPGRADE config-kept = $(Get-Content "$env:APPDATA\FlowLock\config.json" -Raw -ErrorAction SilentlyContinue)"
           Stop-Process -Name FlowLock -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
           # Clean uninstall as the last leg of the same flow.
@@ -292,6 +303,8 @@ jobs:
           if (Test-Path $un) {
             $u = Start-Process $un -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru -Wait
             Write-Host "WIZARD uninstall exit=$($u.ExitCode) left=$(Test-Path 'C:\Program Files\FlowLock\FlowLock.exe') appdata-left=$(Test-Path "$env:APPDATA\FlowLock")"
+            # Full cleanup: no folder, no driver service, no startup task, no rules.
+            Write-Host "WIZARD uninstall-clean dir-gone=$(-not (Test-Path 'C:\Program Files\FlowLock')) service-gone=$($null -eq (Get-Service WinDivert -ErrorAction SilentlyContinue)) task-gone=$($null -eq (Get-ScheduledTask -TaskName FlowLock -ErrorAction SilentlyContinue)) rules-gone=$($null -eq (netsh advfirewall firewall show rule name=all | Select-String FlowLock))"
           } else { Write-Host "WIZARD uninstall SKIPPED no unins000" }
           Write-Host "WIZARD done exited=$($p.HasExited)"
           # Arabic RTL tour, full install. Keyboard mnemonics are not reliable
