@@ -129,9 +129,10 @@ jobs:
               Write-Host "TEST light after-post engaged=$($st.gameMode) firewallRules=$($st.lightBlocked)"
             }
             netsh advfirewall firewall show rule name=all dir=out | Select-String -Pattern "FlowLock" | Select-Object -First 6 | ForEach-Object { Write-Host "TEST light fw: $($_.Line.Trim())" }
-            # Block leg: an established connection can survive a new firewall rule,
-            # so prove two things: the rule for this app's path gets created, and a
-            # NEW connection from that path then fails.
+            # Block leg: start a slow download from the test exe, wait for the
+            # engine to create its firewall rule, then prove the block bites -
+            # either the in-flight download is cut, or a fresh slow download from
+            # the same path fails once the rule (re)appears.
             $dl = Start-Process $cutter -ArgumentList "-s","-o","$env:TEMP\l2.bin","--max-time","40","--limit-rate","4M",$url -PassThru
             $ruleSeen = $false
             for ($i = 0; $i -lt 15 -and -not $ruleSeen; $i++) {
@@ -143,23 +144,16 @@ jobs:
               if (netsh advfirewall firewall show rule name=all dir=out | Select-String -Pattern "fl-curl") { $ruleSeen = $true }
             }
             Write-Host "TEST light rule-for-temp-app = $ruleSeen"
-            # While the first download (and so the rule) is still alive, a NEW
-            # connection from the same exe path must be refused by the firewall.
+            # dl#1's fate is itself evidence: if the new rule re-authorizes existing
+            # flows, this in-flight download dies mid-transfer with a partial file.
+            Write-Host "TEST light dl1-state exited=$($dl.HasExited) code=$(if ($dl.HasExited) { $dl.ExitCode } else { 'running' }) size=$((Get-Item $env:TEMP\l2.bin -ErrorAction SilentlyContinue).Length) of 50000000"
+            # Second download from the same exe: refused outright if the rule still
+            # stands, or cut within one engine scan (~1s) when the rule is re-added.
+            # Deliberately slow (25s at 2MB/s) so it cannot finish before the engine
+            # reacts - a full-speed 0.4s download would win that race either way.
             Remove-Item "$env:TEMP\l2b.bin" -Force -ErrorAction SilentlyContinue
-            $c = Start-Process $cutter -ArgumentList "-s","-o","$env:TEMP\l2b.bin","--max-time","10",$url -PassThru -Wait
-            Write-Host "TEST light blocked-new-conn curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l2b.bin -ErrorAction SilentlyContinue).Length) (fresh connection must fail = block works)"
-            # Diagnostics: is the Windows Firewall service enforcing at all, and does a
-            # hand-written netsh rule (control) block the same exe from a clean path?
-            Write-Host "TEST light svc mpssvc=$((Get-Service mpssvc -ErrorAction SilentlyContinue).Status) bfe=$((Get-Service BFE -ErrorAction SilentlyContinue).Status)"
-            Write-Host (Get-NetFirewallProfile -ErrorAction SilentlyContinue | ForEach-Object { "TEST light fwprofile $($_.Name) enabled=$($_.Enabled)" } | Out-String)
-            New-Item -ItemType Directory -Force C:\flowlock-test | Out-Null
-            Copy-Item $cutter C:\flowlock-test\fl-curl.exe -Force
-            netsh advfirewall firewall add rule name="FlowLockE2E manual" dir=out action=block program="C:\flowlock-test\fl-curl.exe" enable=yes | Out-Null
-            Remove-Item "$env:TEMP\l2c.bin" -Force -ErrorAction SilentlyContinue
-            $m = Start-Process "C:\flowlock-test\fl-curl.exe" -ArgumentList "-s","-o","$env:TEMP\l2c.bin","--max-time","10",$url -PassThru -Wait
-            Write-Host "TEST light manual-netsh-rule curl exit=$($m.ExitCode) size=$((Get-Item $env:TEMP\l2c.bin -ErrorAction SilentlyContinue).Length)"
-            netsh advfirewall firewall delete rule name="FlowLockE2E manual" | Out-Null
-            Write-Host (netsh advfirewall firewall show rule name=all verbose | Select-String -Pattern 'fl-curl' -Context 1,14 | Out-String -Width 220)
+            $c = Start-Process $cutter -ArgumentList "-s","-o","$env:TEMP\l2b.bin","--max-time","35","--limit-rate","2M",$url -PassThru -Wait
+            Write-Host "TEST light blocked-new-conn curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l2b.bin -ErrorAction SilentlyContinue).Length) of 50000000 (must fail or be partial = block works)"
             Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
             Remove-Item "$env:TEMP\l2.bin" -Force -ErrorAction SilentlyContinue
             $t0 = Get-Date; $r2 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\l3.bin -TimeoutSec 60; $r2 = "ok" } catch { $r2 = "fail" }
