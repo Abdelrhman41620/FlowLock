@@ -28,6 +28,10 @@ struct ProcRow {
 // True for Windows and security-product processes that must never be blocked
 // and are hidden from the apps table by default. Name is a lowercase exe name.
 bool IsEssentialName(const std::string& name);
+// True for anti-cheat and platform-session processes a game cannot stay
+// online without (Riot Vanguard, Riot Client, BattlEye, EasyAntiCheat).
+// Game mode and panic mute never cut these. Name is a lowercase exe name.
+bool IsGameCompanion(const std::string& name);
 
 class Engine {
  public:
@@ -70,6 +74,7 @@ class Engine {
   bool running() const { return running_; }
   int blockedApps();
   int throttledApps();
+  std::vector<std::string> blockedNames();
 
  private:
   struct Pkt {

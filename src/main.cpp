@@ -103,6 +103,7 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["engagedGame"] = eng.engagedGame();
   j["blockedApps"] = eng.blockedApps();
   j["throttledApps"] = eng.throttledApps();
+  j["blockedNames"] = eng.blockedNames();
   j["pingMs"] = eng.pingMs();
   j["downBps"] = eng.totalDownBps();
   j["upBps"] = eng.totalUpBps();
@@ -314,6 +315,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   bool startInTray = std::wstring(cmdLine ? cmdLine : L"").find(L"--tray") != std::wstring::npos;
 
   g_cfg.load();
+  std::string engageArg;  // --engage=<exe>: tests force game mode on for a name
   {
     // optional preview switches used by the CI screenshot tour
     std::wstring c = cmdLine ? cmdLine : L"";
@@ -330,6 +332,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.demoDoctor = num(L"--doctor-demo=", 0);
     if (c.find(L"--no-driver") != std::wstring::npos) g_cfg.noDriver = true;
     if (c.find(L"--light") != std::wstring::npos) { g_cfg.lightMode = true; g_cfg.noDriver = false; }
+    size_t ep = c.find(L"--engage=");
+    if (ep != std::wstring::npos) {
+      std::wstring v = c.substr(ep + 9);
+      size_t sp = v.find_first_of(L" \t\"");
+      if (sp != std::wstring::npos) v = v.substr(0, sp);
+      engageArg = Lower(Narrow(v));
+    }
   }
   Engine engine(g_cfg);
   g_eng = &engine;
@@ -353,6 +362,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.engineOk = engine.startLight(g_state.engineErr);
   else
     g_state.engineOk = engine.start(g_state.engineErr);
+  if (!engageArg.empty()) engine.engage(engageArg);
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);

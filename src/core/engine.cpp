@@ -95,6 +95,9 @@ bool IsEssentialName(const std::string& name) {
       "mpdefendercoreservice.exe", "msmpsvc.exe", "mpcmdrun.exe",
       "fontdrvhost.exe", "spoolsv.exe", "dashost.exe", "wlanext.exe", "wmiprvse.exe",
       "system", "registry", "memory compression", "secure system", "idle",
+      // OpenProcess failed (protected process, e.g. anti-cheat): we cannot know
+      // what it is, so it can never be a blocking target.
+      "unknown",
       // Kaspersky
       "avp.exe", "avpui.exe", "ksde.exe", "kavfs.exe", "klswd.exe",
       // Avast / AVG
@@ -106,6 +109,21 @@ bool IsEssentialName(const std::string& name) {
   };
   for (const char* e : kEssential) {
     if (name == e) return true;
+  }
+  return false;
+}
+
+bool IsGameCompanion(const std::string& name) {
+  // What a game cannot stay online without: its anti-cheat services and its
+  // platform session. Cutting one of these kills the game itself — vgc.exe
+  // (Riot Vanguard) losing its connection is what took Valorant down.
+  static const char* kComp[] = {
+      "vgc.exe", "vgtray.exe", "riotclientservices.exe", "riotclientux.exe",
+      "riotclientuxrender.exe", "beservice.exe", "beservice_fn.exe",
+      "easyanticheat.exe", "easyanticheat_eos.exe", "eac_launcher.exe",
+  };
+  for (const char* c : kComp) {
+    if (name == c) return true;
   }
   return false;
 }
@@ -255,6 +273,8 @@ void Engine::lightLoop() {
         if (pol->games.count(name) && (panic_ || name == pol->engagedGame)) continue;
         if (pol->allow.count(name)) continue;
         if (!pol->engagedGame.empty() && name == pol->engagedGame) continue;
+        if (IsEssentialName(name)) continue;                                     // system and security
+        if (IsGameCompanion(name)) continue;                                     // anti-cheat, platform session
         if (lp.find("\\windows\\") != std::string::npos) continue;             // system components
         if (lp.find("\\programdata\\microsoft\\") != std::string::npos) continue;  // Defender and friends
         if (pol->strictCut || panic_) wantBlock.insert(lp);
@@ -487,13 +507,24 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   uint64_t up = (uint64_t)std::max(0, r.upKB) * 1024ull;
   // An explicit per-app block never applies to an essential process: the apps
   // table hides those rows and offers no toggle, and this is the second lock.
-  bool blocked = (r.block && !IsEssentialName(p.name)) || (panic_ && !game);
+  // What game mode and panic mute may never cut: essential Windows and
+  // security processes, the game's anti-cheat and platform companions, system
+  // paths, and anything we cannot identify. Anti-cheat drivers (Riot
+  // Vanguard) protect the game's own process, so its name reads "unknown"
+  // and its path is empty; cutting the unidentified cuts the game itself,
+  // which is what took the whole machine offline for the user.
+  std::string lp = Lower(p.path);
+  bool protectedProc = IsEssentialName(p.name) || IsGameCompanion(p.name) ||
+                       p.name == "unknown" || p.path.empty() ||
+                       lp.find("\\windows\\") != std::string::npos ||
+                       lp.find("\\programdata\\microsoft\\") != std::string::npos;
+  bool blocked = (r.block && !IsEssentialName(p.name)) || (panic_ && !game && !protectedProc);
   bool throttled = false;
   auto minNZ = [](uint64_t a, uint64_t b) { return a == 0 ? b : std::min(a, b); };
   uint64_t bg = std::max<uint64_t>(pol.bgBytes, 1024);
   // Game mode: only the allowed apps and the running game keep the network.
   // Nothing here happens until the user pressed the button.
-  if (pol.engaged && !allowlisted) {
+  if (pol.engaged && !allowlisted && !protectedProc) {
     if (pol.strictCut) {
       blocked = true;
     } else {
@@ -502,7 +533,7 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
       throttled = true;
     }
   }
-  if (pingActive && pol.pingGuard && !allowlisted && !blocked) {
+  if (pingActive && pol.pingGuard && !allowlisted && !blocked && !protectedProc) {
     down = minNZ(down, bg);
     up = minNZ(up, bg);
     throttled = true;
@@ -871,4 +902,12 @@ int Engine::throttledApps() {
   for (auto& kv : procs_)
     if (kv.second->throttled) n++;
   return n;
+}
+
+std::vector<std::string> Engine::blockedNames() {
+  std::vector<std::string> out;
+  std::lock_guard<std::mutex> lk(procMu_);
+  for (auto& kv : procs_)
+    if (kv.second->blocked && kv.second->name != "flowlock.exe") out.push_back(kv.second->name);
+  return out;
 }
