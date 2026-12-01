@@ -15,6 +15,7 @@ struct AppState {
   bool driverOff = false;   // user chose to run without the driver
   bool lightMode = false;   // no driver: firewall blocks and QoS upload limits
   int demoDoctor = 0;       // CI only: draw the Doctor with fixed demo numbers (scenario 1 or 2)
+  int vfPreview = 0;          // CI only: preset Voice Fix download state (2=confirm, 4=downloading, 6=ready)
   int autoDoctor = 0;       // seconds; >0 starts a test at launch (CI screenshots)
 };
 

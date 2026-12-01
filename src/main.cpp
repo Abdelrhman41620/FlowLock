@@ -12,6 +12,7 @@
 #include "core/light.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
+#include "ui/voicefix.h"
 #include "ui/i18n.h"
 #include "ui/osd.h"
 #include "ui/overlay.h"
@@ -291,6 +292,40 @@ static int RunDoctorHeadless(int seconds) {
 }
 }  // namespace
 
+// --vf-selftest: proves the Voice Fix download path end to end on CI:
+// finds the OFFICIAL TalkU release on GitHub, downloads it, and checks the
+// file against the sha256 digest GitHub publishes. Installs nothing.
+static int SelfTestVoiceFix() {
+  std::ofstream f(DataDir() / L"vf-selftest.txt", std::ios::trunc);
+  int fails = 0;
+  auto check = [&](const char* name, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
+  };
+  TalkURelease rel;
+  std::string err;
+  bool ok = FetchTalkURelease(rel, err);
+  check("vf-release", ok && !rel.tag.empty(), ok ? (rel.tag + " from official repo") : err);
+  if (ok) {
+    std::atomic<uint64_t> got{0}, total{0};
+    std::wstring out = TalkUDownloadPath();
+    bool dl = DownloadTalkU(rel, out, &got, &total, err);
+    check("vf-download", dl && got.load() > 1000000,
+          dl ? (std::to_string(got.load()) + " bytes") : err);
+    if (dl) {
+      std::string hex;
+      bool h = Sha256FileHex(out, hex, err);
+      check("vf-hash", h && hex == rel.sha256,
+            h ? (hex == rel.sha256 ? "matches GitHub's published digest" : "MISMATCH") : err);
+      DeleteFileW(out.c_str());
+    }
+  }
+  TalkUInfo tu = DetectTalkU();
+  f << "INFO vf-detect installed=" << (tu.installed ? "true" : "false") << "\n";
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_inst = inst;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -300,6 +335,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     size_t dp = c0.find(L"--doctor-run=");
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
+    if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
     if (c0.find(L"--purge-rules") != std::wstring::npos) {
       LightRules lr;
       std::string e;
@@ -333,6 +369,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c.find(L"--osd") != std::wstring::npos) g_cfg.osd = true;
     g_state.autoDoctor = num(L"--autodoctor=", 0);
     g_state.demoDoctor = num(L"--doctor-demo=", 0);
+    if (c.find(L"--vf-confirm") != std::wstring::npos) g_state.vfPreview = 2;
+    if (c.find(L"--vf-downloading") != std::wstring::npos) g_state.vfPreview = 4;
+    if (c.find(L"--vf-ready") != std::wstring::npos) g_state.vfPreview = 6;
     if (c.find(L"--no-driver") != std::wstring::npos) g_cfg.noDriver = true;
     if (c.find(L"--light") != std::wstring::npos) { g_cfg.lightMode = true; g_cfg.noDriver = false; }
     size_t ep = c.find(L"--engage=");

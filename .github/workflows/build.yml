@@ -195,11 +195,11 @@ jobs:
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory -Force dist/shots | Out-Null
           $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("settings-eye",4,0,0),@("features-eye",5,0,0),@("about-eye",6,0,0),@("voicefix-eye",7,0,0),
-                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("doctor-ar",3,0,1),@("settings-ar",4,0,1),@("features-ar",5,0,1),@("about-ar",6,0,1),@("voicefix-ar",7,0,1),
+                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("doctor-ar",3,0,1),@("settings-ar",4,0,1),@("features-ar",5,0,1),@("about-ar",6,0,1),@("voicefix-ar",7,0,1),@("voicefix-confirm",7,0,0),@("voicefix-ready",7,0,0),
                     @("apps-light",0,1,0),@("about-light",6,1,0),@("apps-nebula",0,4,0),
                     @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1))
           foreach ($t in $tour) {
-            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" }
+            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" } if ($t[0] -like "voicefix-confirm") { $extra = " --vf-confirm" }; if ($t[0] -like "voicefix-ready") { $extra = " --vf-ready" }
             $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3])$extra" -PassThru
             $wait = 5; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $wait = 22 }
             Start-Sleep -Seconds $wait
@@ -283,6 +283,14 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
           & $iscc "installer\FlowLock.iss"
           Get-ChildItem dist/installer
+      - name: Voice Fix download selftest (official TalkU release + hash verify)
+        shell: pwsh
+        timeout-minutes: 4
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vf-selftest" -PassThru -Wait
+          Write-Host "TEST vf-selftest exit=$($p.ExitCode) (0 = official release found on GitHub, downloaded, file matches the published hash; nothing installed)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\vf-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST vf $_" }
       - name: Wizard tour (screenshot the setup pages)
         shell: pwsh
         timeout-minutes: 4

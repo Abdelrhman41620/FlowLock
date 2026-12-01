@@ -8,12 +8,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cwctype>
+#include <atomic>
+#include <mutex>
+#include <thread>
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 #include "ui/arabic.h"
 #include "ui/i18n.h"
 #include "ui/theme.h"
+#include "ui/voicefix.h"
 #include "util.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -22,129 +26,6 @@ namespace {
 UiRuntime* g_ui = nullptr;
 const wchar_t* kUiClass = L"FlowLockUiWindow";
 
-
-// ---- TalkU detection (Voice Fix tab) --------------------------------------
-// Read-only detection of an installed TalkU (the separate Egyptian voice-chat
-// tool). FlowLock never bundles, copies or tunnels anything itself: it only
-// finds the other app's exe so the user can open it from here.
-struct TalkUInfo {
-  bool installed = false;
-  std::wstring exe;      // full path to talku.exe
-  std::wstring version;  // DisplayVersion when the installer recorded one
-};
-
-static bool RegReadStrW(HKEY root, const wchar_t* sub, REGSAM sam, const wchar_t* value,
-                        std::wstring& out) {
-  HKEY k;
-  if (RegOpenKeyExW(root, sub, 0, KEY_READ | sam, &k) != ERROR_SUCCESS) return false;
-  DWORD type = 0, size = 0;
-  bool ok = false;
-  if (RegQueryValueExW(k, value, nullptr, &type, nullptr, &size) == ERROR_SUCCESS &&
-      (type == REG_SZ || type == REG_EXPAND_SZ) && size >= 2) {
-    std::wstring buf(size / 2 + 1, L'\0');
-    if (RegQueryValueExW(k, value, nullptr, &type, (LPBYTE)buf.data(), &size) == ERROR_SUCCESS) {
-      buf.resize(size / 2);
-      while (!buf.empty() && buf.back() == L'\0') buf.pop_back();
-      out = buf;
-      ok = true;
-    }
-  }
-  RegCloseKey(k);
-  return ok;
-}
-
-static bool FileExistsW(const std::wstring& p) {
-  DWORD a = GetFileAttributesW(p.c_str());
-  return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
-static std::wstring ToLowerW(std::wstring s) {
-  for (auto& c : s) c = (wchar_t)towlower(c);
-  return s;
-}
-
-static std::wstring CleanIconPathW(std::wstring p) {
-  if (p.size() >= 2 && p.front() == L'"') {
-    size_t q = p.find(L'"', 1);
-    if (q != std::wstring::npos) return p.substr(1, q - 1);
-  }
-  size_t comma = p.rfind(L',');
-  if (comma != std::wstring::npos && comma + 1 < p.size()) {
-    bool digits = true;
-    for (size_t i = comma + 1; i < p.size(); i++)
-      if (!iswdigit(p[i])) digits = false;
-    if (digits) p = p.substr(0, comma);
-  }
-  return p;
-}
-
-static TalkUInfo DetectTalkU() {
-  TalkUInfo info;
-  const wchar_t* kUninst = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
-  struct Root { HKEY root; REGSAM sam; };
-  const Root roots[4] = {{HKEY_CURRENT_USER, 0},
-                         {HKEY_LOCAL_MACHINE, 0},
-                         {HKEY_CURRENT_USER, KEY_WOW64_32KEY},
-                         {HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY}};
-  for (const auto& r : roots) {
-    HKEY k;
-    if (RegOpenKeyExW(r.root, kUninst, 0, KEY_READ | r.sam, &k) != ERROR_SUCCESS) continue;
-    wchar_t name[256];
-    for (DWORD idx = 0;; idx++) {
-      DWORD n = 256;
-      if (RegEnumKeyExW(k, idx, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
-        break;
-      std::wstring sub = std::wstring(kUninst) + L"\\" + name;
-      std::wstring dn;
-      if (!RegReadStrW(r.root, sub.c_str(), r.sam, L"DisplayName", dn)) continue;
-      if (ToLowerW(dn).find(L"talku") == std::wstring::npos) continue;
-      std::wstring ver;
-      RegReadStrW(r.root, sub.c_str(), r.sam, L"DisplayVersion", ver);
-      std::wstring cand;
-      std::wstring icon;
-      if (RegReadStrW(r.root, sub.c_str(), r.sam, L"DisplayIcon", icon)) {
-        icon = CleanIconPathW(icon);
-        std::wstring low = ToLowerW(icon);
-        if (low.size() >= 9 && low.compare(low.size() - 9, 9, L"talku.exe") == 0)
-          cand = icon;
-        else {
-          size_t sl = icon.find_last_of(L"\\/");
-          if (sl != std::wstring::npos) cand = icon.substr(0, sl + 1) + L"talku.exe";
-        }
-      }
-      if (cand.empty() || !FileExistsW(cand)) {
-        std::wstring loc;
-        if (RegReadStrW(r.root, sub.c_str(), r.sam, L"InstallLocation", loc) && !loc.empty()) {
-          while (!loc.empty() && (loc.back() == L'\\' || loc.back() == L'/')) loc.pop_back();
-          std::wstring c2 = loc + L"\\talku.exe";
-          if (FileExistsW(c2)) cand = c2;
-        }
-      }
-      if (!cand.empty() && FileExistsW(cand)) {
-        info.installed = true;
-        info.exe = cand;
-        info.version = ver;
-        RegCloseKey(k);
-        return info;
-      }
-    }
-    RegCloseKey(k);
-  }
-  // Fallback: common install folders (per-user and per-machine).
-  wchar_t lad[MAX_PATH] = {0}, pf[MAX_PATH] = {0};
-  GetEnvironmentVariableW(L"LOCALAPPDATA", lad, MAX_PATH);
-  GetEnvironmentVariableW(L"ProgramFiles", pf, MAX_PATH);
-  const std::wstring cands[3] = {std::wstring(lad) + L"\\Programs\\TalkU\\talku.exe",
-                                 std::wstring(lad) + L"\\TalkU\\talku.exe",
-                                 std::wstring(pf) + L"\\TalkU\\talku.exe"};
-  for (const auto& c : cands)
-    if (FileExistsW(c)) {
-      info.installed = true;
-      info.exe = c;
-      return info;
-    }
-  return info;
-}
 
 LRESULT CALLBACK UiProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (ImGui_ImplWin32_WndProcHandler(h, m, w, l)) return true;
@@ -1230,6 +1111,57 @@ void UiRuntime::drawAbout() {
     ShellExecuteW(hwnd_, L"open", L"mailto:vyron.tvn@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+// ---- Voice Fix tab: consented download of TalkU's official installer ------
+enum class VfDl { Idle = 0, Confirm = 2, Fetching = 3, Downloading = 4, Verifying = 5, Ready = 6, Failed = 7 };
+static std::atomic<VfDl> g_vfState{VfDl::Idle};
+static std::atomic<uint64_t> g_vfGot{0}, g_vfTotal{0};
+static std::thread g_vfThread;
+static std::mutex g_vfMtx;
+static std::string g_vfErr, g_vfTag;
+static std::wstring g_vfFile;
+
+static void VfFail(const std::string& err) {
+  {
+    std::lock_guard<std::mutex> lk(g_vfMtx);
+    g_vfErr = err;
+  }
+  g_vfState = VfDl::Failed;
+}
+
+static void VfStartDownload() {
+  if (g_vfThread.joinable()) g_vfThread.join();
+  g_vfGot = 0;
+  g_vfTotal = 0;
+  g_vfState = VfDl::Fetching;
+  g_vfThread = std::thread([] {
+    TalkURelease rel;
+    std::string err;
+    if (!FetchTalkURelease(rel, err)) return VfFail(err);
+    {
+      std::lock_guard<std::mutex> lk(g_vfMtx);
+      g_vfTag = rel.tag;
+    }
+    g_vfState = VfDl::Downloading;
+    std::wstring out = TalkUDownloadPath();
+    if (!DownloadTalkU(rel, out, &g_vfGot, &g_vfTotal, err)) return VfFail(err);
+    g_vfState = VfDl::Verifying;
+    std::string hex;
+    if (!Sha256FileHex(out, hex, err)) {
+      DeleteFileW(out.c_str());
+      return VfFail(err);
+    }
+    if (hex != rel.sha256) {
+      DeleteFileW(out.c_str());
+      return VfFail("the downloaded file does not match the hash GitHub publishes - deleted it, nothing was installed");
+    }
+    {
+      std::lock_guard<std::mutex> lk(g_vfMtx);
+      g_vfFile = out;
+    }
+    g_vfState = VfDl::Ready;
+  });
+}
+
 void UiRuntime::drawVoiceFix() {
   Config& cfg = *st_->cfg;
   int lang, theme;
@@ -1239,6 +1171,19 @@ void UiRuntime::drawVoiceFix() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
+  static bool previewDone = false;
+  if (!previewDone && st_->vfPreview) {
+    previewDone = true;
+    g_vfState = (VfDl)st_->vfPreview;
+    if (st_->vfPreview == 4) {
+      g_vfTotal = 7737172;
+      g_vfGot = 2600000;
+    }
+    if (st_->vfPreview == 6) {
+      g_vfTag = "v3.0";
+      g_vfFile = TalkUDownloadPath();
+    }
+  }
   static TalkUInfo tu;
   static double lastScan = -100.0;
   double now = ImGui::GetTime();
@@ -1271,15 +1216,81 @@ void UiRuntime::drawVoiceFix() {
     ImGui::Dummy(ImVec2(0, 4));
     if (ImGui::Button(Lbl("vf_open", lang, "vfopen").c_str()))
       ShellExecuteW(hwnd_, L"open", tu.exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-  } else {
-    Pill(Tr("vf_missing", lang), Mix(t.card, t.accent2, 0.25f), t.text);
-    ImGui::Dummy(ImVec2(0, 6));
-    if (ImGui::Button(Lbl("vf_get", lang, "vfget").c_str()))
+    return;
+  }
+
+  Pill(Tr("vf_missing", lang), Mix(t.card, t.accent2, 0.25f), t.text);
+  ImGui::Dummy(ImVec2(0, 6));
+  VfDl dl = g_vfState.load();
+  if (dl == VfDl::Idle) {
+    if (ImGui::Button(Lbl("vf_install", lang, "vfinst").c_str())) g_vfState = VfDl::Confirm;
+    ImGui::SameLine();
+    if (ImGui::SmallButton(Lbl("vf_or_page", lang, "vfpage").c_str()))
       ShellExecuteW(hwnd_, L"open", L"https://github.com/xmope/TalkU/releases", nullptr, nullptr,
                     SW_SHOWNORMAL);
     ImGui::Dummy(ImVec2(0, 4));
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextWrapped("%s", Tr("vf_get_hint", lang));
     ImGui::PopStyleColor();
+  } else if (dl == VfDl::Confirm) {
+    ImGui::TextWrapped("%s", Tr("vf_consent", lang));
+    ImGui::Dummy(ImVec2(0, 6));
+    if (ImGui::Button(Lbl("vf_confirm", lang, "vfok").c_str())) VfStartDownload();
+    ImGui::SameLine();
+    if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel").c_str())) g_vfState = VfDl::Idle;
+  } else if (dl == VfDl::Fetching || dl == VfDl::Downloading || dl == VfDl::Verifying) {
+    const char* key = dl == VfDl::Fetching ? "vf_fetching" : dl == VfDl::Downloading ? "vf_downloading" : "vf_verifying";
+    ImGui::TextUnformatted(Tr(key, lang));
+    uint64_t got = g_vfGot.load(), total = g_vfTotal.load();
+    if (dl == VfDl::Downloading && total > 0) {
+      char ov[64];
+      std::snprintf(ov, sizeof ov, "%.1f / %.1f MB", got / 1048576.0, total / 1048576.0);
+      ImGui::ProgressBar((float)((double)got / (double)total), ImVec2(-1, 0), ov);
+    }
+  } else if (dl == VfDl::Ready) {
+    std::string tag;
+    {
+      std::lock_guard<std::mutex> lk(g_vfMtx);
+      tag = g_vfTag;
+    }
+    ImGui::TextWrapped("%s (%s)", Tr("vf_ready", lang), tag.c_str());
+    ImGui::Dummy(ImVec2(0, 6));
+    if (ImGui::Button(Lbl("vf_run", lang, "vfrun").c_str())) {
+      std::wstring f;
+      {
+        std::lock_guard<std::mutex> lk(g_vfMtx);
+        f = g_vfFile;
+      }
+      if (!f.empty()) ShellExecuteW(hwnd_, L"open", f.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton(Lbl("vf_cancel", lang, "vfdel").c_str())) {
+      std::wstring f;
+      {
+        std::lock_guard<std::mutex> lk(g_vfMtx);
+        f = g_vfFile;
+        g_vfFile.clear();
+      }
+      if (!f.empty()) DeleteFileW(f.c_str());
+      g_vfState = VfDl::Idle;
+    }
+  } else {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
+    ImGui::TextWrapped("%s", Tr("vf_failed", lang));
+    ImGui::PopStyleColor();
+    std::string e;
+    {
+      std::lock_guard<std::mutex> lk(g_vfMtx);
+      e = g_vfErr;
+    }
+    if (!e.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::TextWrapped("%s", e.c_str());
+      ImGui::PopStyleColor();
+    }
+    ImGui::Dummy(ImVec2(0, 4));
+    if (ImGui::Button(Lbl("vf_retry", lang, "vfretry").c_str())) g_vfState = VfDl::Confirm;
+    ImGui::SameLine();
+    if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel2").c_str())) g_vfState = VfDl::Idle;
   }
 }
