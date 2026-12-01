@@ -2,6 +2,7 @@
 #include "core/light.h"
 #include "util.h"
 #include <windows.h>
+#include <mmsystem.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
