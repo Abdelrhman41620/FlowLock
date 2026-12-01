@@ -74,6 +74,25 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""FlowLock"" /F"; Flags
 ; app does on exit.
 Filename: "{app}\{#AppExe}"; Parameters: "--purge-rules"; Flags: runhidden waituntilterminated; RunOnceId: "FlowLockPurge"
 
+[Code]
+// Carry the installer's language choice into the app's first run: seed a
+// minimal config.json with the matching lang value before the app starts.
+// An existing config is never touched, so reinstalls keep the user's choice.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Dir, Cfg, Lang: String;
+begin
+  if CurStep = ssPostInstall then begin
+    Dir := ExpandConstant('{userappdata}\FlowLock');
+    ForceDirectories(Dir);
+    Cfg := Dir + '\config.json';
+    if not FileExists(Cfg) then begin
+      if ActiveLanguage = 'ar' then Lang := '1' else Lang := '0';
+      SaveStringToFile(Cfg, '{"lang":' + Lang + '}', False);
+    end;
+  end;
+end;
+
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
 ; Settings and logs live in the user's AppData. Uninstalling now takes them too,

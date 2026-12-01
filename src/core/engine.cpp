@@ -82,6 +82,33 @@ Engine::Engine(Config& cfg) : cfg_(cfg) {
 }
 Engine::~Engine() { stop(); }
 
+bool IsEssentialName(const std::string& name) {
+  // Windows core, shell, networking and security-product processes. Blocking
+  // one of these breaks the machine's networking or its antivirus, so the
+  // table hides them by default and the engine refuses to block them.
+  static const char* kEssential[] = {
+      "svchost.exe", "lsass.exe", "csrss.exe", "smss.exe", "wininit.exe", "winlogon.exe",
+      "services.exe", "dwm.exe", "explorer.exe", "sihost.exe", "taskhostw.exe",
+      "runtimebroker.exe", "dllhost.exe", "searchhost.exe", "searchui.exe",
+      "startmenuexperiencehost.exe", "shellexperiencehost.exe", "crossdeviceservice.exe",
+      "securityhealthservice.exe", "securityhealthhost.exe", "msmpeng.exe", "nissrv.exe",
+      "fontdrvhost.exe", "spoolsv.exe", "dashost.exe", "wlanext.exe", "wmiprvse.exe",
+      "system", "registry", "memory compression", "secure system", "idle",
+      // Kaspersky
+      "avp.exe", "avpui.exe", "ksde.exe", "kavfs.exe", "klswd.exe",
+      // Avast / AVG
+      "avastsvc.exe", "avastui.exe", "avgui.exe", "avgsvc.exe",
+      // Microsoft Defender extra, Malwarebytes, McAfee, Norton, Bitdefender, ESET
+      "mbamservice.exe", "mbamtray.exe", "mcshield.exe", "mfevtps.exe", "masvc.exe",
+      "nis.exe", "nortonsecurity.exe", "bdagent.exe", "bdservicehost.exe", "ekrn.exe",
+      "egui.exe", "sophossps.exe", "sophoshealth.exe",
+  };
+  for (const char* e : kEssential) {
+    if (name == e) return true;
+  }
+  return false;
+}
+
 bool Engine::start(std::string& err) {
   HANDLE f = WinDivertOpen("true", WINDIVERT_LAYER_FLOW, -1000,
                            WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY);
@@ -203,7 +230,7 @@ void Engine::lightLoop() {
       if (it != pol->rules.end()) r = it->second;
       bool game = pol->games.count(p->name) > 0;
       std::string lp = Lower(p->path);
-      if (r.block || (panic_ && !game)) {
+      if ((r.block && !IsEssentialName(p->name)) || (panic_ && !game)) {
         wantBlock.insert(lp);
       } else if (r.upKB > 0) {
         wantUp[lp] = (long long)r.upKB * 1024 * 8;
@@ -457,7 +484,9 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   if (it != pol.rules.end()) r = it->second;
   uint64_t down = (uint64_t)std::max(0, r.downKB) * 1024ull;
   uint64_t up = (uint64_t)std::max(0, r.upKB) * 1024ull;
-  bool blocked = r.block || (panic_ && !game);
+  // An explicit per-app block never applies to an essential process: the apps
+  // table hides those rows and offers no toggle, and this is the second lock.
+  bool blocked = (r.block && !IsEssentialName(p.name)) || (panic_ && !game);
   bool throttled = false;
   auto minNZ = [](uint64_t a, uint64_t b) { return a == 0 ? b : std::min(a, b); };
   uint64_t bg = std::max<uint64_t>(pol.bgBytes, 1024);

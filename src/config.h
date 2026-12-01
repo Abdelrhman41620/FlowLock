@@ -25,6 +25,7 @@ struct Config {
   bool overlay = true;                     // show the on-screen game-mode button
   bool pingGuard = false;
   bool osd = false;
+  bool showAll = false;                    // apps table: also list Windows/security processes
   bool autostart = false;
   bool noDriver = false;                   // start without the WinDivert driver (Connection Doctor only)
   bool lightMode = false;                  // no driver: Windows Firewall blocks + QoS upload limits

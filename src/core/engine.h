@@ -25,6 +25,10 @@ struct ProcRow {
   bool allowed = false;
 };
 
+// True for Windows and security-product processes that must never be blocked
+// and are hidden from the apps table by default. Name is a lowercase exe name.
+bool IsEssentialName(const std::string& name);
+
 class Engine {
  public:
   explicit Engine(Config& cfg);

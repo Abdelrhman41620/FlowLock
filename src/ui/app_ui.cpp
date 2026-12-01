@@ -93,13 +93,15 @@ void SpeedCell(double bps, double scaleMax, const Theme& t) {
   float frac = (float)std::min(1.0, std::log10(1.0 + bps / 1024.0) / std::log10(1.0 + scaleMax / 1024.0));
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float bh = 5.f * ImGui::GetFontSize() / 17.f;
-  float y = p.y + ImGui::GetTextLineHeight() + 3.f;
+  float y = p.y + ImGui::GetTextLineHeight() + 2.f;
   dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + w, y + bh), ImGui::ColorConvertFloat4ToU32(t.cardHi), bh);
   if (frac > 0.005f)
     dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + std::max(bh, w * frac), y + bh),
                       ImGui::ColorConvertFloat4ToU32(Mix(t.accent, t.accent2, frac)), bh);
   ImGui::TextUnformatted(s.c_str());
-  ImGui::Dummy(ImVec2(0, bh + 2));
+  // Reserve exactly what the bar uses: gap (2) + bar height + margin (2).
+  // The old math left the bar bleeding 1px into the next row.
+  ImGui::Dummy(ImVec2(0, bh + 4));
 }
 }  // namespace
 
@@ -369,10 +371,12 @@ void UiRuntime::drawHeader() {
 void UiRuntime::drawApps() {
   Config& cfg = *st_->cfg;
   int lang, theme;
+  bool showAll;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     lang = cfg.lang;
     theme = cfg.theme;
+    showAll = cfg.showAll;
   }
   const Theme& t = GetTheme(theme);
   if (st_->lightMode && st_->engineOk) {
@@ -389,6 +393,11 @@ void UiRuntime::drawApps() {
     ImGui::PopStyleColor();
     ImGui::TextWrapped("%s", st_->engineErr.c_str());
     return;
+  }
+  if (ImGui::Checkbox(Tr("show_all", lang), &showAll)) {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    cfg.showAll = showAll;
+    cfg.dirty = true;
   }
   if (rows_.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
@@ -412,11 +421,18 @@ void UiRuntime::drawApps() {
   ImGui::TableHeadersRow();
   for (auto& r : rows_) {
     Rule rule;
+    bool hasRule = false;
     {
       std::lock_guard<std::mutex> lk(cfg.m);
       auto it = cfg.rules.find(r.name);
-      if (it != cfg.rules.end()) rule = it->second;
+      if (it != cfg.rules.end()) { rule = it->second; hasRule = true; }
     }
+    bool essential = IsEssentialName(r.name);
+    // Windows and security processes are hidden by default so the table shows
+    // only the background apps worth limiting. Never hidden: the game,
+    // Discord, and anything the user already limited or blocked.
+    if (essential && !showAll && !r.isGame && r.name != "discord.exe" && !hasRule && !r.blocked && !r.throttled)
+      continue;
     ImGui::PushID(r.name.c_str());
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
@@ -429,6 +445,24 @@ void UiRuntime::drawApps() {
     ImGui::TableNextColumn();
     SpeedCell(r.upBps, mx, t);
     bool changed = false;
+    if (essential) {
+      // Essential rows are read-only even in Show all: blocking one of these
+      // breaks Windows networking or the antivirus.
+      ImGui::TableNextColumn();
+      ImGui::TableNextColumn();
+      ImGui::TableNextColumn();
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("-");
+      ImGui::PopStyleColor();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::TextUnformatted(Tr("st_system", lang));
+      ImGui::PopStyleColor();
+      ImGui::PopID();
+      continue;
+    }
     ImGui::TableNextColumn();
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::InputInt("##d", &rule.downKB, 0, 0)) changed = true;
@@ -984,10 +1018,15 @@ void UiRuntime::drawAbout() {
   dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s), IM_COL32(17, 17, 20, 255), 26 * scale_);
   ImVec2 c(p.x + s * 0.5f, p.y + s * 0.5f);
   dl->AddCircleFilled(c, s * 0.33f, IM_COL32(255, 140, 50, 255), 48);
-  ImVec2 bolt[6] = {{c.x + s * 0.05f, c.y - s * 0.24f}, {c.x - s * 0.15f, c.y + s * 0.03f},
-                    {c.x - s * 0.01f, c.y + s * 0.03f}, {c.x - s * 0.06f, c.y + s * 0.24f},
-                    {c.x + s * 0.15f, c.y - s * 0.05f}, {c.x + s * 0.01f, c.y - s * 0.05f}};
-  dl->AddConvexPolyFilled(bolt, 6, IM_COL32(17, 17, 20, 255));
+  // A lightning bolt is a concave hexagon; AddConvexPolyFilled mis-renders
+  // concave shapes (the "strange" logo). Draw it as two convex quads instead.
+  ImVec2 bA{c.x + s * 0.05f, c.y - s * 0.24f}, bB{c.x - s * 0.15f, c.y + s * 0.03f},
+         bC{c.x - s * 0.01f, c.y + s * 0.03f}, bD{c.x - s * 0.06f, c.y + s * 0.24f},
+         bE{c.x + s * 0.15f, c.y - s * 0.05f}, bF{c.x + s * 0.01f, c.y - s * 0.05f};
+  ImVec2 q1[4] = {bA, bB, bC, bF};
+  ImVec2 q2[4] = {bC, bD, bE, bF};
+  dl->AddConvexPolyFilled(q1, 4, IM_COL32(17, 17, 20, 255));
+  dl->AddConvexPolyFilled(q2, 4, IM_COL32(17, 17, 20, 255));
   ImGui::Dummy(ImVec2(s, s));
   ImGui::SameLine(0, 24 * scale_);
   ImGui::BeginGroup();
