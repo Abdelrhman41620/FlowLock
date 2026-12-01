@@ -39,7 +39,7 @@ Verdict Judge(const DoctorInput& in);
 const char* VerdictKey(Verdict v);  // i18n key prefix, e.g. "doc_v_wifi"
 
 struct DoctorSnapshot {
-  bool running = false, done = false;
+  bool running = false, done = false, demo = false;
   float progress = 0;
   std::string adapter;  // friendly adapter name
   DoctorInput in;
@@ -53,6 +53,8 @@ class Doctor {
   void cancel();
   DoctorSnapshot snapshot();
   bool running() const { return running_; }
+  // Fixed made-up numbers for the CI screenshot of the verdict screens. The UI labels them.
+  void demo(int scenario);
 
  private:
   void run(int seconds);
@@ -61,7 +63,7 @@ class Doctor {
   std::thread th_;
   std::mutex m_;
   std::string adapter_;
-  bool haveGw_ = false, wifi_ = false;
+  bool haveGw_ = false, wifi_ = false, demo_ = false;
   DoctorTarget t_[3];
   std::vector<float> rtt_[3];
 };

@@ -218,6 +218,7 @@ static int SelfTestDoctor() {
     {"wifi-local", mk(true, true, lossyGw, lossy, lossy), Verdict::LocalWifi},
     {"wired-local", mk(true, false, lossyGw, cleanNet, cleanNet), Verdict::LocalWired},
     {"no-replies", mk(true, false, clean, dead, dead), Verdict::NoReplies},
+    {"no-replies-few-samples", mk(true, false, dead, MkT(16, 16, 0, 0, 0), MkT(16, 16, 0, 0, 0)), Verdict::NoReplies},
     {"spikes", mk(true, false, clean, MkT(90, 0, 30, 35, 200), cleanNet), Verdict::Spikes},
     {"no-gateway-healthy", mk(false, false, MkT(), cleanNet, cleanNet), Verdict::Healthy},
     {"no-gateway-router-or-isp", mk(false, false, MkT(), lossy, lossy), Verdict::RouterOrIsp},
@@ -276,6 +277,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (lg >= 0) g_cfg.lang = lg;
     if (c.find(L"--osd") != std::wstring::npos) g_cfg.osd = true;
     g_state.autoDoctor = num(L"--autodoctor=", 0);
+    g_state.demoDoctor = num(L"--doctor-demo=", 0);
     if (c.find(L"--no-driver") != std::wstring::npos) g_cfg.noDriver = true;
   }
   Engine engine(g_cfg);

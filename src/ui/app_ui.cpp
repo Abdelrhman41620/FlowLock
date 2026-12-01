@@ -214,7 +214,8 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   ImGui_ImplDX11_Init((ID3D11Device*)dev_, (ID3D11DeviceContext*)ctx_);
   appliedTheme_ = -1;
   tab_ = st->startTab;
-  if (st->autoDoctor > 0) doctor_.start(st->autoDoctor);
+  if (st->demoDoctor > 0) doctor_.demo(st->demoDoctor);
+  else if (st->autoDoctor > 0) doctor_.start(st->autoDoctor);
   ShowWindow(hwnd_, SW_SHOWNORMAL);
   UpdateWindow(hwnd_);
   SetForegroundWindow(hwnd_);
@@ -691,6 +692,11 @@ void UiRuntime::drawDoctor() {
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr("doc_intro", lang));
   ImGui::PopStyleColor();
+  if (s.demo) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.93f, 0.70f, 0.25f, 1.f));
+    ImGui::TextUnformatted("DEMO DATA (screenshot test, not a real measurement)");
+    ImGui::PopStyleColor();
+  }
   ImGui::Dummy(ImVec2(0, 4));
   if (s.running) {
     if (ImGui::Button(Lbl("doc_stop", lang, "docstop").c_str())) doctor_.cancel();

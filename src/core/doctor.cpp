@@ -15,12 +15,12 @@ const double kLossPct = 1.5;  // at or above this, we call it packet loss
 const int kMinSamples = 20;
 
 bool Loses(const DoctorTarget& t) { return t.sent >= kMinSamples && t.lossPct() >= kLossPct; }
-bool Silent(const DoctorTarget& t) { return t.sent >= kMinSamples && t.lossPct() >= 90.0; }
+bool Silent(const DoctorTarget& t) { return t.sent >= 8 && t.lossPct() >= 90.0; }
 }  // namespace
 
 Verdict Judge(const DoctorInput& in) {
-  if (in.net[0].sent < kMinSamples || in.net[1].sent < kMinSamples) return Verdict::TooShort;
   if (Silent(in.net[0]) && Silent(in.net[1])) return Verdict::NoReplies;
+  if (in.net[0].sent < kMinSamples || in.net[1].sent < kMinSamples) return Verdict::TooShort;
   if (in.haveGateway && !Silent(in.gw) && Loses(in.gw)) return in.wifi ? Verdict::LocalWifi : Verdict::LocalWired;
   bool a = Loses(in.net[0]) && !Silent(in.net[0]);
   bool b = Loses(in.net[1]) && !Silent(in.net[1]);
@@ -142,7 +142,7 @@ void Doctor::run(int seconds) {
     for (int i = 0; i < 3 && !stop_; i++) {
       if (!addrs[i] || icmp == INVALID_HANDLE_VALUE) continue;
       char reply[sizeof(ICMP_ECHO_REPLY) + 64];
-      DWORD n = IcmpSendEcho(icmp, addrs[i], (LPVOID)payload, sizeof(payload), nullptr, reply, sizeof(reply), 800);
+      DWORD n = IcmpSendEcho(icmp, addrs[i], (LPVOID)payload, sizeof(payload), nullptr, reply, sizeof(reply), 500);
       float ms = -1;
       if (n > 0 && ((ICMP_ECHO_REPLY*)reply)->Status == IP_SUCCESS) ms = (float)((ICMP_ECHO_REPLY*)reply)->RoundTripTime;
       std::lock_guard<std::mutex> lk(m_);
@@ -157,10 +157,32 @@ void Doctor::run(int seconds) {
   running_ = false;
 }
 
+void Doctor::demo(int sc) {
+  std::lock_guard<std::mutex> lk(m_);
+  demo_ = true;
+  haveGw_ = true;
+  wifi_ = sc == 2;
+  adapter_ = "Demo";
+  t_[0] = DoctorTarget{"router", "192.168.1.1"};
+  t_[1] = DoctorTarget{"cloudflare", "1.1.1.1"};
+  t_[2] = DoctorTarget{"google", "8.8.8.8"};
+  for (int i = 0; i < 3; i++) {
+    rtt_[i].clear();
+    for (int k = 0; k < 90; k++) {
+      bool lose = (sc == 1 && i > 0 && k % 16 == 3) || (sc == 2 && k % 14 == 5);
+      float base = i == 0 ? 3.f : 28.f;
+      rtt_[i].push_back(lose ? -1.f : base + (float)(k % 4));
+    }
+  }
+  progress_ = 1;
+  done_ = true;
+}
+
 DoctorSnapshot Doctor::snapshot() {
   DoctorSnapshot s;
   std::lock_guard<std::mutex> lk(m_);
   s.running = running_;
+  s.demo = demo_;
   s.done = done_;
   s.progress = progress_;
   s.adapter = adapter_;
