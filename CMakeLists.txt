@@ -42,7 +42,7 @@ target_compile_options(FlowLock PRIVATE /W3 /permissive- /utf-8 /EHsc
   $<$<CONFIG:Release>:/O2 /GL /Gy /Gw>)
 target_link_options(FlowLock PRIVATE
   "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
-  $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>)
+  $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF /MAP:FlowLock.map>)
 target_link_libraries(FlowLock PRIVATE imgui ${WD_DIR}/x64/WinDivert.lib
   d3d11 dxgi dwmapi iphlpapi ws2_32 shell32 user32 gdi32 ole32 oleaut32 advapi32 shlwapi)
 

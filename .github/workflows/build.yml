@@ -22,6 +22,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/FlowLock | Out-Null
           Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
+          Copy-Item build/FlowLock.map dist/ -ErrorAction SilentlyContinue
           Copy-Item LICENSE, README.md dist/FlowLock/
           Get-ChildItem dist/FlowLock
       - name: Wording guard (no banned safety claims)
@@ -140,6 +141,18 @@ jobs:
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
             Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 3 | ForEach-Object { $m = ($_.Message -replace '\s+', ' '); Write-Host "TEST light crash-event $($_.TimeCreated): $($m.Substring(0, [Math]::Min(350, $m.Length)))" }
+            $ev = Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 1
+            if ($ev -and ($ev.Message -match 'Fault offset: 0x([0-9a-fA-F]+)') -and (Test-Path dist/FlowLock.map)) {
+              $off = [Convert]::ToUInt64($Matches[1], 16)
+              $best = $null
+              foreach ($ln in (Get-Content dist/FlowLock.map)) {
+                if ($ln -match '^ 0001:[0-9a-fA-F]+ +(\S+) +([0-9a-fA-F]{16})') {
+                  $rva = [Convert]::ToUInt64($Matches[2], 16) - 0x140000000
+                  if ($rva -le $off -and ($null -eq $best -or $rva -gt $best.rva)) { $best = @{ sym = $Matches[1]; rva = $rva } }
+                }
+              }
+              if ($best) { Write-Host "TEST light crash-symbol rva=0x$($off.ToString('x')) nearest=$($best.sym)+0x$(($off - $best.rva).ToString('x'))" }
+            }
             $pp = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--purge-rules" -PassThru -Wait
             Write-Host "TEST light purge exit=$($pp.ExitCode)"
             $left = netsh advfirewall firewall show rule name=all dir=out | Select-String -Pattern "FlowLock"
@@ -172,6 +185,18 @@ jobs:
             Start-Sleep -Seconds 1
           }
           Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 3 | ForEach-Object { $m = ($_.Message -replace '\s+', ' '); Write-Host "TOUR crash-event $($_.TimeCreated): $($m.Substring(0, [Math]::Min(350, $m.Length)))" }
+          $ev = Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 1
+          if ($ev -and ($ev.Message -match 'Fault offset: 0x([0-9a-fA-F]+)') -and (Test-Path dist/FlowLock.map)) {
+            $off = [Convert]::ToUInt64($Matches[1], 16)
+            $best = $null
+            foreach ($ln in (Get-Content dist/FlowLock.map)) {
+              if ($ln -match '^ 0001:[0-9a-fA-F]+ +(\S+) +([0-9a-fA-F]{16})') {
+                $rva = [Convert]::ToUInt64($Matches[2], 16) - 0x140000000
+                if ($rva -le $off -and ($null -eq $best -or $rva -gt $best.rva)) { $best = @{ sym = $Matches[1]; rva = $rva } }
+              }
+            }
+            if ($best) { Write-Host "TOUR crash-symbol rva=0x$($off.ToString('x')) nearest=$($best.sym)+0x$(($off - $best.rva).ToString('x'))" }
+          }
       - name: Build installer (Inno Setup)
         shell: pwsh
         timeout-minutes: 10
