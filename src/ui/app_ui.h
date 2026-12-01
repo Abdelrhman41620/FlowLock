@@ -13,6 +13,7 @@ struct AppState {
   std::string engineErr;
   int startTab = 0;
   bool driverOff = false;   // user chose to run without the driver
+  bool lightMode = false;   // no driver: firewall blocks and QoS upload limits
   int demoDoctor = 0;       // CI only: draw the Doctor with fixed demo numbers (scenario 1 or 2)
   int autoDoctor = 0;       // seconds; >0 starts a test at launch (CI screenshots)
 };

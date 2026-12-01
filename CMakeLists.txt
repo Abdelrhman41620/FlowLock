@@ -31,7 +31,7 @@ target_compile_definitions(imgui PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 
 add_executable(FlowLock WIN32
   ${CMAKE_SOURCE_DIR}/app.rc
-  src/main.cpp src/config.cpp src/core/engine.cpp src/core/doctor.cpp src/ui/arabic.cpp
+  src/main.cpp src/config.cpp src/core/engine.cpp src/core/doctor.cpp src/core/light.cpp src/ui/arabic.cpp
   src/ui/i18n.cpp src/ui/theme.cpp src/ui/app_ui.cpp src/ui/osd.cpp src/ui/overlay.cpp)
 
 target_include_directories(FlowLock PRIVATE src ${CMAKE_SOURCE_DIR}/third_party ${WD_DIR}/include)
@@ -44,7 +44,7 @@ target_link_options(FlowLock PRIVATE
   "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
   $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>)
 target_link_libraries(FlowLock PRIVATE imgui ${WD_DIR}/x64/WinDivert.lib
-  d3d11 dxgi dwmapi iphlpapi ws2_32 shell32 user32 gdi32 ole32 advapi32 shlwapi)
+  d3d11 dxgi dwmapi iphlpapi ws2_32 shell32 user32 gdi32 ole32 oleaut32 advapi32 shlwapi)
 
 add_custom_command(TARGET FlowLock POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different

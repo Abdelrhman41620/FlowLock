@@ -27,6 +27,7 @@ struct Config {
   bool osd = false;
   bool autostart = false;
   bool noDriver = false;                   // start without the WinDivert driver (Connection Doctor only)
+  bool lightMode = false;                  // no driver: Windows Firewall blocks + QoS upload limits
   std::string pingTarget = "1.1.1.1";
   int pingThreshold = 15;                  // ms above baseline
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting

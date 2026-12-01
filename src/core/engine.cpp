@@ -1,4 +1,5 @@
 #include "core/engine.h"
+#include "core/light.h"
 #include "util.h"
 #include <windows.h>
 #include <winsock2.h>
@@ -8,6 +9,7 @@
 #include <tlhelp32.h>
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include "windivert.h"
 
 using Clock = std::chrono::steady_clock;
@@ -26,6 +28,18 @@ static std::string ExeNameFromPid(uint32_t pid) {
     if (pos != std::wstring::npos) w = w.substr(pos + 1);
     out = Lower(Narrow(w));
   }
+  CloseHandle(h);
+  return out;
+}
+
+static std::string ExePathFromPid(uint32_t pid) {
+  if (pid <= 4) return "";
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return "";
+  wchar_t buf[MAX_PATH * 2];
+  DWORD n = (DWORD)(sizeof(buf) / sizeof(buf[0]));
+  std::string out;
+  if (QueryFullProcessImageNameW(h, 0, buf, &n)) out = Narrow(std::wstring(buf, n));
   CloseHandle(h);
   return out;
 }
@@ -89,13 +103,134 @@ bool Engine::start(std::string& err) {
 }
 
 void Engine::stop() {
-  if (!running_.exchange(false)) return;
+  bool was = running_.exchange(false);
   if (net_) WinDivertClose((HANDLE)net_);
   if (flow_) WinDivertClose((HANDLE)flow_);
   for (auto& t : threads_)
     if (t.joinable()) t.join();
   threads_.clear();
   net_ = flow_ = nullptr;
+  // The light-mode thread removes its own firewall rules and QoS policies before
+  // it ends, on the same thread that created them.
+  if (lightThread_.joinable()) lightThread_.join();
+  lightRules_.reset();
+  (void)was;
+}
+
+bool Engine::startLight(std::string& err) {
+  light_ = true;
+  // Check up front that Windows Firewall can be used, so the interface can say
+  // why light mode is not running instead of failing silently.
+  {
+    LightRules probe;
+    if (!probe.open(err)) {
+      light_ = false;
+      return false;
+    }
+    probe.purgeAll();
+    probe.close();
+  }
+  running_ = true;
+  refreshFallback();
+  threads_.emplace_back(&Engine::controlLoop, this);
+  threads_.emplace_back(&Engine::pingLoop, this);
+  lightThread_ = std::thread(&Engine::lightLoop, this);
+  return true;
+}
+
+std::string Engine::lightError() {
+  std::lock_guard<std::mutex> lk(lightErrMu_);
+  return lightErr_;
+}
+
+// Light mode: turn the current policy into Windows Firewall block rules and
+// Windows QoS upload limits. No packet ever passes through FlowLock here.
+void Engine::lightLoop() {
+  auto rules = std::make_unique<LightRules>();
+  std::string err;
+  if (!rules->open(err)) {
+    std::lock_guard<std::mutex> lk(lightErrMu_);
+    lightErr_ = err;
+    return;
+  }
+  // Anything left over from a previous run that ended badly goes now.
+  rules->purgeAll();
+  {
+    std::lock_guard<std::mutex> lk(lightErrMu_);
+    lightErr_.clear();
+  }
+  lightRules_ = std::move(rules);
+  auto lastApply = Clock::now();
+  while (running_) {
+    for (int i = 0; i < 10 && running_; i++) Sleep(100);
+    if (!running_) break;
+    auto now = Clock::now();
+    if (std::chrono::duration<double>(now - lastApply).count() < 1.0) continue;
+    lastApply = now;
+    std::shared_ptr<const Policy> pol;
+    {
+      std::lock_guard<std::mutex> lk(polMu_);
+      pol = policy_;
+    }
+    if (!pol) continue;
+
+    std::set<std::string> wantBlock;
+    std::map<std::string, long long> wantUp;
+    std::vector<std::shared_ptr<Proc>> list;
+    {
+      std::lock_guard<std::mutex> lk(procMu_);
+      for (auto& kv : procs_) list.push_back(kv.second);
+    }
+    for (auto& p : list) {
+      if (p->path.empty() || p->name == "flowlock.exe") continue;
+      Rule r;
+      auto it = pol->rules.find(p->name);
+      if (it != pol->rules.end()) r = it->second;
+      bool game = pol->games.count(p->name) > 0;
+      std::string lp = Lower(p->path);
+      if (r.block || (panic_ && !game)) {
+        wantBlock.insert(lp);
+      } else if (r.upKB > 0) {
+        wantUp[lp] = (long long)r.upKB * 1024 * 8;
+      }
+    }
+    // Game mode and panic mute: cut what is online right now, except the game
+    // and the allowed apps. System components under \Windows\ are left alone.
+    if (pol->engaged || panic_) {
+      std::unordered_set<uint32_t> pids;
+      {
+        std::lock_guard<std::mutex> lk(fbMu_);
+        for (auto& kv : fallback_) pids.insert(kv.second);
+      }
+      for (uint32_t pid : pids) {
+        if (pid <= 4 || pid == selfPid_) continue;
+        std::string path = ExePathFromPid(pid);
+        if (path.empty()) continue;
+        std::string lp = Lower(path);
+        std::string name = ExeNameFromPid(pid);
+        if (name == "flowlock.exe") continue;
+        if (pol->games.count(name) && (panic_ || name == pol->engagedGame)) continue;
+        if (pol->allow.count(name)) continue;
+        if (!pol->engagedGame.empty() && name == pol->engagedGame) continue;
+        if (lp.find("\\windows\\") != std::string::npos) continue;             // system components
+        if (lp.find("\\programdata\\microsoft\\") != std::string::npos) continue;  // Defender and friends
+        if (pol->strictCut || panic_) wantBlock.insert(lp);
+        else wantUp[lp] = (long long)std::max<uint64_t>(pol->bgBytes, 1024) * 8;
+      }
+    }
+    rules->setBlocked(wantBlock, err);
+    rules->setThrottled(wantUp, err);
+    lightBlocked_ = (int)rules->blocked().size();
+    lightThrottle_ = (int)rules->throttled().size();
+    if (!err.empty()) {
+      std::lock_guard<std::mutex> lk(lightErrMu_);
+      lightErr_ = err;
+    }
+  }
+  if (lightRules_) {
+    lightRules_->purgeAll();
+    lightRules_->close();
+  }
 }
 
 void Engine::flowLoop() {
@@ -137,6 +272,7 @@ std::shared_ptr<Engine::Proc> Engine::getProc(uint32_t pid) {
   auto p = std::make_shared<Proc>();
   p->pid = pid;
   p->name = ExeNameFromPid(pid);
+  p->path = ExePathFromPid(pid);
   p->lastActive = Clock::now();
   std::shared_ptr<const Policy> pol;
   {
@@ -428,6 +564,17 @@ void Engine::controlLoop() {
     if (std::chrono::duration<double>(now - lastFallback).count() > 2.0) {
       refreshFallback();
       lastFallback = now;
+    }
+    if (light_) {
+      // No packets pass through us in light mode, so the app list is built from
+      // the connections Windows reports. Speeds cannot be measured this way.
+      std::unordered_set<uint32_t> pids;
+      {
+        std::lock_guard<std::mutex> lk(fbMu_);
+        for (auto& kv : fallback_) pids.insert(kv.second);
+      }
+      for (uint32_t pid : pids)
+        if (pid > 4 && pid != selfPid_) getProc(pid);
     }
 
     std::vector<std::shared_ptr<Proc>> list;

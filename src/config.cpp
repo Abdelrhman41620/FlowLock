@@ -42,6 +42,7 @@ void Config::load() {
     osd = j.value("osd", osd);
     autostart = j.value("autostart", autostart);
     noDriver = j.value("noDriver", noDriver);
+    lightMode = j.value("lightMode", lightMode);
     pingTarget = j.value("pingTarget", pingTarget);
     pingThreshold = j.value("pingThreshold", pingThreshold);
     bgLimitKB = j.value("bgLimitKB", bgLimitKB);
@@ -80,6 +81,7 @@ void Config::save() {
     j["osd"] = osd;
     j["autostart"] = autostart;
     j["noDriver"] = noDriver;
+    j["lightMode"] = lightMode;
     j["pingTarget"] = pingTarget;
     j["pingThreshold"] = pingThreshold;
     j["bgLimitKB"] = bgLimitKB;

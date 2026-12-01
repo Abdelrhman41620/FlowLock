@@ -5,7 +5,9 @@ limits and one-click block; a game-mode button that appears the moment a game st
 narrows the connection to the game and Discord; Smart Ping Guard; a floating speed pill;
 Arabic and English; seven eye-friendly themes; and a normal Setup.exe installer.
 
-Windows 10/11 x64. Needs Administrator (it runs on the signed WinDivert driver).
+Windows 10/11 x64. Needs Administrator. The full engine runs on the WinDivert driver
+(Microsoft signs that driver; FlowLock's own exe is not code-signed, so Windows may warn
+the first time it runs). Light mode uses no driver at all.
 
 ## Game mode: detection never touches the network
 
@@ -33,14 +35,22 @@ job from anywhere.
 - `%APPDATA%\FlowLock\status.json` holds what the app currently thinks (detected game,
   game mode, blocked apps, ping), refreshed every second; it is there for support and tests.
 - Setup.exe installer (Inno Setup, English and Arabic) with Start Menu entry, optional
-  desktop icon and optional start with Windows.
+  desktop icon and optional start with Windows. Uninstall also removes `%APPDATA%\FlowLock`
+  and any firewall rules or QoS policies the app created.
+- Connection Doctor: a 45-second ping test that shows where packets are lost (your PC,
+  Wi-Fi or cable, router, provider line), with a plain-words verdict, in Arabic and
+  English. It runs without the driver.
+- Light mode: no driver at all. Per-app blocking with ordinary Windows Firewall rules,
+  upload limits with Windows QoS policies. In this mode there are no download limits and
+  no speed measurement.
 
 ## How the shaping works, and its limits
 See [docs/SHAPING.md](docs/SHAPING.md). Short version: a signed driver is the only way to
 shape traffic like NetLimiter does, and we cannot ship our own signed driver, so FlowLock
-uses WinDivert (Microsoft-signed) and shapes TCP/UDP per process in user mode. No priority
-marking, ICMP untouched, download limits work by dropping and delaying packets, and
-anti-cheat software may object to any packet driver.
+uses WinDivert (Microsoft signs that driver) and shapes TCP/UDP per process in user mode.
+No priority marking, ICMP untouched, download limits work by dropping and delaying packets,
+and anti-cheat software may object to any packet driver. Light mode avoids the driver
+entirely, with the trade-offs listed in the docs.
 
 ## Build
 1. Install Visual Studio Build Tools with "Desktop development with C++" and CMake.
@@ -55,5 +65,7 @@ anti-cheat software may object to any packet driver.
 Installer: `ISCC.exe installer\FlowLock.iss` after `dist\FlowLock` exists.
 
 GitHub Actions (`.github/workflows/build.yml`) builds the app, the installer, runs a
-screenshot tour, a silent install/uninstall test, a game-mode test (detection, the button,
-the cut) and a real-traffic throttle test, and uploads the artifacts.
+wording guard (banned safety claims), a signature check, the Connection Doctor self-test,
+a Light mode test on real firewall rules and QoS policies, a screenshot tour, a silent
+install/uninstall test, a game-mode test (detection, the button, the cut) and a
+real-traffic throttle test, and uploads the artifacts.

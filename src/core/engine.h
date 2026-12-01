@@ -12,6 +12,8 @@
 #include <vector>
 #include "config.h"
 
+class LightRules;
+
 struct ProcRow {
   std::string name;
   int instances = 0;
@@ -28,7 +30,13 @@ class Engine {
   explicit Engine(Config& cfg);
   ~Engine();
   bool start(std::string& err);
+  // Light mode: no driver. Firewall rules for blocks, QoS for upload limits.
+  bool startLight(std::string& err);
   void stop();
+  bool light() const { return light_; }
+  int lightBlocked() const { return lightBlocked_; }
+  int lightThrottled() const { return lightThrottle_; }
+  std::string lightError();
 
   std::vector<ProcRow> snapshot();
   void setPanic(bool on) { panic_ = on; }
@@ -71,6 +79,7 @@ class Engine {
   struct Proc {
     uint32_t pid = 0;
     std::string name;
+    std::string path;  // full exe path, for the firewall rules
     std::atomic<uint64_t> up{0}, down{0};
     std::atomic<uint64_t> limUp{0}, limDown{0};  // bytes per second, 0 = unlimited
     std::atomic<bool> blocked{false};
@@ -96,6 +105,7 @@ class Engine {
   };
 
   void netLoop();
+  void lightLoop();
   void flowLoop();
   void pumpLoop();
   void controlLoop();
@@ -109,6 +119,12 @@ class Engine {
 
   Config& cfg_;
   void* net_ = nullptr;
+  bool light_ = false;
+  std::thread lightThread_;
+  std::unique_ptr<LightRules> lightRules_;
+  std::atomic<int> lightBlocked_{0}, lightThrottle_{0};
+  std::string lightErr_;
+  std::mutex lightErrMu_;
   void* flow_ = nullptr;
   std::atomic<bool> running_{false};
   std::atomic<bool> panic_{false};

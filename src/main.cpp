@@ -4,10 +4,12 @@
 #include <shlobj.h>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include "config.h"
 #include "core/engine.h"
 #include "core/doctor.h"
+#include "core/light.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/i18n.h"
@@ -105,6 +107,10 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["downBps"] = eng.totalDownBps();
   j["upBps"] = eng.totalUpBps();
   j["overlayVisible"] = OverlayVisible();
+  j["lightMode"] = eng.light();
+  j["lightBlocked"] = eng.lightBlocked();
+  j["lightThrottled"] = eng.lightThrottled();
+  j["lightError"] = eng.lightError();
   j["pid"] = (int)GetCurrentProcessId();
   {
     std::lock_guard<std::mutex> lk(cfg.m);
@@ -235,6 +241,40 @@ static int SelfTestDoctor() {
   return fails ? 1 : 0;
 }
 
+// Light mode check without touching real traffic: one firewall rule and one QoS
+// policy are created, counted from Windows itself, then removed.
+static int SelfTestLight() {
+  LightRules lr;
+  std::string err;
+  std::ofstream f(DataDir() / L"light-selftest.txt", std::ios::trunc);
+  if (!lr.open(err)) {
+    f << "FAIL open " << err << "\nRESULT FAIL\n";
+    return 1;
+  }
+  lr.purgeAll();
+  int fails = 0;
+  auto check = [&](const char* name, bool ok, const std::string& detail) {
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << name << " " << detail << "\n";
+  };
+  check("purge-clean", lr.countRules() == 0, "rules=" + std::to_string(lr.countRules()));
+  std::string target = "c:\\flowlock-test\\notepad.exe";
+  std::set<std::string> one{target};
+  lr.setBlocked(one, err);
+  check("firewall-rule-added", lr.countRules() == 1, "rules=" + std::to_string(lr.countRules()) + " " + err);
+  lr.setBlocked({}, err);
+  check("firewall-rule-removed", lr.countRules() == 0, "rules=" + std::to_string(lr.countRules()) + " " + err);
+  std::map<std::string, long long> up{{target, 512 * 1024}};
+  lr.setThrottled(up, err);
+  check("qos-policy-added", lr.countQos() == 1, "qos=" + std::to_string(lr.countQos()) + " " + err);
+  lr.setThrottled({}, err);
+  check("qos-policy-removed", lr.countQos() == 0, "qos=" + std::to_string(lr.countQos()) + " " + err);
+  lr.purgeAll();
+  lr.close();
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
 static int RunDoctorHeadless(int seconds) {
   Doctor d;
   d.start(seconds);
@@ -254,6 +294,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
     size_t dp = c0.find(L"--doctor-run=");
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
+    if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
+    if (c0.find(L"--purge-rules") != std::wstring::npos) {
+      LightRules lr;
+      std::string e;
+      if (!lr.open(e)) return 2;
+      int n = lr.purgeAll();
+      lr.close();
+      return n >= 0 ? 0 : 1;
+    }
   }
   HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\FlowLockSingleInstance");
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -279,13 +328,30 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.autoDoctor = num(L"--autodoctor=", 0);
     g_state.demoDoctor = num(L"--doctor-demo=", 0);
     if (c.find(L"--no-driver") != std::wstring::npos) g_cfg.noDriver = true;
+    if (c.find(L"--light") != std::wstring::npos) { g_cfg.lightMode = true; g_cfg.noDriver = false; }
   }
   Engine engine(g_cfg);
   g_eng = &engine;
   g_state.cfg = &g_cfg;
   g_state.eng = &engine;
   g_state.driverOff = g_cfg.noDriver;
-  g_state.engineOk = g_state.driverOff ? false : engine.start(g_state.engineErr);
+  g_state.lightMode = g_cfg.lightMode && !g_cfg.noDriver;
+  // Anything a previous run left behind (a crash, a killed process) is cleared
+  // before this run creates its own rules.
+  {
+    LightRules stale;
+    std::string e;
+    if (stale.open(e)) {
+      stale.purgeAll();
+      stale.close();
+    }
+  }
+  if (g_state.driverOff)
+    g_state.engineOk = false;
+  else if (g_state.lightMode)
+    g_state.engineOk = engine.startLight(g_state.engineErr);
+  else
+    g_state.engineOk = engine.start(g_state.engineErr);
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);

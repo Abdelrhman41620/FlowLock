@@ -22,8 +22,8 @@ cannot copy it exactly.
 | --- | --- | --- | --- | --- | --- |
 | Own kernel driver (NetLimiter's way) | Yes, exact, per-flow | Yes | A driver signed with an EV certificate plus Microsoft attestation signing | None once loaded | Not shippable for this project |
 | Windows Filtering Platform (WFP) callout driver | Yes | Yes | Same as above: WFP callouts live in a kernel driver we would have to sign | None once loaded | Same blocker |
-| Per-app firewall rules (`netsh advfirewall`) | **No** | Yes (block only) | Administrator | Rules stack with other software's rules; hard to scope to one app cleanly | Block only |
-| Policy-based QoS (`New-NetQosPolicy`) | Outbound throttle only | No | Administrator, and a domain/GPO is the normal path | Can clash with other QoS policies | Outbound only |
+| Per-app firewall rules (WFP, visible in Windows Defender Firewall) | **No** | Yes (block only) | Administrator | Blocks the whole program, not one connection | Block only |
+| Policy-based QoS (`New-NetQosPolicy`) | Outbound throttle only | No | Administrator | Can clash with other QoS policies | Outbound only |
 | **WinDivert (what FlowLock ships)** | **Yes, TCP/UDP** | **Yes** | Administrator at run time; a Microsoft-signed driver (WinDivert 2.2.2) that is already on the machine | Shares the network stack cleanly with other software | **Chosen** |
 
 ### Why not our own driver
@@ -33,6 +33,16 @@ it. Signing requires an EV code-signing certificate (hundreds of dollars a year,
 identity checks) and Microsoft's attestation signing for each build. Shipping a driver
 also means every Windows update can break it, and a bug in kernel code is a blue screen,
 not a crash. That is not a trade this app should make.
+
+### The two together: Light mode
+
+Firewall rules and QoS policies are exactly what Light mode uses, on purpose: no packet
+driver is loaded at all. In exchange it can only block whole programs (a firewall rule
+per app, created with the Firewall API and removed on exit) and throttle upload per app
+(a QoS policy per app). Download limits, per-connection work and speed measurement all
+stay behind the driver. Every rule and policy it creates is named with the FlowLock
+prefix, so you can see them in Windows Defender Firewall (group "FlowLock") and in
+`Get-NetQosPolicy`, and the app removes them all on exit, on start and on uninstall.
 
 ### Why WinDivert
 
@@ -66,10 +76,16 @@ limits and real blocking without writing a driver.
 5. **Anti-cheat.** Vanguard (Valorant), Easy Anti-Cheat and BattlEye watch for drivers and
    packet interception. A signed, widely used filter like WinDivert is usually tolerated,
    but it is not guaranteed, and a false positive can cost the account. FlowLock cannot
-   promise a game's anti-cheat will be happy; the user decides per game.
-6. **Exclusive fullscreen hides overlays.** The on-screen game-mode button is a normal
+   promise a game's anti-cheat will be happy; the user decides per game. Light mode loads
+   no driver at all, which removes the driver from that question, but FlowLock makes no
+   promise about any anti-cheat.
+6. **Signatures.** `WinDivert64.sys` is signed by Microsoft (attestation), and CI checks
+   that on every build. `FlowLock.exe` itself is not code-signed: Windows SmartScreen may
+   warn the first time it runs. The CI check also verifies the exe is unsigned, so the
+   app's wording can never quietly become wrong.
+7. **Exclusive fullscreen hides overlays.** The on-screen game-mode button is a normal
    topmost window, so a game running true exclusive fullscreen may cover it. The hotkey
    Ctrl+Alt+G does the same thing from anywhere, and borderless/windowed games show the
    button fine.
-7. **Not a firewall replacement.** Nothing is filtered by IP, port or domain; it is per
+8. **Not a firewall replacement.** Nothing is filtered by IP, port or domain; it is per
    process only, and only while FlowLock runs as Administrator.

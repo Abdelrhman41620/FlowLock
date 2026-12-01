@@ -55,6 +55,13 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 
 [UninstallRun]
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""FlowLock"" /F"; Flags: runhidden; RunOnceId: "FlowLockTask"
+; Light mode leaves Windows Firewall rules and QoS policies behind if FlowLock
+; was killed instead of closed. The uninstaller removes them the same way the
+; app does on exit.
+Filename: "{app}\{#AppExe}"; Parameters: "--purge-rules"; Flags: runhidden waituntilterminated; RunOnceId: "FlowLockPurge"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+; Settings and logs live in the user's AppData. Uninstalling now takes them too,
+; so nothing of FlowLock is left on the machine.
+Type: filesandordirs; Name: "{userappdata}\FlowLock"

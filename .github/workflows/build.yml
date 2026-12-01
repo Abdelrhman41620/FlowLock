@@ -24,6 +24,27 @@ jobs:
           Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
           Copy-Item LICENSE, README.md dist/FlowLock/
           Get-ChildItem dist/FlowLock
+      - name: Wording guard (no banned safety claims)
+        shell: pwsh
+        run: ./scripts/claims_check.ps1
+      - name: Signature check (exe unsigned, driver signed)
+        shell: pwsh
+        run: |
+          $exe = Get-AuthenticodeSignature dist/FlowLock/FlowLock.exe
+          Write-Host "TEST signature FlowLock.exe status=$($exe.Status)"
+          if ($exe.Status -ne "NotSigned") { throw "FlowLock.exe is signed ($($exe.Status)) but the app and docs say it is not - update the wording or the build" }
+          $sys = Get-AuthenticodeSignature dist/FlowLock/WinDivert64.sys
+          $subj = ""; if ($sys.SignerCertificate) { $subj = $sys.SignerCertificate.Subject }
+          Write-Host "TEST signature WinDivert64.sys status=$($sys.Status) signer=$subj"
+      - name: Light mode self-test (firewall rule + QoS policy, no driver)
+        shell: pwsh
+        timeout-minutes: 4
+        continue-on-error: true
+        run: |
+          $d = Join-Path $env:APPDATA "FlowLock"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--selftest-light" -PassThru -Wait
+          Write-Host "TEST light selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $d "light-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST light $_" }
       - name: Connection Doctor tests (no driver)
         shell: pwsh
         timeout-minutes: 4
@@ -50,9 +71,9 @@ jobs:
           $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("settings-eye",4,0,0),@("features-eye",5,0,0),@("about-eye",6,0,0),
                     @("apps-ar",0,0,1),@("game-ar",1,0,1),@("doctor-ar",3,0,1),@("settings-ar",4,0,1),@("features-ar",5,0,1),@("about-ar",6,0,1),
                     @("apps-light",0,1,0),@("about-light",6,1,0),@("apps-nebula",0,4,0),
-                    @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0))
+                    @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1))
           foreach ($t in $tour) {
-            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" }
+            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" }
             $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3])$extra" -PassThru
             $wait = 5; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $wait = 22 }
             Start-Sleep -Seconds $wait
@@ -92,12 +113,16 @@ jobs:
           Write-Host "TEST uninstaller = $(Test-Path $un)"
           $size = (Get-ChildItem $target -Recurse | Measure-Object Length -Sum).Sum
           Write-Host "TEST installed bytes = $size"
+          $ad = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $ad | Out-Null
+          "test-settings" | Set-Content (Join-Path $ad "config.json")
           if (Test-Path $un) {
             $u = Start-Process -FilePath $un -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru -Wait
             Write-Host "TEST uninstall exit=$($u.ExitCode)"
           }
           Start-Sleep -Seconds 2
           Write-Host "TEST removed = $(-not (Test-Path (Join-Path $target 'FlowLock.exe')))"
+          Write-Host "TEST appdata removed = $(-not (Test-Path (Join-Path $env:APPDATA 'FlowLock')))"
       - name: Game mode test (detection, button, cut)
         shell: pwsh
         timeout-minutes: 8
@@ -177,6 +202,83 @@ jobs:
           } finally {
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          }
+      - name: Light mode test (no driver: detection, button, real firewall block)
+        shell: pwsh
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Namespace FL -Name WL -MemberDefinition @'
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string name);
+          [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
+          [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+          [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, System.UIntPtr e);
+          [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
+          [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+          [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+          '@
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+          $json = '{"lightMode":true,"games":["valorant-win64-shipping.exe"],"allow":["pwsh.exe","powershell.exe","runner.worker.exe","runner.listener.exe","node.exe"],"strictCut":true,"overlay":true,"gameMode":true,"theme":0,"lang":0}'
+          $json | Set-Content (Join-Path $dir "config.json")
+          Write-Host "TEST light config = $json"
+          New-Item -ItemType Directory -Force dist/shots | Out-Null
+          $url = "https://speed.cloudflare.com/__down?bytes=2000000"
+          $fake = Join-Path $env:TEMP "VALORANT-Win64-Shipping.exe"
+          Copy-Item "$env:WINDIR\System32\PING.EXE" $fake -Force
+          $game = $null; $app = $null
+          try {
+            $game = Start-Process $fake -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
+            Start-Sleep -Seconds 2
+            $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--light","--tray" -PassThru
+            Start-Sleep -Seconds 9
+            $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+            Write-Host "TEST light detected=$($st.detectedGame) engineOk=$($st.engineOk) lightMode=$($st.lightMode) lightError='$($st.lightError)'"
+            $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
+            Write-Host "TEST light driver-service-present = $($null -ne $drv)"
+            $c = Start-Process curl.exe -ArgumentList "-s","-o","$env:TEMP\l1.bin","--max-time","30",$url -PassThru -Wait
+            Write-Host "TEST light before-press curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l1.bin -ErrorAction SilentlyContinue).Length)"
+            $h = [FL.WL]::FindWindow("FlowLockGameButton", "FlowLock")
+            $rc = New-Object FL.WL+RECT
+            if ($h -ne [System.IntPtr]::Zero) { [void][FL.WL]::GetWindowRect($h, [ref]$rc) }
+            Write-Host "TEST light button hwnd=$h visible=$([FL.WL]::IsWindowVisible($h)) rect=$($rc.Left),$($rc.Top),$($rc.Right),$($rc.Bottom)"
+            $cx = [int](($rc.Left + $rc.Right) / 2); $cy = [int](($rc.Top + $rc.Bottom) / 2)
+            [void][FL.WL]::SetCursorPos($cx, $cy)
+            Start-Sleep -Milliseconds 400
+            [FL.WL]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 80
+            [FL.WL]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Seconds 6
+            $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+            Write-Host "TEST light after-click engaged=$($st.gameMode) firewallRules=$($st.lightBlocked) qosRules=$($st.lightThrottled) lightError='$($st.lightError)'"
+            if (-not $st.gameMode -and $h -ne [System.IntPtr]::Zero) {
+              $lp = [System.IntPtr](($cy -shl 16) -bor $cx)
+              [void][FL.WL]::PostMessage($h, 0x0202, [System.IntPtr]::Zero, $lp)
+              Start-Sleep -Seconds 6
+              $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+              Write-Host "TEST light after-post engaged=$($st.gameMode) firewallRules=$($st.lightBlocked)"
+            }
+            netsh advfirewall firewall show rule name=all dir=out | Select-String -Pattern "FlowLock" | Select-Object -First 6 | ForEach-Object { Write-Host "TEST light fw: $($_.Line.Trim())" }
+            $c = Start-Process curl.exe -ArgumentList "-s","-o","$env:TEMP\l2.bin","--max-time","20",$url -PassThru -Wait
+            Write-Host "TEST light blocked-app curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l2.bin -ErrorAction SilentlyContinue).Length)"
+            $t0 = Get-Date; $r2 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\l3.bin -TimeoutSec 60; $r2 = "ok" } catch { $r2 = "fail" }
+            Write-Host "TEST light allowed-app download=$r2 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
+            Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 8
+            $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+            Write-Host "TEST light after-game-exit engaged=$($st.gameMode) firewallRules=$($st.lightBlocked)"
+            $c = Start-Process curl.exe -ArgumentList "-s","-o","$env:TEMP\l4.bin","--max-time","30",$url -PassThru -Wait
+            Write-Host "TEST light after-exit curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l4.bin -ErrorAction SilentlyContinue).Length)"
+          } finally {
+            Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            $pp = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--purge-rules" -PassThru -Wait
+            Write-Host "TEST light purge exit=$($pp.ExitCode)"
+            $left = netsh advfirewall firewall show rule name=all dir=out | Select-String -Pattern "FlowLock"
+            Write-Host "TEST light rules-left = $($null -ne $left)"
             Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
           }
       - name: Throttle test (real traffic through WinDivert)

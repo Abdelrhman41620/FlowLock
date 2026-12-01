@@ -328,6 +328,7 @@ void UiRuntime::drawHeader() {
   const char* msg;
   ImVec4 col = Mix(t.card, t.good, 0.25f);
   if (st_->driverOff) { msg = Tr("drv_off", lang); col = Mix(t.card, t.accent2, 0.3f); }
+  else if (st_->lightMode && st_->engineOk) { msg = Tr("light_on", lang); col = Mix(t.card, t.accent2, 0.3f); }
   else if (!st_->engineOk) { msg = Tr("engine_off", lang); col = Mix(t.card, t.danger, 0.35f); }
   else if (st_->eng->panic()) { msg = Tr("panic_on", lang); col = Mix(t.card, t.danger, 0.35f); }
   else if (st_->eng->engaged()) { msg = Tr("game_on", lang); col = Mix(t.card, t.good, 0.35f); }
@@ -374,7 +375,11 @@ void UiRuntime::drawApps() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
-  if (st_->driverOff) {
+  if (st_->lightMode && st_->engineOk) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextWrapped("%s", Tr("light_note", lang));
+    ImGui::PopStyleColor();
+  } else if (st_->driverOff) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextWrapped("%s", Tr("drv_off_note", lang));
     ImGui::PopStyleColor();
@@ -797,7 +802,7 @@ void UiRuntime::drawDoctor() {
   ImGui::TextWrapped("%s", Tr(dk.c_str(), lang));
   if (s.done) {
     ImGui::Dummy(ImVec2(0, 4));
-    const char* ctx = st_->driverOff || !st_->engineOk ? "doc_ctx_off"
+    const char* ctx = st_->driverOff || st_->lightMode || !st_->engineOk ? "doc_ctx_off"
                       : (pg || st_->eng->blockedApps() + st_->eng->throttledApps() > 0) ? "doc_ctx_on" : "doc_ctx_idle";
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextWrapped("%s", Tr(ctx, lang));
@@ -856,6 +861,7 @@ void UiRuntime::drawSettings() {
   bool auto_ = cfg.autostart;
   bool osd = cfg.osd;
   bool noDrv = cfg.noDriver;
+  bool lightOn = cfg.lightMode;
   lk.unlock();
   const Theme& t = GetTheme(theme);
   bool changed = false;
@@ -883,7 +889,20 @@ void UiRuntime::drawSettings() {
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(Tr("osd", lang));
-  if (Toggle("##nodrv", &noDrv, t)) changed = true;
+  if (Toggle("##light", &lightOn, t)) {
+    changed = true;
+    if (lightOn) noDrv = false;
+  }
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("light", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("light_hint", lang));
+  ImGui::PopStyleColor();
+  if (Toggle("##nodrv", &noDrv, t)) {
+    changed = true;
+    if (noDrv) lightOn = false;
+  }
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(Tr("nodrv", lang));
@@ -908,6 +927,7 @@ void UiRuntime::drawSettings() {
     cfg.autostart = auto_;
     cfg.osd = osd;
     cfg.noDriver = noDrv;
+    cfg.lightMode = lightOn;
     cfg.dirty = true;
   }
 }
