@@ -204,7 +204,7 @@ jobs:
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
             Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
           }
-      - name: Light mode test (no driver: detection, button, real firewall block)
+      - name: "Light mode test (no driver: detection, button, real firewall block)"
         shell: pwsh
         timeout-minutes: 8
         continue-on-error: true
