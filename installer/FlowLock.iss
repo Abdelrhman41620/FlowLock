@@ -33,13 +33,19 @@ MinVersion=10.0
 CloseApplications=no
 AllowNoIcons=yes
 
+[CustomMessages]
+en.AutoStartTask=Start FlowLock with Windows (silent, in the tray)
+ar.AutoStartTask=تشغيل FlowLock مع Windows (بصمت في منطقة الإعلامات)
+en.StartupGroup=Startup:
+ar.StartupGroup=بدء التشغيل:
+
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ar"; MessagesFile: "compiler:Languages\Arabic.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Start FlowLock with Windows (silent, in the tray)"; GroupDescription: "Startup:"; Flags: unchecked
+Name: "autostart"; Description: "{cm:AutoStartTask}"; GroupDescription: "{cm:StartupGroup}"; Flags: unchecked
 
 [Files]
 Source: "..\dist\FlowLock\FlowLock.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -55,7 +61,11 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{sys}\schtasks.exe"; Parameters: "/Create /TN ""FlowLock"" /TR ""\""{app}\{#AppExe}\"" --tray"" /SC ONLOGON /RL HIGHEST /F"; Flags: runhidden; Tasks: autostart
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; FlowLock.exe carries requireAdministrator in its manifest. Post-install entries
+; default to the original (non-elevated) user token, and CreateProcess from there
+; to an exe that demands elevation fails with error 740. runascurrentuser launches
+; it with Setup's own elevated token: no error dialog, no second UAC prompt.
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""FlowLock"" /F"; Flags: runhidden; RunOnceId: "FlowLockTask"

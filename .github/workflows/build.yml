@@ -270,14 +270,55 @@ jobs:
             [System.Windows.Forms.SendKeys]::SendWait("%n")
             Start-Sleep -Seconds 2
           }
+          # Full end-to-end: Install, then Finish with "Launch FlowLock" checked.
+          # This is the exact step that failed for the user with error 740.
           [void]$sh.AppActivate($p.Id)
+          Start-Sleep -Milliseconds 400
+          [System.Windows.Forms.SendKeys]::SendWait("%i")
+          Start-Sleep -Seconds 15
+          Shot "wizard-6-finish"
+          [void]$sh.AppActivate($p.Id)
+          Start-Sleep -Milliseconds 400
+          [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+          Start-Sleep -Seconds 8
+          $launched = Get-Process FlowLock -ErrorAction SilentlyContinue
+          Write-Host "WIZARD post-install-launch running=$($null -ne $launched)"
+          Shot "wizard-7-launched"
+          Stop-Process -Name FlowLock -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          # Clean uninstall as the last leg of the same flow.
+          $un = "C:\Program Files\FlowLock\unins000.exe"
+          if (Test-Path $un) {
+            $u = Start-Process $un -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru -Wait
+            Write-Host "WIZARD uninstall exit=$($u.ExitCode) left=$(Test-Path 'C:\Program Files\FlowLock\FlowLock.exe') appdata-left=$(Test-Path "$env:APPDATA\FlowLock")"
+          } else { Write-Host "WIZARD uninstall SKIPPED no unins000" }
+          Write-Host "WIZARD done exited=$($p.HasExited)"
+          # Arabic RTL page tour (pages only, cancel before installing).
+          $pa = Start-Process -FilePath "dist\installer\FlowLock-Setup.exe" -PassThru
+          Start-Sleep -Seconds 4
+          [void]$sh.AppActivate($pa.Id)
+          Start-Sleep -Milliseconds 500
+          [System.Windows.Forms.SendKeys]::SendWait("{DOWN}")
+          Start-Sleep -Milliseconds 400
+          [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+          Start-Sleep -Seconds 3
+          foreach ($pg in @("wizard-ar-1","wizard-ar-2","wizard-ar-3","wizard-ar-4","wizard-ar-5")) {
+            Shot $pg
+            [void]$sh.AppActivate($pa.Id)
+            Start-Sleep -Milliseconds 400
+            [System.Windows.Forms.SendKeys]::SendWait("%a")
+            Start-Sleep -Milliseconds 300
+            [System.Windows.Forms.SendKeys]::SendWait("%n")
+            Start-Sleep -Seconds 2
+          }
+          [void]$sh.AppActivate($pa.Id)
           Start-Sleep -Milliseconds 400
           [System.Windows.Forms.SendKeys]::SendWait("%{F4}")
           Start-Sleep -Seconds 1
           [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
           Start-Sleep -Seconds 1
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          Write-Host "WIZARD done exited=$($p.HasExited)"
+          Stop-Process -Id $pa.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "WIZARD arabic tour done"
       - name: Installer test (silent install, verify, uninstall)
         shell: pwsh
         timeout-minutes: 6
