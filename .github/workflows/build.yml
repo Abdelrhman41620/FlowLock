@@ -105,10 +105,10 @@ jobs:
           New-Item -ItemType Directory -Force dist/shots | Out-Null
           $url = "https://speed.cloudflare.com/__down?bytes=2000000"
           $fake = Join-Path $env:TEMP "VALORANT-Win64-Shipping.exe"
-          Copy-Item (Join-Path $PSHOME "pwsh.exe") $fake -Force
+          Copy-Item "$env:WINDIR\System32\PING.EXE" $fake -Force
           $game = $null; $app = $null
           try {
-            $game = Start-Process $fake -ArgumentList "-NoProfile","-Command","Start-Sleep 900" -PassThru
+            $game = Start-Process $fake -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
             Start-Sleep -Seconds 2
             Write-Host "TEST fake game pid=$($game.Id) alive=$(-not $game.HasExited) name=$($game.ProcessName)"
             $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
