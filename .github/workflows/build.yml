@@ -143,10 +143,13 @@ jobs:
               if (netsh advfirewall firewall show rule name=all dir=out | Select-String -Pattern "fl-curl") { $ruleSeen = $true }
             }
             Write-Host "TEST light rule-for-temp-app = $ruleSeen"
+            # While the first download (and so the rule) is still alive, a NEW
+            # connection from the same exe path must be refused by the firewall.
+            Remove-Item "$env:TEMP\l2b.bin" -Force -ErrorAction SilentlyContinue
+            $c = Start-Process $cutter -ArgumentList "-s","-o","$env:TEMP\l2b.bin","--max-time","10",$url -PassThru -Wait
+            Write-Host "TEST light blocked-new-conn curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l2b.bin -ErrorAction SilentlyContinue).Length) (fresh connection must fail = block works)"
             Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
             Remove-Item "$env:TEMP\l2.bin" -Force -ErrorAction SilentlyContinue
-            $c = Start-Process $cutter -ArgumentList "-s","-o","$env:TEMP\l2.bin","--max-time","15",$url -PassThru -Wait
-            Write-Host "TEST light blocked-app curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l2.bin -ErrorAction SilentlyContinue).Length) (fresh connection must fail = block works)"
             $t0 = Get-Date; $r2 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\l3.bin -TimeoutSec 60; $r2 = "ok" } catch { $r2 = "fail" }
             Write-Host "TEST light allowed-app download=$r2 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue

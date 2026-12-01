@@ -39,7 +39,17 @@ static std::string ExePathFromPid(uint32_t pid) {
   wchar_t buf[MAX_PATH * 2];
   DWORD n = (DWORD)(sizeof(buf) / sizeof(buf[0]));
   std::string out;
-  if (QueryFullProcessImageNameW(h, 0, buf, &n)) out = Narrow(std::wstring(buf, n));
+  if (QueryFullProcessImageNameW(h, 0, buf, &n)) {
+    // The firewall API rejects 8.3 short-name paths, and Windows hands them out
+    // for processes started through a short-named directory (TEMP on CI
+    // machines is one). Normalize to the long form when the file still exists.
+    wchar_t longBuf[MAX_PATH * 2];
+    DWORD ln = GetLongPathNameW(buf, longBuf, (DWORD)(sizeof(longBuf) / sizeof(longBuf[0])));
+    if (ln > 0 && ln < (DWORD)(sizeof(longBuf) / sizeof(longBuf[0])))
+      out = Narrow(std::wstring(longBuf, ln));
+    else
+      out = Narrow(std::wstring(buf, n));
+  }
   CloseHandle(h);
   return out;
 }
