@@ -779,6 +779,38 @@ void UiRuntime::drawDoctor() {
   }
   ImGui::Dummy(ImVec2(0, 6));
 
+  // ---- verdict card ----
+  Verdict v = s.verdict;
+  const char* vk = VerdictKey(v);
+  ImVec4 vc = (v == Verdict::Healthy) ? t.good
+              : (v == Verdict::LocalWifi || v == Verdict::LocalWired || v == Verdict::RouterOrIsp) ? t.danger
+              : (v == Verdict::None || v == Verdict::TooShort) ? t.dim : warn;
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, Mix(t.card, vc, 0.16f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * scale_);
+  ImGui::BeginChild("##verdict", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+  std::string tk = std::string(vk) + "_t", dk = std::string(vk) + "_d";
+  ImGui::PushStyleColor(ImGuiCol_Text, vc);
+  ImGui::SetWindowFontScale(1.2f);
+  ImGui::TextWrapped("%s", Tr(tk.c_str(), lang));
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::PopStyleColor();
+  ImGui::TextWrapped("%s", Tr(dk.c_str(), lang));
+  if (s.done) {
+    ImGui::Dummy(ImVec2(0, 4));
+    const char* ctx = st_->driverOff || !st_->engineOk ? "doc_ctx_off"
+                      : (pg || st_->eng->blockedApps() + st_->eng->throttledApps() > 0) ? "doc_ctx_on" : "doc_ctx_idle";
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextWrapped("%s", Tr(ctx, lang));
+    ImGui::PopStyleColor();
+  }
+  ImGui::Dummy(ImVec2(0, 2));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("doc_footer", lang));
+  ImGui::PopStyleColor();
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 6));
   // ---- numbers ----
   if (hasData) {
     if (ImGui::BeginTable("##doctbl", 4, ImGuiTableFlags_SizingStretchProp)) {
@@ -814,37 +846,6 @@ void UiRuntime::drawDoctor() {
     ImGui::Dummy(ImVec2(0, 4));
   }
 
-  // ---- verdict card ----
-  Verdict v = s.verdict;
-  const char* vk = VerdictKey(v);
-  ImVec4 vc = (v == Verdict::Healthy) ? t.good
-              : (v == Verdict::LocalWifi || v == Verdict::LocalWired || v == Verdict::RouterOrIsp) ? t.danger
-              : (v == Verdict::None || v == Verdict::TooShort) ? t.dim : warn;
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, Mix(t.card, vc, 0.16f));
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * scale_);
-  ImGui::BeginChild("##verdict", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-  std::string tk = std::string(vk) + "_t", dk = std::string(vk) + "_d";
-  ImGui::PushStyleColor(ImGuiCol_Text, vc);
-  ImGui::SetWindowFontScale(1.2f);
-  ImGui::TextWrapped("%s", Tr(tk.c_str(), lang));
-  ImGui::SetWindowFontScale(1.0f);
-  ImGui::PopStyleColor();
-  ImGui::TextWrapped("%s", Tr(dk.c_str(), lang));
-  if (s.done) {
-    ImGui::Dummy(ImVec2(0, 4));
-    const char* ctx = st_->driverOff || !st_->engineOk ? "doc_ctx_off"
-                      : (pg || st_->eng->blockedApps() + st_->eng->throttledApps() > 0) ? "doc_ctx_on" : "doc_ctx_idle";
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::TextWrapped("%s", Tr(ctx, lang));
-    ImGui::PopStyleColor();
-  }
-  ImGui::Dummy(ImVec2(0, 2));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("doc_footer", lang));
-  ImGui::PopStyleColor();
-  ImGui::EndChild();
-  ImGui::PopStyleVar();
-  ImGui::PopStyleColor();
 }
 
 void UiRuntime::drawSettings() {
