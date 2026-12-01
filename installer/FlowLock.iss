@@ -22,6 +22,9 @@ UninstallDisplayName={#AppName} {#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; The user asked for the classic wizard shape: Welcome first, then the license.
+; Modern style hides Welcome by default, so turn it back on.
+DisableWelcomePage=no
 LicenseFile=..\LICENSE
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
