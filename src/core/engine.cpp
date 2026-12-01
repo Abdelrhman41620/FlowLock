@@ -110,8 +110,14 @@ bool IsEssentialName(const std::string& name) {
       // OpenProcess failed (protected process, e.g. anti-cheat): we cannot know
       // what it is, so it can never be a blocking target.
       "unknown",
+      "shellhost.exe",
       // Kaspersky
       "avp.exe", "avpui.exe", "ksde.exe", "kavfs.exe", "klswd.exe",
+      // AMD / Radeon driver stack
+      "atieclxx.exe", "atiesrxx.exe", "amdow.exe", "amdrsserv.exe",
+      "amdrssrcext.exe", "radeonsoftware.exe",
+      // GlassWire firewall service and UI: cutting its service breaks his firewall
+      "gwctlsrv.exe", "glasswire.exe",
       // Avast / AVG
       "avastsvc.exe", "avastui.exe", "avgui.exe", "avgsvc.exe",
       // Microsoft Defender extra, Malwarebytes, McAfee, Norton, Bitdefender, ESET
@@ -131,7 +137,8 @@ bool IsGameCompanion(const std::string& name) {
   // (Riot Vanguard) losing its connection is what took Valorant down.
   static const char* kComp[] = {
       "vgc.exe", "vgtray.exe", "riotclientservices.exe", "riotclientux.exe",
-      "riotclientuxrender.exe", "riot client.exe", "beservice.exe", "beservice_fn.exe",
+      "riotclientuxrender.exe", "riotclientcrashhandler.exe", "riot client.exe",
+      "beservice.exe", "beservice_fn.exe",
       "easyanticheat.exe", "easyanticheat_eos.exe", "eac_launcher.exe",
   };
   for (const char* c : kComp) {
