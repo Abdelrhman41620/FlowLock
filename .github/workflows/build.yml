@@ -118,7 +118,7 @@ jobs:
             Get-Content (Join-Path $dir "status.json") -Raw | Write-Host
             $t0 = Get-Date; $r1 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\g1.bin -TimeoutSec 60; $r1 = "ok" } catch { $r1 = "fail" }
             Write-Host "TEST before-press download=$r1 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
-            $h = [FL.W]::FindWindow("FlowLockGameButton", $null)
+            $h = [FL.W]::FindWindow("FlowLockGameButton", "FlowLock")
             $rc = New-Object FL.W+RECT
             if ($h -ne [System.IntPtr]::Zero) { [void][FL.W]::GetWindowRect($h, [ref]$rc) }
             Write-Host "TEST button hwnd=$h visible=$([FL.W]::IsWindowVisible($h)) rect=$($rc.Left),$($rc.Top),$($rc.Right),$($rc.Bottom)"
