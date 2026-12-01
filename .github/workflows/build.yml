@@ -252,7 +252,7 @@ jobs:
           $p = Start-Process -FilePath "dist\installer\FlowLock-Setup.exe" -PassThru
           Start-Sleep -Seconds 4
           Shot "wizard-1-welcome"
-          foreach ($pg in @("wizard-2","wizard-3","wizard-4")) {
+          foreach ($pg in @("wizard-2","wizard-3","wizard-4","wizard-5")) {
             [void]$sh.AppActivate($p.Id)
             Start-Sleep -Milliseconds 500
             [System.Windows.Forms.SendKeys]::SendWait("%n")
