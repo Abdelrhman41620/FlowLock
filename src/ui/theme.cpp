@@ -48,9 +48,10 @@ void ApplyTheme(int idx, float scale) {
   s.ItemSpacing = ImVec2(12, 10);
   s.CellPadding = ImVec2(10, 9);
   s.ScrollbarSize = 12;
+  // 1px borders: flat surfaces without strokes read as one floating panel.
   s.WindowBorderSize = 0;
-  s.ChildBorderSize = 0;
-  s.FrameBorderSize = 0;
+  s.ChildBorderSize = 1;
+  s.FrameBorderSize = 1;
   s.ScaleAllSizes(scale);
   ImVec4* c = s.Colors;
   c[ImGuiCol_Text] = t.text;

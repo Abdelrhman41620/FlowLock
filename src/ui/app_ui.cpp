@@ -70,7 +70,9 @@ bool Toggle(const char* id, bool* v, const Theme& t) {
   ImVec4 bg = Mix(off, t.accent, a);
   dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(bg), h * 0.5f);
   float cx = p.x + h * 0.5f + a * (w - h);
-  dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), h * 0.38f, IM_COL32(240, 240, 235, 255));
+  // A bright thumb on an OFF toggle reads as ON: gray when off, light when on.
+  ImVec4 thumb = Mix(ImVec4(0.55f, 0.58f, 0.56f, 1.0f), ImVec4(0.94f, 0.96f, 0.94f, 1.0f), a);
+  dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), h * 0.38f, ImGui::ColorConvertFloat4ToU32(thumb));
   return changed;
 }
 
@@ -324,6 +326,8 @@ void UiRuntime::draw() {
     case 5: drawFeatures(); break;
     default: drawAbout(); break;
   }
+  // Bottom padding: the last element must never sit clipped at the panel edge.
+  ImGui::Dummy(ImVec2(0, 24 * scale_));
   ImGui::EndChild();
   ImGui::End();
 }
@@ -357,16 +361,17 @@ void UiRuntime::drawHeader() {
   else msg = Tr("protected", lang);
   ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2);
   Pill(msg, col, t.text);
-  // right side: totals
-  char tot[96];
-  std::snprintf(tot, sizeof tot, "%s %s   %s %s", Tr("down", lang), Rate(st_->eng->totalDownBps()).c_str(),
-                Tr("up", lang), Rate(st_->eng->totalUpBps()).c_str());
-  float tw = ImGui::CalcTextSize(tot).x;
-  ImGui::SameLine(ImGui::GetWindowWidth() - tw - ImGui::GetStyle().WindowPadding.x);
-  ImGui::AlignTextToFramePadding();
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextUnformatted(tot);
-  ImGui::PopStyleColor();
+  // right side: totals as small counter pills, down in sage, up in accent2
+  char db[48], ub[48];
+  std::snprintf(db, sizeof db, "%s  %s", Tr("down", lang), Rate(st_->eng->totalDownBps()).c_str());
+  std::snprintf(ub, sizeof ub, "%s  %s", Tr("up", lang), Rate(st_->eng->totalUpBps()).c_str());
+  float s = ImGui::GetFontSize() / 17.f;
+  float pw = ImGui::CalcTextSize(db).x + 28 * s + ImGui::CalcTextSize(ub).x + 28 * s + 8;
+  ImGui::SameLine(ImGui::GetWindowWidth() - pw - ImGui::GetStyle().WindowPadding.x);
+  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2);
+  Pill(db, Mix(t.card, t.accent, 0.22f), t.text);
+  ImGui::SameLine(0, 8);
+  Pill(ub, Mix(t.card, t.accent2, 0.22f), t.text);
 
   ImGui::Dummy(ImVec2(0, 4));
   const char* keys[7] = {"apps", "game", "ping", "doctor", "settings", "features", "about"};
@@ -569,8 +574,11 @@ void UiRuntime::drawGame() {
 
   ImGui::Dummy(ImVec2(0, 8));
   ImGui::TextUnformatted(Tr("mode_title", lang));
+  // Ring radios: a 1px frame around the circle, filled dot for the selected.
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
   if (ImGui::RadioButton(Lbl("mode_cut", lang, "mc").c_str(), strict)) { strict = true; changed = true; }
   if (ImGui::RadioButton(Lbl("mode_slow", lang, "ms").c_str(), !strict)) { strict = false; changed = true; }
+  ImGui::PopStyleVar();
   if (!strict) {
     ImGui::SetNextItemWidth(320 * scale_);
     if (ImGui::SliderInt("##bg", &bg, 8, 1024, "%d KB/s")) changed = true;
@@ -1010,7 +1018,8 @@ void UiRuntime::drawFeatures() {
     std::snprintf(dk, sizeof dk, "feat_%d_d", i);
     std::snprintf(id, sizeof id, "##f%d", i);
     ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
+    // Feature titles in the theme accent: the blue accent2 reads off-theme.
+    ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
     ImGui::TextUnformatted(Tr(tk, lang));
     ImGui::PopStyleColor();
     ImGui::TextWrapped("%s", Tr(dk, lang));
