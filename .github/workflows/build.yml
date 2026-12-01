@@ -511,8 +511,12 @@ jobs:
             # The game itself downloads at full speed while game mode is ON.
             $g = Start-Process $fake -ArgumentList "-s","-o","$env:TEMP\gm-game.bin","--max-time","25",$url -PassThru -Wait
             Write-Host "TEST gm game-download exit=$($g.ExitCode) size=$((Get-Item $env:TEMP\gm-game.bin -ErrorAction SilentlyContinue).Length) of 50000000 (full = game spared)"
-            # An ordinary background app is still cut.
-            $b = Start-Process curl.exe -ArgumentList "-s","-o","$env:TEMP\gm-bg.bin","--max-time","20",$url -PassThru -Wait
+            # An ordinary background app is still cut. (A renamed copy: the
+            # real curl.exe lives under C:\Windows, which the cut deliberately
+            # spares as a system path.)
+            $bgexe = Join-Path $env:TEMP "fl-bg-curl.exe"
+            Copy-Item "$env:WINDIR\System32\curl.exe" $bgexe -Force
+            $b = Start-Process $bgexe -ArgumentList "-s","-o","$env:TEMP\gm-bg.bin","--max-time","20",$url -PassThru -Wait
             Write-Host "TEST gm background-curl exit=$($b.ExitCode) size=$((Get-Item $env:TEMP\gm-bg.bin -ErrorAction SilentlyContinue).Length) (must fail or be partial = cut works)"
             # DNS keeps working while the cut is active.
             $dns = $true; try { [void](Resolve-DnsName example.com -ErrorAction Stop) } catch { $dns = $false }
@@ -521,7 +525,7 @@ jobs:
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
             $bn = ($st.blockedNames -join ",").ToLower()
             Write-Host "TEST gm blocked-names = [$bn]"
-            Write-Host "TEST gm game-not-blocked=$($bn -notmatch 'valorant') system-not-blocked=$($bn -notmatch 'svchost|msmpeng|lsass') unknown-not-blocked=$($bn -notmatch 'unknown')"
+            Write-Host "TEST gm game-not-blocked=$($bn -notmatch 'valorant') system-not-blocked=$($bn -notmatch 'svchost|msmpeng|lsass') unknown-not-blocked=$($bn -notmatch 'unknown') bg-blocked=$($bn -match 'fl-bg-curl')"
           } finally {
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
