@@ -92,6 +92,7 @@ bool IsEssentialName(const std::string& name) {
       "runtimebroker.exe", "dllhost.exe", "searchhost.exe", "searchui.exe",
       "startmenuexperiencehost.exe", "shellexperiencehost.exe", "crossdeviceservice.exe",
       "securityhealthservice.exe", "securityhealthhost.exe", "msmpeng.exe", "nissrv.exe",
+      "mpdefendercoreservice.exe", "msmpsvc.exe", "mpcmdrun.exe",
       "fontdrvhost.exe", "spoolsv.exe", "dashost.exe", "wlanext.exe", "wmiprvse.exe",
       "system", "registry", "memory compression", "secure system", "idle",
       // Kaspersky
