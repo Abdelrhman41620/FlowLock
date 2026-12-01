@@ -249,6 +249,8 @@ jobs:
             Write-Host "WIZARD shot $name"
           }
           $sh = New-Object -ComObject WScript.Shell
+          [void](New-Object -ComObject Shell.Application).MinimizeAll()
+          Start-Sleep -Milliseconds 800
           $p = Start-Process -FilePath "dist\installer\FlowLock-Setup.exe" -PassThru
           Start-Sleep -Seconds 4
           Shot "wizard-0-language"
@@ -256,14 +258,17 @@ jobs:
           [void]$sh.AppActivate($p.Id)
           Start-Sleep -Milliseconds 500
           [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
-          Start-Sleep -Seconds 2
-          Shot "wizard-1-welcome"
-          foreach ($pg in @("wizard-2","wizard-3","wizard-4","wizard-5")) {
+          Start-Sleep -Seconds 3
+          foreach ($pg in @("wizard-1","wizard-2","wizard-3","wizard-4","wizard-5")) {
+            Shot $pg
             [void]$sh.AppActivate($p.Id)
-            Start-Sleep -Milliseconds 500
+            Start-Sleep -Milliseconds 400
+            # Alt+A selects "I accept the agreement" on the license page (Next is
+            # disabled until then) and is inert on every other page.
+            [System.Windows.Forms.SendKeys]::SendWait("%a")
+            Start-Sleep -Milliseconds 300
             [System.Windows.Forms.SendKeys]::SendWait("%n")
             Start-Sleep -Seconds 2
-            Shot $pg
           }
           [void]$sh.AppActivate($p.Id)
           Start-Sleep -Milliseconds 400
