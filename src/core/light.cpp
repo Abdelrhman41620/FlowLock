@@ -31,7 +31,36 @@ std::string ExeNameOf(const std::string& path) {
 }
 
 std::wstring BlockName(const std::string& path) {
-  return Widen(std::string(kPrefix) + " block " + ExeNameOf(path) + " " + Hash8(Lower(path)));
+  return Widen(std::string("FlowLock block ") + ExeNameOf(path) + " " + Hash8(Lower(path)));
+}
+
+// Every rule name this app created, read back from Windows itself.
+std::vector<std::wstring> CollectNames(INetFwRules* rules) {
+  std::vector<std::wstring> out;
+  IUnknown* en = nullptr;
+  if (FAILED(rules->get__NewEnum(&en)) || !en) return out;
+  IEnumVARIANT* ev = nullptr;
+  if (SUCCEEDED(en->QueryInterface(IID_IEnumVARIANT, (void**)&ev)) && ev) {
+    VARIANT v;
+    VariantInit(&v);
+    while (ev->Next(1, &v, nullptr) == S_OK) {
+      if (v.vt == VT_DISPATCH) {
+        INetFwRule* r = nullptr;
+        if (SUCCEEDED(v.pdispVal->QueryInterface(__uuidof(INetFwRule), (void**)&r)) && r) {
+          BSTR nm = nullptr;
+          if (SUCCEEDED(r->get_Name(&nm)) && nm) {
+            if (wcsncmp(nm, kPrefix, wcslen(kPrefix)) == 0) out.emplace_back(nm);
+            SysFreeString(nm);
+          }
+          r->Release();
+        }
+      }
+      VariantClear(&v);
+    }
+    ev->Release();
+  }
+  en->Release();
+  return out;
 }
 std::wstring QosName(const std::string& path) { return std::wstring(kQosPrefix) + Widen(Hash8(Lower(path))); }
 
@@ -162,25 +191,11 @@ bool LightRules::addBlock(const std::string& path, std::string& err) {
 bool LightRules::removeBlock(const std::string& path, std::string& err) {
   if (!rules_) return false;
   INetFwRules* rules = (INetFwRules*)rules_;
-  Bstr want(BlockName(path).c_str());
-  long n = 0;
-  rules->get_Count(&n);
-  for (long i = 1; i <= n; i++) {
-    VARIANT v;
-    VariantInit(&v);
-    v.vt = VT_I4;
-    v.lVal = i;
-    INetFwRule* r = nullptr;
-    if (FAILED(rules->Item(v, &r)) || !r) continue;
-    BSTR nm = nullptr;
-    bool hit = false;
-    if (SUCCEEDED(r->get_Name(&nm)) && nm) {
-      hit = (want.b && wcscmp(nm, want.b) == 0);
-      SysFreeString(nm);
-    }
-    r->Release();
-    if (hit) {
-      HRESULT hr = rules->Remove(want);
+  std::wstring want = BlockName(path);
+  for (const auto& nm : CollectNames(rules)) {
+    if (nm == want) {
+      Bstr b(nm.c_str());
+      HRESULT hr = rules->Remove(b);
       if (FAILED(hr)) {
         err = "could not remove a firewall rule";
         return false;
@@ -242,25 +257,7 @@ int LightRules::setThrottled(const std::map<std::string, long long>& bits, std::
 
 int LightRules::countRules() {
   if (!rules_) return -1;
-  INetFwRules* rules = (INetFwRules*)rules_;
-  long count = 0;
-  rules->get_Count(&count);
-  int n = 0;
-  for (long i = 1; i <= count; i++) {
-    VARIANT v;
-    VariantInit(&v);
-    v.vt = VT_I4;
-    v.lVal = i;
-    INetFwRule* r = nullptr;
-    if (FAILED(rules->Item(v, &r)) || !r) continue;
-    BSTR nm = nullptr;
-    if (SUCCEEDED(r->get_Name(&nm)) && nm) {
-      if (wcsncmp(nm, kPrefix, wcslen(kPrefix)) == 0) n++;
-      SysFreeString(nm);
-    }
-    r->Release();
-  }
-  return n;
+  return (int)CollectNames((INetFwRules*)rules_).size();
 }
 
 int LightRules::countQos() {
@@ -309,23 +306,7 @@ int LightRules::purgeAll() {
   int n = 0;
   if (rules_) {
     INetFwRules* rules = (INetFwRules*)rules_;
-    std::vector<std::wstring> names;
-    long count = 0;
-    rules->get_Count(&count);
-    for (long i = 1; i <= count; i++) {
-      VARIANT v;
-      VariantInit(&v);
-      v.vt = VT_I4;
-      v.lVal = i;
-      INetFwRule* r = nullptr;
-      if (FAILED(rules->Item(v, &r)) || !r) continue;
-      BSTR nm = nullptr;
-      if (SUCCEEDED(r->get_Name(&nm)) && nm) {
-        if (wcsncmp(nm, kPrefix, wcslen(kPrefix)) == 0) names.emplace_back(nm);
-        SysFreeString(nm);
-      }
-      r->Release();
-    }
+    std::vector<std::wstring> names = CollectNames(rules);
     for (const auto& nm : names) {
       Bstr b(nm.c_str());
       if (SUCCEEDED(rules->Remove(b))) n++;
