@@ -1061,4 +1061,16 @@ void UiRuntime::drawAbout() {
   ImGui::PopStyleColor();
   ImGui::SameLine();
   if (ImGui::SmallButton("copy###copyrepo")) ImGui::SetClipboardText("https://github.com/Abdelrhman41620/FlowLock");
+  ImGui::Dummy(ImVec2(0, 10));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+  ImGui::TextUnformatted(Tr("support_title", lang));
+  ImGui::PopStyleColor();
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("support_hint", lang));
+  ImGui::PopStyleColor();
+  if (ImGui::Button(Lbl("support_whatsapp", lang, "wa").c_str()))
+    ShellExecuteW(hwnd_, L"open", L"https://wa.me/201013881428", nullptr, nullptr, SW_SHOWNORMAL);
+  ImGui::SameLine();
+  if (ImGui::Button(Lbl("support_discord", lang, "dc").c_str()))
+    ShellExecuteW(hwnd_, L"open", L"https://discord.gg/wpJt8gT3Tk", nullptr, nullptr, SW_SHOWNORMAL);
 }

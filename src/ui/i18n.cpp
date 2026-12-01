@@ -159,6 +159,11 @@ const Entry kEntries[] = {
     {"about_keys", "Hotkeys: Ctrl+Alt+M panic mute, Ctrl+Alt+G game mode.", "الاختصارات: Ctrl+Alt+M كتم الطوارئ، Ctrl+Alt+G وضع الألعاب."},
     {"about_thanks", "Driver by basil00 (WinDivert). Interface by Dear ImGui. Built for one gamer's PC and shared as it is.",
      "الدرايفر من basil00 (WinDivert). الواجهة بـ Dear ImGui. اتعمل لجهاز لاعب واحد وبيتشارك زي ما هو."},
+    {"support_title", "Contact support", "تواصل مع الدعم"},
+    {"support_hint", "Message us on WhatsApp or Discord. Say what you were doing when the problem happened and include your version number.",
+     "كلمنا على واتساب أو ديسكورد. قولنا كنت بتعمل إيه لما المشكلة حصلت واكتب رقم الإصدار."},
+    {"support_whatsapp", "WhatsApp", "واتساب"},
+    {"support_discord", "Discord", "ديسكورد"},
     {"version", "Version", "الإصدار"},
 };
 
