@@ -112,12 +112,24 @@ std::string ShapeArabicUtf8(const std::string& logical) {
   auto isLtr = [](char32_t c) {
     return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '%';
   };
+  auto isNeutral = [](char32_t c) { return c == ' ' || c == '+' || c == '-' || c == ':' || c == '/' || c == '(' || c == ')'; };
+  std::vector<bool> dir(sh.size());  // true = LTR
+  for (size_t i = 0; i < sh.size(); i++) dir[i] = isLtr(sh[i]);
+  for (size_t i = 0; i < sh.size(); i++) {
+    if (!isNeutral(sh[i])) continue;
+    size_t j = i;
+    while (j > 0 && isNeutral(sh[j - 1])) j--;
+    size_t k = i;
+    while (k + 1 < sh.size() && isNeutral(sh[k + 1])) k++;
+    bool before = j > 0 && isLtr(sh[j - 1]);
+    bool after = k + 1 < sh.size() && isLtr(sh[k + 1]);
+    dir[i] = before && after;
+  }
   struct Run { bool ltr; std::vector<char32_t> ch; };
   std::vector<Run> runs;
-  for (auto c : sh) {
-    bool l = isLtr(c);
-    if (!runs.empty() && runs.back().ltr == l) runs.back().ch.push_back(c);
-    else runs.push_back({l, {c}});
+  for (size_t i = 0; i < sh.size(); i++) {
+    if (!runs.empty() && runs.back().ltr == dir[i]) runs.back().ch.push_back(sh[i]);
+    else runs.push_back({(bool)dir[i], {sh[i]}});
   }
   std::string out;
   for (size_t r = runs.size(); r-- > 0;) {
