@@ -6,6 +6,9 @@
 #include <vector>
 
 #define FLOWLOCK_VERSION "1.1.0"
+#if __has_include("flowlock_build.h")
+#include "flowlock_build.h"
+#endif
 #ifndef FLOWLOCK_BUILD
 #define FLOWLOCK_BUILD "dev"
 #endif
