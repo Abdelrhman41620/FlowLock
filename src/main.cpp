@@ -1,12 +1,17 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <psapi.h>
+#include <shlobj.h>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include "config.h"
 #include "core/engine.h"
+#include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/i18n.h"
 #include "ui/osd.h"
+#include "ui/overlay.h"
 #include "util.h"
 
 namespace {
@@ -14,7 +19,8 @@ constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_SHOWUI = WM_APP + 2;
 constexpr UINT_PTR TIMER_TICK = 1;
 constexpr int HOTKEY_PANIC = 1;
-enum { ID_OPEN = 100, ID_PANIC, ID_QUIT };
+constexpr int HOTKEY_GAME = 2;
+enum { ID_OPEN = 100, ID_PANIC, ID_QUIT, ID_GAME };
 
 Config g_cfg;
 Engine* g_eng = nullptr;
@@ -41,7 +47,7 @@ void AddTrayIcon() {
   g_nid.uID = 1;
   g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
   g_nid.uCallbackMessage = WM_TRAY;
-  g_nid.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+  g_nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
   wcscpy_s(g_nid.szTip, L"FlowLock");
   Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
@@ -69,6 +75,63 @@ void TogglePanic() {
   Notify(L"FlowLock", on ? L"Panic Mute ON: non-game traffic blocked" : L"Panic Mute OFF");
 }
 
+// A small machine-readable state file, so what the app thinks can be checked from
+// outside (tests, support, a screenshot run) without reading the interface.
+void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
+  static DWORD last = 0;
+  DWORD now = GetTickCount();
+  if (last && now - last < 900) return;
+  last = now;
+  PWSTR p = nullptr;
+  std::filesystem::path dir = L".";
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) {
+    dir = std::filesystem::path(p) / L"FlowLock";
+    CoTaskMemFree(p);
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  nlohmann::json j;
+  j["version"] = FLOWLOCK_VERSION;
+  j["engineOk"] = engineOk;
+  j["detectedGame"] = eng.detectedGame();
+  j["detectedForeground"] = eng.detectedForeground();
+  j["launcher"] = eng.launcherRunning();
+  j["gameMode"] = eng.engaged();
+  j["engagedGame"] = eng.engagedGame();
+  j["blockedApps"] = eng.blockedApps();
+  j["throttledApps"] = eng.throttledApps();
+  j["pingMs"] = eng.pingMs();
+  j["downBps"] = eng.totalDownBps();
+  j["upBps"] = eng.totalUpBps();
+  j["overlayVisible"] = OverlayVisible();
+  j["pid"] = (int)GetCurrentProcessId();
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    j["allowed"] = cfg.allow;
+    j["strictCut"] = cfg.strictCut;
+    j["overlay"] = cfg.overlay;
+    j["lang"] = cfg.lang;
+  }
+  std::ofstream f(dir / L"status.json", std::ios::trunc);
+  if (f) f << j.dump(2);
+}
+
+void ToggleGameMode() {
+  if (!g_eng) return;
+  if (g_eng->engaged()) {
+    g_eng->disengage();
+    Notify(L"FlowLock", L"Game mode off");
+    return;
+  }
+  std::string det = g_eng->detectedGame();
+  if (det.empty()) {
+    Notify(L"FlowLock", L"No game detected");
+    return;
+  }
+  g_eng->engage(det);
+  Notify(L"FlowLock", L"Game mode on");
+}
+
 void TrayMenu() {
   HMENU m = CreatePopupMenu();
   int lang;
@@ -77,6 +140,7 @@ void TrayMenu() {
     lang = g_cfg.lang;
   }
   AppendMenuW(m, MF_STRING, ID_OPEN, Widen(lang == 0 ? Tr("open", 0) : "Open FlowLock").c_str());
+  AppendMenuW(m, MF_STRING | (g_eng->engaged() ? MF_CHECKED : 0), ID_GAME, L"Game mode (Ctrl+Alt+G)");
   AppendMenuW(m, MF_STRING | (g_eng->panic() ? MF_CHECKED : 0), ID_PANIC, L"Panic Mute (Ctrl+Alt+M)");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, ID_QUIT, L"Quit");
@@ -87,6 +151,7 @@ void TrayMenu() {
   DestroyMenu(m);
   PostMessageW(g_tray, WM_NULL, 0, 0);
   if (cmd == ID_OPEN) ShowUi();
+  else if (cmd == ID_GAME) ToggleGameMode();
   else if (cmd == ID_PANIC) TogglePanic();
   else if (cmd == ID_QUIT) PostQuitMessage(0);
 }
@@ -101,10 +166,13 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SHOWUI: ShowUi(); return 0;
     case WM_HOTKEY:
       if (w == HOTKEY_PANIC) TogglePanic();
+      else if (w == HOTKEY_GAME) ToggleGameMode();
       return 0;
     case WM_TIMER:
       if (w == TIMER_TICK) {
         OsdTick(g_inst, g_cfg, *g_eng);
+        OverlayTick(g_inst, g_cfg, *g_eng);
+        if (g_eng) WriteStatus(g_cfg, *g_eng, true);
         if (g_cfg.dirty) g_cfg.save();
       }
       return 0;
@@ -158,6 +226,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
   AddTrayIcon();
   RegisterHotKey(g_tray, HOTKEY_PANIC, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M');
+  RegisterHotKey(g_tray, HOTKEY_GAME, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'G');
   SetTimer(g_tray, TIMER_TICK, 1000, nullptr);
 
   if (!startInTray || !g_state.engineOk) ShowUi();
@@ -182,7 +251,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
 
   g_ui.destroy();
   OsdShutdown();
+  OverlayShutdown();
   UnregisterHotKey(g_tray, HOTKEY_PANIC);
+  UnregisterHotKey(g_tray, HOTKEY_GAME);
   KillTimer(g_tray, TIMER_TICK);
   Shell_NotifyIconW(NIM_DELETE, &g_nid);
   engine.stop();

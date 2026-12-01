@@ -175,7 +175,7 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   wc.lpfnWndProc = UiProc;
   wc.hInstance = inst;
   wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-  wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+  wc.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
   wc.lpszClassName = kUiClass;
   RegisterClassExW(&wc);
   UINT dpi = GetDpiForSystem();
@@ -297,7 +297,8 @@ void UiRuntime::draw() {
     case 0: drawApps(); break;
     case 1: drawGame(); break;
     case 2: drawPing(); break;
-    default: drawSettings(); break;
+    case 3: drawSettings(); break;
+    default: drawAbout(); break;
   }
   ImGui::EndChild();
   ImGui::End();
@@ -324,7 +325,8 @@ void UiRuntime::drawHeader() {
   ImVec4 col = Mix(t.card, t.good, 0.25f);
   if (!st_->engineOk) { msg = Tr("engine_off", lang); col = Mix(t.card, t.danger, 0.35f); }
   else if (st_->eng->panic()) { msg = Tr("panic_on", lang); col = Mix(t.card, t.danger, 0.35f); }
-  else if (st_->eng->gameActive() && st_->cfg->gameMode) { msg = Tr("game_on", lang); col = Mix(t.card, t.accent, 0.3f); }
+  else if (st_->eng->engaged()) { msg = Tr("game_on", lang); col = Mix(t.card, t.good, 0.35f); }
+  else if (!st_->eng->detectedGame().empty()) { msg = Tr("game_detected", lang); col = Mix(t.card, t.accent, 0.3f); }
   else if (st_->eng->pingGuardActive()) { msg = Tr("ping_on", lang); col = Mix(t.card, t.accent2, 0.3f); }
   else msg = Tr("protected", lang);
   ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2);
@@ -341,8 +343,8 @@ void UiRuntime::drawHeader() {
   ImGui::PopStyleColor();
 
   ImGui::Dummy(ImVec2(0, 4));
-  const char* keys[4] = {"apps", "game", "ping", "settings"};
-  for (int i = 0; i < 4; i++) {
+  const char* keys[5] = {"apps", "game", "ping", "settings", "about"};
+  for (int i = 0; i < 5; i++) {
     if (i) ImGui::SameLine();
     bool sel = tab_ == i;
     ImGui::PushStyleColor(ImGuiCol_Button, sel ? Mix(t.cardHi, t.accent, 0.35f) : t.card);
@@ -426,6 +428,7 @@ void UiRuntime::drawApps() {
     if (r.blocked) { ImGui::PushStyleColor(ImGuiCol_Text, t.danger); ImGui::TextUnformatted(Tr("st_blocked", lang)); ImGui::PopStyleColor(); }
     else if (r.throttled) { ImGui::PushStyleColor(ImGuiCol_Text, t.accent2); ImGui::TextUnformatted(Tr("st_throttled", lang)); ImGui::PopStyleColor(); }
     else if (r.isGame) { ImGui::PushStyleColor(ImGuiCol_Text, t.accent); ImGui::TextUnformatted(Tr("st_game", lang)); ImGui::PopStyleColor(); }
+    else if (r.allowed && st_->eng->engaged()) { ImGui::PushStyleColor(ImGuiCol_Text, t.good); ImGui::TextUnformatted(Tr("st_allowed", lang)); ImGui::PopStyleColor(); }
     else { ImGui::PushStyleColor(ImGuiCol_Text, t.dim); ImGui::TextUnformatted(Tr("st_ok", lang)); ImGui::PopStyleColor(); }
     if (changed) {
       rule.downKB = std::clamp(rule.downKB, 0, 10000000);
@@ -445,38 +448,127 @@ void UiRuntime::drawGame() {
   int lang = cfg.lang;
   const Theme& t = GetTheme(cfg.theme);
   bool gm = cfg.gameMode;
+  bool strict = cfg.strictCut;
+  bool ov = cfg.overlay;
   int bg = cfg.bgLimitKB;
   std::vector<std::string> games = cfg.games;
+  std::vector<std::string> allow = cfg.allow;
   lk.unlock();
   bool changed = false;
+  std::string det = st_->eng->detectedGame();
+  bool engaged = st_->eng->engaged();
+
+  ImGui::BeginChild("##gamescroll", ImVec2(0, 0));
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(Tr("game_toggle", lang));
   ImGui::SameLine(0, 16 * scale_);
   if (Toggle("##gm", &gm, t)) changed = true;
+  ImGui::SameLine(0, 26 * scale_);
+  if (engaged)
+    Pill(Tr("gm_on", lang), Mix(t.card, t.good, 0.40f), t.text);
+  else if (!det.empty())
+    Pill(Tr("detected", lang), Mix(t.card, t.accent, 0.35f), t.text);
+  else
+    Pill(Tr("no_game", lang), t.cardHi, t.dim);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr("game_hint", lang));
   ImGui::PopStyleColor();
+
   ImGui::Dummy(ImVec2(0, 6));
-  ImGui::TextUnformatted(Tr("bg_limit", lang));
-  ImGui::SetNextItemWidth(320 * scale_);
-  if (ImGui::SliderInt("##bg", &bg, 8, 1024, "%d KB/s")) changed = true;
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("detected", lang));
+  ImGui::PopStyleColor();
+  ImGui::SameLine();
+  if (!det.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(det.c_str());
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 18 * scale_);
+    if (engaged) {
+      if (ImGui::Button(Lbl("exit_gm", lang, "exitgm").c_str(), ImVec2(150 * scale_, 0))) st_->eng->disengage();
+    } else if (ImGui::Button(Lbl("enter_gm", lang, "entergm").c_str(), ImVec2(210 * scale_, 0))) {
+      st_->eng->engage(det);
+    }
+  } else {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(st_->eng->launcherRunning() ? Tr("launcher", lang) : Tr("no_game", lang));
+  }
+  if (engaged) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextWrapped("%s %s", Tr("gm_only", lang), st_->eng->engagedGame().c_str());
+    ImGui::PopStyleColor();
+  }
+
+  ImGui::Dummy(ImVec2(0, 8));
+  ImGui::TextUnformatted(Tr("mode_title", lang));
+  if (ImGui::RadioButton(Lbl("mode_cut", lang, "mc").c_str(), strict)) { strict = true; changed = true; }
+  if (ImGui::RadioButton(Lbl("mode_slow", lang, "ms").c_str(), !strict)) { strict = false; changed = true; }
+  if (!strict) {
+    ImGui::SetNextItemWidth(320 * scale_);
+    if (ImGui::SliderInt("##bg", &bg, 8, 1024, "%d KB/s")) changed = true;
+  }
   ImGui::Dummy(ImVec2(0, 6));
+  if (Toggle("##ov", &ov, t)) changed = true;
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("overlay_btn", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("overlay_hint", lang));
+  ImGui::TextUnformatted(Tr("gm_hotkey", lang));
+  ImGui::PopStyleColor();
+
+  ImGui::Dummy(ImVec2(0, 8));
+  ImGui::TextUnformatted(Tr("allow_list", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("allow_hint", lang));
+  ImGui::PopStyleColor();
+  ImGui::BeginChild("##allow", ImVec2(0, 110 * scale_), ImGuiChildFlags_Borders);
+  int rmAllow = -1;
+  for (size_t i = 0; i < allow.size(); i++) {
+    ImGui::PushID((int)(1000 + i));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(allow[i].c_str());
+    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
+    if (ImGui::SmallButton(Lbl("remove", lang, "rma").c_str())) rmAllow = (int)i;
+    ImGui::PopID();
+  }
+  ImGui::EndChild();
+  ImGui::SetNextItemWidth(240 * scale_);
+  if (ImGui::BeginCombo("##runallow", Tr("add_running", lang))) {
+    for (auto& r : rows_) {
+      if (std::find(allow.begin(), allow.end(), r.name) != allow.end()) continue;
+      if (ImGui::Selectable(r.name.c_str())) { allow.push_back(r.name); changed = true; }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(240 * scale_);
+  ImGui::InputTextWithHint("##manallow", Tr("add_manual", lang), manualAllow_, sizeof manualAllow_);
+  ImGui::SameLine();
+  if (ImGui::Button(Lbl("add", lang, "addallow").c_str()) && manualAllow_[0]) {
+    std::string n = Lower(manualAllow_);
+    if (std::find(allow.begin(), allow.end(), n) == allow.end()) allow.push_back(n);
+    manualAllow_[0] = 0;
+    changed = true;
+  }
+  if (rmAllow >= 0) { allow.erase(allow.begin() + rmAllow); changed = true; }
+
+  ImGui::Dummy(ImVec2(0, 8));
   ImGui::TextUnformatted(Tr("games_list", lang));
-  ImGui::BeginChild("##games", ImVec2(0, -80 * scale_), ImGuiChildFlags_Borders);
+  ImGui::BeginChild("##games", ImVec2(0, 150 * scale_), ImGuiChildFlags_Borders);
   int removeIdx = -1;
   for (size_t i = 0; i < games.size(); i++) {
     ImGui::PushID((int)i);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(games[i].c_str());
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
-    std::string id = Lbl("remove", lang, "rm");
-    if (ImGui::SmallButton(id.c_str())) removeIdx = (int)i;
+    if (ImGui::SmallButton(Lbl("remove", lang, "rm").c_str())) removeIdx = (int)i;
     ImGui::PopID();
   }
   ImGui::EndChild();
-  // add from running apps
-  std::string addLbl = Lbl("add_running", lang, "addrun");
-  ImGui::SetNextItemWidth(300 * scale_);
+  ImGui::SetNextItemWidth(240 * scale_);
   if (ImGui::BeginCombo("##running", Tr("add_running", lang))) {
     for (auto& r : rows_) {
       if (std::find(games.begin(), games.end(), r.name) != games.end()) continue;
@@ -485,22 +577,26 @@ void UiRuntime::drawGame() {
     ImGui::EndCombo();
   }
   ImGui::SameLine();
-  ImGui::SetNextItemWidth(260 * scale_);
+  ImGui::SetNextItemWidth(240 * scale_);
   ImGui::InputTextWithHint("##manual", Tr("add_manual", lang), manualGame_, sizeof manualGame_);
   ImGui::SameLine();
-  std::string addId = Lbl("add", lang, "addbtn");
-  if (ImGui::Button(addId.c_str()) && manualGame_[0]) {
+  if (ImGui::Button(Lbl("add", lang, "addbtn").c_str()) && manualGame_[0]) {
     std::string n = Lower(manualGame_);
     if (std::find(games.begin(), games.end(), n) == games.end()) games.push_back(n);
     manualGame_[0] = 0;
     changed = true;
   }
   if (removeIdx >= 0) { games.erase(games.begin() + removeIdx); changed = true; }
+  ImGui::EndChild();
+
   if (changed) {
     lk.lock();
     cfg.gameMode = gm;
+    cfg.strictCut = strict;
+    cfg.overlay = ov;
     cfg.bgLimitKB = bg;
     cfg.games = games;
+    cfg.allow = allow;
     cfg.dirty = true;
   }
 }
@@ -622,4 +718,63 @@ void UiRuntime::drawSettings() {
     cfg.osd = osd;
     cfg.dirty = true;
   }
+}
+
+void UiRuntime::drawAbout() {
+  Config& cfg = *st_->cfg;
+  int lang, theme;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+  }
+  const Theme& t = GetTheme(theme);
+  ImGui::Dummy(ImVec2(0, 4));
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  float s = 108 * scale_;
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s), ImGui::ColorConvertFloat4ToU32(t.cardHi), 26 * scale_);
+  ImU32 ac = ImGui::ColorConvertFloat4ToU32(t.accent);
+  ImU32 bgc = ImGui::ColorConvertFloat4ToU32(t.cardHi);
+  float cx = p.x + s * 0.5f;
+  float bw = s * 0.46f, bh = s * 0.33f, by = p.y + s * 0.52f;
+  dl->AddRectFilled(ImVec2(cx - bw / 2, by), ImVec2(cx + bw / 2, by + bh), ac, 9 * scale_);
+  dl->PathArcTo(ImVec2(cx, by), s * 0.16f, 3.14159265f, 6.28318531f, 40);
+  dl->PathStroke(ac, 0, s * 0.052f);
+  dl->AddCircleFilled(ImVec2(cx, by + bh * 0.40f), s * 0.032f, bgc);
+  dl->AddRectFilled(ImVec2(cx - s * 0.012f, by + bh * 0.40f), ImVec2(cx + s * 0.012f, by + bh * 0.78f), bgc, s * 0.012f);
+  ImGui::Dummy(ImVec2(s, s));
+  ImGui::SameLine(0, 24 * scale_);
+  ImGui::BeginGroup();
+  ImGui::SetWindowFontScale(1.6f);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+  ImGui::TextUnformatted("FlowLock");
+  ImGui::PopStyleColor();
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextUnformatted(Tr("about_tag", lang));
+  char ver[64];
+  std::snprintf(ver, sizeof ver, "%s %s", Tr("version", lang), FLOWLOCK_VERSION);
+  ImGui::TextUnformatted(ver);
+  ImGui::PopStyleColor();
+  ImGui::EndGroup();
+  ImGui::Dummy(ImVec2(0, 10));
+  ImGui::TextWrapped("%s", Tr("about_desc", lang));
+  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("about_engine", lang));
+  ImGui::TextWrapped("%s", Tr("about_license", lang));
+  ImGui::TextWrapped("%s", Tr("about_keys", lang));
+  ImGui::TextWrapped("%s", Tr("about_thanks", lang));
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 8));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextUnformatted(Tr("about_repo", lang));
+  ImGui::PopStyleColor();
+  ImGui::SameLine();
+  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+  ImGui::TextUnformatted("github.com/Abdelrhman41620/FlowLock");
+  ImGui::PopStyleColor();
+  ImGui::SameLine();
+  if (ImGui::SmallButton("copy###copyrepo")) ImGui::SetClipboardText("https://github.com/Abdelrhman41620/FlowLock");
 }

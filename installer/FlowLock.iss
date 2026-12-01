@@ -1,0 +1,60 @@
+; FlowLock installer (Inno Setup 6). Same shape as the VYRON setup: one Setup.exe,
+; Start Menu entry, optional desktop icon and start-with-Windows, clean uninstall.
+#define AppName "FlowLock"
+#define AppVersion "1.1.0"
+#define AppPublisher "Abdelrhman Mohamed"
+#define AppExe "FlowLock.exe"
+
+[Setup]
+AppId={{6C2A9E44-5B71-4E3B-9A2C-1D7B3E5F8A10}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher={#AppPublisher}
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+OutputDir=..\dist\installer
+OutputBaseFilename=FlowLock-Setup
+SetupIconFile=..\assets\flowlock.ico
+UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayName={#AppName} {#AppVersion}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+CloseApplications=no
+AllowNoIcons=yes
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "ar"; MessagesFile: "compiler:Languages\Arabic.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "autostart"; Description: "Start FlowLock with Windows (silent, in the tray)"; GroupDescription: "Startup:"; Flags: unchecked
+
+[Files]
+Source: "..\dist\FlowLock\FlowLock.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\FlowLock\WinDivert.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\FlowLock\WinDivert64.sys"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\FlowLock\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\FlowLock\README.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+
+[Run]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Create /TN ""FlowLock"" /TR ""\""{app}\{#AppExe}\"" --tray"" /SC ONLOGON /RL HIGHEST /F"; Flags: runhidden; Tasks: autostart
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""FlowLock"" /F"; Flags: runhidden; RunOnceId: "FlowLockTask"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"

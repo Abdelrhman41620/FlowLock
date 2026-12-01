@@ -20,6 +20,7 @@ struct ProcRow {
   bool blocked = false;
   bool throttled = false;
   bool isGame = false;
+  bool allowed = false;
 };
 
 class Engine {
@@ -32,7 +33,20 @@ class Engine {
   std::vector<ProcRow> snapshot();
   void setPanic(bool on) { panic_ = on; }
   bool panic() const { return panic_; }
-  bool gameActive() const { return gameActive_; }
+
+  // Detection only. It never touches the network by itself: it is what makes the
+  // on-screen button appear.
+  std::string detectedGame() const;
+  bool detectedForeground() const;
+  bool launcherRunning() const;
+
+  // Game mode is entered by the user (the button or Ctrl+Alt+G), never on its own.
+  bool engaged() const { return engaged_; }
+  std::string engagedGame() const;
+  void engage(const std::string& game);
+  void disengage();
+
+  bool gameActive() const { return engaged_; }  // kept for older call sites
   bool pingGuardActive() const { return pingActive_; }
   double pingMs() const { return pingMs_; }
   double pingBaseline() const { return pingBase_; }
@@ -40,6 +54,8 @@ class Engine {
   double totalDownBps() const { return totDown_; }
   double totalUpBps() const { return totUp_; }
   bool running() const { return running_; }
+  int blockedApps();
+  int throttledApps();
 
  private:
   struct Pkt {
@@ -60,6 +76,7 @@ class Engine {
     std::atomic<bool> blocked{false};
     bool throttled = false;
     bool isGame = false;
+    bool allowed = false;
     std::mutex qm;
     Limiter lim[2];  // 0 = down (inbound), 1 = up (outbound)
     bool pending = false;
@@ -70,7 +87,9 @@ class Engine {
   struct Policy {
     std::unordered_map<std::string, Rule> rules;
     std::unordered_set<std::string> games;
-    bool gameMode = true, pingGuard = false;
+    std::unordered_set<std::string> allow;
+    bool gameMode = true, pingGuard = false, strictCut = true, engaged = false;
+    std::string engagedGame;
     uint64_t bgBytes = 64 * 1024;
     std::string pingTarget;
     int threshold = 15;
@@ -86,18 +105,24 @@ class Engine {
   std::shared_ptr<Proc> getProc(uint32_t pid);
   uint32_t lookupPid(uint8_t proto, uint16_t lport, uint16_t rport);
   void refreshFallback();
-  void applyPolicy(Proc& p, const Policy& pol, bool gameActive, bool pingActive);
+  void applyPolicy(Proc& p, const Policy& pol, bool pingActive);
 
   Config& cfg_;
   void* net_ = nullptr;
   void* flow_ = nullptr;
   std::atomic<bool> running_{false};
   std::atomic<bool> panic_{false};
-  std::atomic<bool> gameActive_{false};
+  std::atomic<bool> engaged_{false};
   std::atomic<bool> pingActive_{false};
   std::atomic<double> pingMs_{0}, pingBase_{0};
   std::atomic<double> totDown_{0}, totUp_{0};
   uint32_t selfPid_ = 0;
+
+  mutable std::mutex detMu_;
+  std::string detected_;
+  std::string engagedGame_;
+  bool detFg_ = false;
+  bool launcher_ = false;
 
   std::mutex procMu_;
   std::unordered_map<uint32_t, std::shared_ptr<Proc>> procs_;

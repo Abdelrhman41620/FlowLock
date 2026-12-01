@@ -39,6 +39,7 @@ class UiRuntime {
   void drawGame();
   void drawPing();
   void drawSettings();
+  void drawAbout();
   bool createDevice();
   void createRtv();
 
@@ -59,4 +60,5 @@ class UiRuntime {
   double lastRows_ = -1;
   std::vector<ProcRow> rows_;
   char manualGame_[128] = {0};
+  char manualAllow_[128] = {0};
 };

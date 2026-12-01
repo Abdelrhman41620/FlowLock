@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#define FLOWLOCK_VERSION "1.1.0"
+
 struct Rule {
   int downKB = 0;  // 0 = unlimited
   int upKB = 0;
@@ -15,15 +17,18 @@ struct Config {
   std::mutex m;
   std::map<std::string, Rule> rules;       // key: lowercase exe name
   std::vector<std::string> games;          // lowercase exe names
+  std::vector<std::string> allow;          // exe names allowed to stay online in game mode
   int theme = 0;                           // see theme.h
   int lang = 0;                            // 0 = English, 1 = Arabic
-  bool gameMode = true;
+  bool gameMode = true;                    // game mode feature: show the button when a game runs
+  bool strictCut = true;                   // game mode: true = cut everything else, false = slow it down
+  bool overlay = true;                     // show the on-screen game-mode button
   bool pingGuard = false;
   bool osd = false;
   bool autostart = false;
   std::string pingTarget = "1.1.1.1";
   int pingThreshold = 15;                  // ms above baseline
-  int bgLimitKB = 64;                      // limit for background apps in game mode / ping guard
+  int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting
   std::atomic<bool> dirty{false};
 
   void load();

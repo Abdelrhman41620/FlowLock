@@ -26,13 +26,14 @@ jobs:
           Get-ChildItem dist/FlowLock
       - name: Screenshot tour
         shell: pwsh
-        timeout-minutes: 4
+        timeout-minutes: 6
         continue-on-error: true
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("settings-eye",3,0,0),
-                    @("apps-ar",0,0,1),@("settings-ar",3,0,1),@("apps-light",0,1,0),@("apps-nebula",0,4,0),
+          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("settings-eye",3,0,0),@("about-eye",4,0,0),
+                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("settings-ar",3,0,1),@("about-ar",4,0,1),
+                    @("apps-light",0,1,0),@("about-light",4,1,0),@("apps-nebula",0,4,0),
                     @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0))
           foreach ($t in $tour) {
             $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }
@@ -47,9 +48,118 @@ jobs:
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
           }
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          & $iscc "installer\FlowLock.iss"
+          Get-ChildItem dist/installer
+      - name: Installer test (silent install, verify, uninstall)
+        shell: pwsh
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          $setup = "dist\installer\FlowLock-Setup.exe"
+          $target = "C:\Program Files\FlowLock"
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:TEMP\fl-install.log" -PassThru -Wait
+          Write-Host "TEST install exit=$($p.ExitCode)"
+          foreach ($f in @("FlowLock.exe","WinDivert.dll","WinDivert64.sys")) {
+            Write-Host "TEST installed $f = $(Test-Path (Join-Path $target $f))"
+          }
+          $start = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlowLock\FlowLock.lnk"
+          Write-Host "TEST startmenu shortcut = $(Test-Path $start)"
+          $un = Join-Path $target "unins000.exe"
+          Write-Host "TEST uninstaller = $(Test-Path $un)"
+          $size = (Get-ChildItem $target -Recurse | Measure-Object Length -Sum).Sum
+          Write-Host "TEST installed bytes = $size"
+          if (Test-Path $un) {
+            $u = Start-Process -FilePath $un -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru -Wait
+            Write-Host "TEST uninstall exit=$($u.ExitCode)"
+          }
+          Start-Sleep -Seconds 2
+          Write-Host "TEST removed = $(-not (Test-Path (Join-Path $target 'FlowLock.exe')))"
+      - name: Game mode test (detection, button, cut)
+        shell: pwsh
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Namespace FL -Name W -MemberDefinition @'
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string name);
+          [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
+          [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+          [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, System.UIntPtr e);
+          [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
+          [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+          [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+          '@
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+          @{ games=@("valorant-win64-shipping.exe"); allow=@("pwsh.exe","powershell.exe","runner.worker.exe","runner.listener.exe","node.exe"); strictCut=$true; overlay=$true; gameMode=$true; theme=0; lang=0 } | ConvertTo-Json | Set-Content (Join-Path $dir "config.json")
+          New-Item -ItemType Directory -Force dist/shots | Out-Null
+          $url = "https://speed.cloudflare.com/__down?bytes=2000000"
+          $fake = Join-Path $env:TEMP "VALORANT-Win64-Shipping.exe"
+          Copy-Item "$env:SystemRoot\System32\notepad.exe" $fake -Force
+          $game = $null; $app = $null
+          try {
+            $game = Start-Process $fake -PassThru
+            $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+            Start-Sleep -Seconds 9
+            $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+            Write-Host "TEST detected=$($st.detectedGame) engaged=$($st.gameMode) overlay=$($st.overlayVisible) engineOk=$($st.engineOk)"
+            $t0 = Get-Date; $r1 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\g1.bin -TimeoutSec 60; $r1 = "ok" } catch { $r1 = "fail" }
+            Write-Host "TEST before-press download=$r1 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
+            $h = [FL.W]::FindWindow("FlowLockGameButton", $null)
+            $rc = New-Object FL.W+RECT
+            if ($h -ne [System.IntPtr]::Zero) { [void][FL.W]::GetWindowRect($h, [ref]$rc) }
+            Write-Host "TEST button hwnd=$h visible=$([FL.W]::IsWindowVisible($h)) rect=$($rc.Left),$($rc.Top),$($rc.Right),$($rc.Bottom)"
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("dist/shots/game-button.png")
+            $cx = [int](($rc.Left + $rc.Right) / 2); $cy = [int](($rc.Top + $rc.Bottom) / 2)
+            [void][FL.W]::SetCursorPos($cx, $cy)
+            Start-Sleep -Milliseconds 400
+            [FL.W]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 80
+            [FL.W]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Seconds 4
+            $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+            Write-Host "TEST after-click engaged=$($st.gameMode) blocked=$($st.blockedApps) throttled=$($st.throttledApps)"
+            if (-not $st.gameMode -and $h -ne [System.IntPtr]::Zero) {
+              $lp = [System.IntPtr](($cy -shl 16) -bor $cx)
+              [void][FL.W]::PostMessage($h, 0x0202, [System.IntPtr]::Zero, $lp)
+              Start-Sleep -Seconds 3
+              $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+              Write-Host "TEST after-post engaged=$($st.gameMode) blocked=$($st.blockedApps)"
+            }
+            $bmp2 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+            $g2.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp2.Save("dist/shots/game-mode-on.png")
+            $c = Start-Process curl.exe -ArgumentList "-s","-o","$env:TEMP\g2.bin","--max-time","20",$url -PassThru -Wait
+            Write-Host "TEST blocked-app curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\g2.bin -ErrorAction SilentlyContinue).Length)"
+            $t0 = Get-Date; $r2 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\g3.bin -TimeoutSec 60; $r2 = "ok" } catch { $r2 = "fail" }
+            Write-Host "TEST allowed-app download=$r2 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
+            Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 6
+            $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+            Write-Host "TEST after-game-exit engaged=$($st.gameMode) detected='$($st.detectedGame)'"
+            $t0 = Get-Date; $r3 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\g4.bin -TimeoutSec 60; $r3 = "ok" } catch { $r3 = "fail" }
+            Write-Host "TEST after-exit download=$r3 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
+          } finally {
+            Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          }
       - name: Throttle test (real traffic through WinDivert)
         shell: pwsh
-        timeout-minutes: 4
+        timeout-minutes: 5
         continue-on-error: true
         run: |
           $url = "https://speed.cloudflare.com/__down?bytes=3000000"
@@ -69,7 +179,7 @@ jobs:
           Start-Sleep -Seconds 6
           $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\c.bin -TimeoutSec 15; Write-Host "TEST block: download SUCCEEDED (bad)" } catch { Write-Host "TEST block: download failed as expected after $(((Get-Date)-$t0).TotalSeconds)s" }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          Remove-Item (Join-Path $dir "config.json") -Force
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -81,3 +191,9 @@ jobs:
         with:
           name: FlowLock-windows-x64
           path: dist/FlowLock
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FlowLock-setup
+          path: dist/installer
+        continue-on-error: true

@@ -30,6 +30,28 @@ static std::string ExeNameFromPid(uint32_t pid) {
   return out;
 }
 
+// Window-title signals, so a game is recognised even when its exe name changes
+// between patches. Matched against the foreground window title, lowercase.
+struct GameSig { const char* exe; const char* title; };
+static const GameSig kSignals[] = {
+    {"valorant-win64-shipping.exe", "valorant"}, {"cs2.exe", "counter-strike"},
+    {"dota2.exe", "dota 2"}, {"leagueoflegends.exe", "league of legends"},
+    {"r5apex.exe", "apex legends"}, {"fortniteclient-win64-shipping.exe", "fortnite"},
+    {"overwatch.exe", "overwatch"}, {"rocketleague.exe", "rocket league"},
+    {"deadlock.exe", "deadlock"}, {"marvel-win64-shipping.exe", "marvel rivals"},
+    {"cod.exe", "call of duty"}, {"modernwarfare.exe", "call of duty"},
+    {"rainbowsix.exe", "rainbow six"}, {"r6-siege.exe", "rainbow six"},
+    {"pubg.exe", "pubg"}, {"tslgame.exe", "pubg"}, {"destiny2.exe", "destiny 2"},
+    {"rustclient.exe", "rust"}, {"escapefromtarkov.exe", "escape from tarkov"},
+    {"genshinimpact.exe", "genshin impact"}, {"thefinals.exe", "the finals"},
+    {"bf2042.exe", "battlefield"}, {"bf6.exe", "battlefield"},
+    {"deltaforceclient-win64-shipping.exe", "delta force"}, {"gta5.exe", "grand theft auto"},
+    {"warframe.x64.exe", "warframe"}, {"minecraft.windows.exe", "minecraft"},
+};
+static const char* kLaunchers[] = {"riotclientservices.exe", "battle.net.exe", "steam.exe",
+                                   "epicgameslauncher.exe", "eadesktop.exe", "ubisoftconnect.exe",
+                                   "galaxyclient.exe", "riot client.exe"};
+
 Engine::Engine(Config& cfg) : cfg_(cfg) {
   selfPid_ = GetCurrentProcessId();
   policy_ = std::make_shared<Policy>();
@@ -121,7 +143,7 @@ std::shared_ptr<Engine::Proc> Engine::getProc(uint32_t pid) {
     std::lock_guard<std::mutex> lk(polMu_);
     pol = policy_;
   }
-  applyPolicy(*p, *pol, gameActive_, pingActive_);
+  applyPolicy(*p, *pol, pingActive_);
   std::lock_guard<std::mutex> lk(procMu_);
   auto res = procs_.emplace(pid, p);
   return res.first->second;
@@ -168,7 +190,8 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
   bool outbound = addr->Outbound != 0;
   uint16_t lport = outbound ? src : dst;
   uint16_t rport = outbound ? dst : src;
-  if (lport == 53 || rport == 53) {  // never touch DNS
+  if (lport == 53 || rport == 53 || lport == 67 || rport == 67 || lport == 68 || rport == 68) {
+    // never touch DNS, and never touch DHCP: the lease has to survive a game session
     sendPacket(data, len, addr);
     return;
   }
@@ -264,9 +287,12 @@ void Engine::pumpLoop() {
   }
 }
 
-void Engine::applyPolicy(Proc& p, const Policy& pol, bool gameActive, bool pingActive) {
+void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   bool game = pol.games.count(p.name) > 0;
   p.isGame = game;
+  bool allowlisted = pol.allow.count(p.name) > 0 ||
+                     (!pol.engagedGame.empty() && p.name == pol.engagedGame) || p.name == "flowlock.exe";
+  p.allowed = allowlisted;
   auto it = pol.rules.find(p.name);
   Rule r;
   if (it != pol.rules.end()) r = it->second;
@@ -275,9 +301,19 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool gameActive, bool pingA
   bool blocked = r.block || (panic_ && !game);
   bool throttled = false;
   auto minNZ = [](uint64_t a, uint64_t b) { return a == 0 ? b : std::min(a, b); };
-  bool bgActive = (gameActive && pol.gameMode) || (pingActive && pol.pingGuard);
-  if (bgActive && !game) {
-    uint64_t bg = std::max<uint64_t>(pol.bgBytes, 1024);
+  uint64_t bg = std::max<uint64_t>(pol.bgBytes, 1024);
+  // Game mode: only the allowed apps and the running game keep the network.
+  // Nothing here happens until the user pressed the button.
+  if (pol.engaged && !allowlisted) {
+    if (pol.strictCut) {
+      blocked = true;
+    } else {
+      down = minNZ(down, bg);
+      up = minNZ(up, bg);
+      throttled = true;
+    }
+  }
+  if (pingActive && pol.pingGuard && !allowlisted && !blocked) {
     down = minNZ(down, bg);
     up = minNZ(up, bg);
     throttled = true;
@@ -303,7 +339,14 @@ void Engine::controlLoop() {
       std::lock_guard<std::mutex> lk(cfg_.m);
       for (auto& kv : cfg_.rules) pol->rules[kv.first] = kv.second;
       for (auto& g : cfg_.games) pol->games.insert(g);
+      for (auto& a : cfg_.allow) pol->allow.insert(a);
       pol->gameMode = cfg_.gameMode;
+      pol->strictCut = cfg_.strictCut;
+      pol->engaged = engaged_;
+      {
+        std::lock_guard<std::mutex> dl(detMu_);
+        pol->engagedGame = engagedGame_;
+      }
       pol->pingGuard = cfg_.pingGuard;
       pol->bgBytes = (uint64_t)std::max(1, cfg_.bgLimitKB) * 1024ull;
       pol->pingTarget = cfg_.pingTarget;
@@ -314,22 +357,72 @@ void Engine::controlLoop() {
       policy_ = pol;
     }
 
-    // Is a game running?
-    bool game = false;
+    // Detection: what is running, and what the user has in front. This never
+    // changes the network; it only decides whether the game-mode button shows.
     std::unordered_set<uint32_t> alive;
+    std::unordered_set<std::string> running;
+    std::unordered_map<uint32_t, std::string> pidName;
+    std::string det;
+    bool launcher = false;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
       PROCESSENTRY32W pe;
       pe.dwSize = sizeof(pe);
       if (Process32FirstW(snap, &pe)) {
         do {
+          std::string n = Lower(Narrow(pe.szExeFile));
           alive.insert(pe.th32ProcessID);
-          if (!game && pol->games.count(Lower(Narrow(pe.szExeFile)))) game = true;
+          running.insert(n);
+          pidName[pe.th32ProcessID] = n;
+          if (det.empty() && pol->games.count(n)) det = n;
+          if (!launcher) {
+            for (const char* l : kLaunchers)
+              if (n == l) { launcher = true; break; }
+          }
         } while (Process32NextW(snap, &pe));
       }
       CloseHandle(snap);
     }
-    gameActive_ = game;
+    // the window in front is the strongest signal: prefer it over a background process
+    bool detFg = false;
+    HWND fg = GetForegroundWindow();
+    if (fg) {
+      DWORD fpid = 0;
+      GetWindowThreadProcessId(fg, &fpid);
+      auto it = pidName.find(fpid);
+      if (it != pidName.end() && pol->games.count(it->second)) {
+        det = it->second;
+        detFg = true;
+      } else {
+        wchar_t wt[512];
+        int wn = GetWindowTextW(fg, wt, 512);
+        if (wn > 0) {
+          std::string title = Lower(Narrow(std::wstring(wt, wn)));
+          for (const auto& sig : kSignals) {
+            if (title.find(sig.title) == std::string::npos) continue;
+            if (!running.count(sig.exe)) continue;
+            det = sig.exe;
+            detFg = true;
+            break;
+          }
+        }
+      }
+    }
+    {
+      std::lock_guard<std::mutex> dl(detMu_);
+      detected_ = det;
+      detFg_ = detFg;
+      launcher_ = launcher;
+    }
+    // game mode ends when the game it was entered for is gone
+    if (engaged_) {
+      std::string eg;
+      {
+        std::lock_guard<std::mutex> dl(detMu_);
+        eg = engagedGame_;
+      }
+      if (!eg.empty() && !running.count(eg)) engaged_ = false;
+    }
     bool pingActive = pingActive_;
 
     if (std::chrono::duration<double>(now - lastFallback).count() > 2.0) {
@@ -344,7 +437,7 @@ void Engine::controlLoop() {
     }
     double td = 0, tu = 0;
     for (auto& p : list) {
-      applyPolicy(*p, *pol, game, pingActive);
+      applyPolicy(*p, *pol, pingActive);
       uint64_t u = p->up, d = p->down;
       double ub = (double)(u - p->prevUp) / dt, db = (double)(d - p->prevDown) / dt;
       p->prevUp = u;
@@ -433,6 +526,7 @@ std::vector<ProcRow> Engine::snapshot() {
       r.blocked = r.blocked || p.blocked;
       r.throttled = r.throttled || p.throttled;
       r.isGame = r.isGame || p.isGame;
+      r.allowed = r.allowed || p.allowed;
     }
   }
   std::vector<ProcRow> out;
@@ -527,4 +621,54 @@ void Engine::pingLoop() {
   }
   if (icmp != INVALID_HANDLE_VALUE) IcmpCloseHandle(icmp);
   WSACleanup();
+}
+
+std::string Engine::detectedGame() const {
+  std::lock_guard<std::mutex> lk(detMu_);
+  return detected_;
+}
+
+bool Engine::detectedForeground() const {
+  std::lock_guard<std::mutex> lk(detMu_);
+  return detFg_;
+}
+
+bool Engine::launcherRunning() const {
+  std::lock_guard<std::mutex> lk(detMu_);
+  return launcher_;
+}
+
+std::string Engine::engagedGame() const {
+  std::lock_guard<std::mutex> lk(detMu_);
+  return engagedGame_;
+}
+
+void Engine::engage(const std::string& game) {
+  {
+    std::lock_guard<std::mutex> lk(detMu_);
+    engagedGame_ = game.empty() ? detected_ : game;
+  }
+  engaged_ = true;
+}
+
+void Engine::disengage() {
+  engaged_ = false;
+  std::lock_guard<std::mutex> lk(detMu_);
+  engagedGame_.clear();
+}
+
+int Engine::blockedApps() {
+  int n = 0;
+  std::lock_guard<std::mutex> lk(procMu_);
+  for (auto& kv : procs_)
+    if (kv.second->blocked && kv.second->name != "flowlock.exe") n++;
+  return n;
+}
+
+int Engine::throttledApps() {
+  int n = 0;
+  std::lock_guard<std::mutex> lk(procMu_);
+  for (auto& kv : procs_)
+    if (kv.second->throttled) n++;
+  return n;
 }

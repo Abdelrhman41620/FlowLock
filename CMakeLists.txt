@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(FlowLock VERSION 1.0.0 LANGUAGES CXX)
+project(FlowLock VERSION 1.1.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,8 +30,9 @@ target_include_directories(imgui PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends)
 target_compile_definitions(imgui PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 
 add_executable(FlowLock WIN32
+  ${CMAKE_SOURCE_DIR}/app.rc
   src/main.cpp src/config.cpp src/core/engine.cpp src/ui/arabic.cpp
-  src/ui/i18n.cpp src/ui/theme.cpp src/ui/app_ui.cpp src/ui/osd.cpp)
+  src/ui/i18n.cpp src/ui/theme.cpp src/ui/app_ui.cpp src/ui/osd.cpp src/ui/overlay.cpp)
 
 target_include_directories(FlowLock PRIVATE src ${CMAKE_SOURCE_DIR}/third_party ${WD_DIR}/include)
 target_compile_definitions(FlowLock PRIVATE
