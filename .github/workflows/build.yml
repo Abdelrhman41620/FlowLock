@@ -299,10 +299,30 @@ jobs:
           }
           # Full end-to-end: Install, then Finish with "Launch FlowLock" checked.
           # This is the exact step that failed for the user with error 740.
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          function Wait-SetupButton($namePart, $timeoutSec) {
+            # Poll until the wizard shows the Finish button: a fixed sleep
+            # races the extraction on a slow runner, and an early ENTER lands
+            # on Cancel and aborts the whole setup mid-install.
+            $desk = [System.Windows.Automation.AutomationElement]::RootElement
+            $btnT = [System.Windows.Automation.ControlType]::Button
+            $t0 = Get-Date
+            while (((Get-Date) - $t0).TotalSeconds -lt $timeoutSec) {
+              $wins = $desk.FindAll([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))
+              foreach ($w in $wins) {
+                if ($w.Current.Name -like '*FlowLock*') {
+                  $els = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $btnT)))
+                  foreach ($e in $els) { if ($e.Current.Name -like "*$namePart*") { return $true } }
+                }
+              }
+              Start-Sleep -Seconds 2
+            }
+            return $false
+          }
           [void]$sh.AppActivate($p.Id)
           Start-Sleep -Milliseconds 400
           [System.Windows.Forms.SendKeys]::SendWait("%i")
-          Start-Sleep -Seconds 15
+          Write-Host "WIZARD finish-page-ready=$(Wait-SetupButton 'Finish' 90)"
           Shot "wizard-6-finish"
           [void]$sh.AppActivate($p.Id)
           Start-Sleep -Milliseconds 400
@@ -380,7 +400,7 @@ jobs:
             Shot $pg
           }
           [void](Invoke-DlgButton $pa.Id "تثبيت" $btnT)    # Install
-          Start-Sleep -Seconds 15
+          Write-Host "WIZARD ar finish-page-ready=$(Wait-SetupButton 'إنهاء' 90)"
           Shot "wizard-ar-6-finish"
           [void](Invoke-DlgButton $pa.Id "إنهاء" $btnT)    # Finish (Launch checked)
           Start-Sleep -Seconds 8
