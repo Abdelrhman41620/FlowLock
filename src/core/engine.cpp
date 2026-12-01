@@ -1,0 +1,530 @@
+#include "core/engine.h"
+#include "util.h"
+#include <windows.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <icmpapi.h>
+#include <tlhelp32.h>
+#include <algorithm>
+#include <cmath>
+#include "windivert.h"
+
+using Clock = std::chrono::steady_clock;
+
+static std::string ExeNameFromPid(uint32_t pid) {
+  if (pid == 0) return "idle";
+  if (pid == 4) return "system";
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return "unknown";
+  wchar_t buf[MAX_PATH * 2];
+  DWORD n = (DWORD)(sizeof(buf) / sizeof(buf[0]));
+  std::string out = "unknown";
+  if (QueryFullProcessImageNameW(h, 0, buf, &n)) {
+    std::wstring w(buf, n);
+    size_t pos = w.find_last_of(L"\\/");
+    if (pos != std::wstring::npos) w = w.substr(pos + 1);
+    out = Lower(Narrow(w));
+  }
+  CloseHandle(h);
+  return out;
+}
+
+Engine::Engine(Config& cfg) : cfg_(cfg) {
+  selfPid_ = GetCurrentProcessId();
+  policy_ = std::make_shared<Policy>();
+}
+Engine::~Engine() { stop(); }
+
+bool Engine::start(std::string& err) {
+  HANDLE f = WinDivertOpen("true", WINDIVERT_LAYER_FLOW, -1000,
+                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY);
+  if (f == INVALID_HANDLE_VALUE) {
+    DWORD e = GetLastError();
+    err = "WinDivertOpen(flow) failed, error " + std::to_string(e) +
+          (e == 5 ? " (run as Administrator)" : e == 2 ? " (WinDivert64.sys missing next to the exe)" : "");
+    return false;
+  }
+  HANDLE n = WinDivertOpen("!loopback and (tcp or udp)", WINDIVERT_LAYER_NETWORK, 0, 0);
+  if (n == INVALID_HANDLE_VALUE) {
+    DWORD e = GetLastError();
+    WinDivertClose(f);
+    err = "WinDivertOpen(network) failed, error " + std::to_string(e);
+    return false;
+  }
+  flow_ = f;
+  net_ = n;
+  WinDivertSetParam(n, WINDIVERT_PARAM_QUEUE_LENGTH, 8192);
+  WinDivertSetParam(n, WINDIVERT_PARAM_QUEUE_TIME, 1000);
+  running_ = true;
+  refreshFallback();
+  threads_.emplace_back(&Engine::flowLoop, this);
+  threads_.emplace_back(&Engine::netLoop, this);
+  threads_.emplace_back(&Engine::pumpLoop, this);
+  threads_.emplace_back(&Engine::controlLoop, this);
+  threads_.emplace_back(&Engine::pingLoop, this);
+  return true;
+}
+
+void Engine::stop() {
+  if (!running_.exchange(false)) return;
+  if (net_) WinDivertClose((HANDLE)net_);
+  if (flow_) WinDivertClose((HANDLE)flow_);
+  for (auto& t : threads_)
+    if (t.joinable()) t.join();
+  threads_.clear();
+  net_ = flow_ = nullptr;
+}
+
+void Engine::flowLoop() {
+  WINDIVERT_ADDRESS addr;
+  while (running_) {
+    if (!WinDivertRecv((HANDLE)flow_, nullptr, 0, nullptr, &addr)) {
+      if (!running_) break;
+      Sleep(5);
+      continue;
+    }
+    uint64_t key = ((uint64_t)addr.Flow.Protocol << 32) | ((uint64_t)addr.Flow.LocalPort << 16) |
+                   (uint64_t)addr.Flow.RemotePort;
+    std::lock_guard<std::mutex> lk(flowMu_);
+    if (addr.Event == WINDIVERT_EVENT_FLOW_ESTABLISHED)
+      flows_[key] = addr.Flow.ProcessId;
+    else if (addr.Event == WINDIVERT_EVENT_FLOW_DELETED)
+      flows_.erase(key);
+  }
+}
+
+uint32_t Engine::lookupPid(uint8_t proto, uint16_t lport, uint16_t rport) {
+  {
+    uint64_t key = ((uint64_t)proto << 32) | ((uint64_t)lport << 16) | rport;
+    std::lock_guard<std::mutex> lk(flowMu_);
+    auto it = flows_.find(key);
+    if (it != flows_.end()) return it->second;
+  }
+  std::lock_guard<std::mutex> lk(fbMu_);
+  auto it = fallback_.find(((uint32_t)proto << 16) | lport);
+  return it != fallback_.end() ? it->second : 0;
+}
+
+std::shared_ptr<Engine::Proc> Engine::getProc(uint32_t pid) {
+  {
+    std::lock_guard<std::mutex> lk(procMu_);
+    auto it = procs_.find(pid);
+    if (it != procs_.end()) return it->second;
+  }
+  auto p = std::make_shared<Proc>();
+  p->pid = pid;
+  p->name = ExeNameFromPid(pid);
+  p->lastActive = Clock::now();
+  std::shared_ptr<const Policy> pol;
+  {
+    std::lock_guard<std::mutex> lk(polMu_);
+    pol = policy_;
+  }
+  applyPolicy(*p, *pol, gameActive_, pingActive_);
+  std::lock_guard<std::mutex> lk(procMu_);
+  auto res = procs_.emplace(pid, p);
+  return res.first->second;
+}
+
+void Engine::sendPacket(const char* data, unsigned len, void* addr) {
+  WinDivertSend((HANDLE)net_, data, len, nullptr, (const WINDIVERT_ADDRESS*)addr);
+}
+
+void Engine::netLoop() {
+  std::vector<char> buf(65535 + 128);
+  WINDIVERT_ADDRESS addr;
+  UINT len = 0;
+  while (running_) {
+    if (!WinDivertRecv((HANDLE)net_, buf.data(), (UINT)buf.size(), &len, &addr)) {
+      if (!running_) break;
+      Sleep(1);
+      continue;
+    }
+    handlePacket(buf.data(), len, &addr);
+  }
+}
+
+void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
+  WINDIVERT_ADDRESS* addr = (WINDIVERT_ADDRESS*)vaddr;
+  PWINDIVERT_IPHDR ip = nullptr;
+  PWINDIVERT_IPV6HDR ip6 = nullptr;
+  UINT8 proto = 0;
+  PWINDIVERT_TCPHDR tcp = nullptr;
+  PWINDIVERT_UDPHDR udp = nullptr;
+  WinDivertHelperParsePacket(data, len, &ip, &ip6, &proto, nullptr, nullptr, &tcp, &udp, nullptr, nullptr,
+                             nullptr, nullptr);
+  uint16_t src = 0, dst = 0;
+  if (tcp) {
+    src = WinDivertHelperNtohs(tcp->SrcPort);
+    dst = WinDivertHelperNtohs(tcp->DstPort);
+  } else if (udp) {
+    src = WinDivertHelperNtohs(udp->SrcPort);
+    dst = WinDivertHelperNtohs(udp->DstPort);
+  } else {
+    sendPacket(data, len, addr);
+    return;
+  }
+  bool outbound = addr->Outbound != 0;
+  uint16_t lport = outbound ? src : dst;
+  uint16_t rport = outbound ? dst : src;
+  if (lport == 53 || rport == 53) {  // never touch DNS
+    sendPacket(data, len, addr);
+    return;
+  }
+  uint32_t pid = lookupPid(proto, lport, rport);
+  if (pid <= 4 || pid == selfPid_) {
+    sendPacket(data, len, addr);
+    return;
+  }
+  auto p = getProc(pid);
+  if (p->blocked) return;  // dropped
+  (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
+  uint64_t rate = (outbound ? p->limUp : p->limDown).load(std::memory_order_relaxed);
+  if (rate == 0) {
+    sendPacket(data, len, addr);
+    return;
+  }
+  auto now = Clock::now();
+  std::lock_guard<std::mutex> lk(p->qm);
+  Limiter& L = p->lim[outbound ? 1 : 0];
+  double cap = std::max(3000.0, (double)rate * 0.1);
+  if (L.last.time_since_epoch().count() == 0) {
+    L.last = now;
+    L.tokens = cap;
+  }
+  double dt = std::chrono::duration<double>(now - L.last).count();
+  L.last = now;
+  L.tokens = std::min(cap, L.tokens + dt * (double)rate);
+  if (L.q.empty() && L.tokens > 0) {
+    L.tokens -= len;
+    sendPacket(data, len, addr);
+    return;
+  }
+  size_t maxQ = std::max<size_t>(64 * 1024, (size_t)(rate * 0.3));
+  if (L.qbytes + len > maxQ) return;  // tail drop, TCP backs off
+  Pkt pk;
+  pk.data.assign(data, data + len);
+  memcpy(pk.addr, addr, sizeof(WINDIVERT_ADDRESS));
+  L.q.push_back(std::move(pk));
+  L.qbytes += len;
+  if (!p->pending) {
+    p->pending = true;
+    std::lock_guard<std::mutex> pl(pendMu_);
+    pending_.push_back(p);
+  }
+}
+
+void Engine::pumpLoop() {
+  while (running_) {
+    Sleep(3);
+    std::vector<std::shared_ptr<Proc>> list;
+    {
+      std::lock_guard<std::mutex> lk(pendMu_);
+      list = pending_;
+    }
+    if (list.empty()) continue;
+    auto now = Clock::now();
+    std::vector<std::shared_ptr<Proc>> done;
+    for (auto& p : list) {
+      std::lock_guard<std::mutex> lk(p->qm);
+      bool empty = true;
+      for (int d = 0; d < 2; d++) {
+        Limiter& L = p->lim[d];
+        uint64_t rate = (d ? p->limUp : p->limDown).load(std::memory_order_relaxed);
+        bool drop = p->blocked;
+        double dt = std::chrono::duration<double>(now - L.last).count();
+        L.last = now;
+        double cap = std::max(3000.0, (double)rate * 0.1);
+        L.tokens = std::min(cap, L.tokens + dt * (double)rate);
+        while (!L.q.empty() && (rate == 0 || L.tokens > 0 || drop)) {
+          Pkt& pk = L.q.front();
+          if (!drop) {
+            L.tokens -= (double)pk.data.size();
+            sendPacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
+          }
+          L.qbytes -= pk.data.size();
+          L.q.pop_front();
+        }
+        if (!L.q.empty()) empty = false;
+      }
+      if (empty) {
+        p->pending = false;
+        done.push_back(p);
+      }
+    }
+    if (!done.empty()) {
+      std::lock_guard<std::mutex> lk(pendMu_);
+      pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
+                                    [&](const std::shared_ptr<Proc>& x) {
+                                      return std::find(done.begin(), done.end(), x) != done.end();
+                                    }),
+                     pending_.end());
+    }
+  }
+}
+
+void Engine::applyPolicy(Proc& p, const Policy& pol, bool gameActive, bool pingActive) {
+  bool game = pol.games.count(p.name) > 0;
+  p.isGame = game;
+  auto it = pol.rules.find(p.name);
+  Rule r;
+  if (it != pol.rules.end()) r = it->second;
+  uint64_t down = (uint64_t)std::max(0, r.downKB) * 1024ull;
+  uint64_t up = (uint64_t)std::max(0, r.upKB) * 1024ull;
+  bool blocked = r.block || (panic_ && !game);
+  bool throttled = false;
+  auto minNZ = [](uint64_t a, uint64_t b) { return a == 0 ? b : std::min(a, b); };
+  bool bgActive = (gameActive && pol.gameMode) || (pingActive && pol.pingGuard);
+  if (bgActive && !game) {
+    uint64_t bg = std::max<uint64_t>(pol.bgBytes, 1024);
+    down = minNZ(down, bg);
+    up = minNZ(up, bg);
+    throttled = true;
+  }
+  p.throttled = throttled;
+  p.limDown = down;
+  p.limUp = up;
+  p.blocked = blocked;
+}
+
+void Engine::controlLoop() {
+  auto lastFallback = Clock::now();
+  auto lastTick = Clock::now();
+  while (running_) {
+    for (int i = 0; i < 5 && running_; i++) Sleep(100);
+    if (!running_) break;
+    auto now = Clock::now();
+    double dt = std::max(0.05, std::chrono::duration<double>(now - lastTick).count());
+    lastTick = now;
+
+    auto pol = std::make_shared<Policy>();
+    {
+      std::lock_guard<std::mutex> lk(cfg_.m);
+      for (auto& kv : cfg_.rules) pol->rules[kv.first] = kv.second;
+      for (auto& g : cfg_.games) pol->games.insert(g);
+      pol->gameMode = cfg_.gameMode;
+      pol->pingGuard = cfg_.pingGuard;
+      pol->bgBytes = (uint64_t)std::max(1, cfg_.bgLimitKB) * 1024ull;
+      pol->pingTarget = cfg_.pingTarget;
+      pol->threshold = cfg_.pingThreshold;
+    }
+    {
+      std::lock_guard<std::mutex> lk(polMu_);
+      policy_ = pol;
+    }
+
+    // Is a game running?
+    bool game = false;
+    std::unordered_set<uint32_t> alive;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+      PROCESSENTRY32W pe;
+      pe.dwSize = sizeof(pe);
+      if (Process32FirstW(snap, &pe)) {
+        do {
+          alive.insert(pe.th32ProcessID);
+          if (!game && pol->games.count(Lower(Narrow(pe.szExeFile)))) game = true;
+        } while (Process32NextW(snap, &pe));
+      }
+      CloseHandle(snap);
+    }
+    gameActive_ = game;
+    bool pingActive = pingActive_;
+
+    if (std::chrono::duration<double>(now - lastFallback).count() > 2.0) {
+      refreshFallback();
+      lastFallback = now;
+    }
+
+    std::vector<std::shared_ptr<Proc>> list;
+    {
+      std::lock_guard<std::mutex> lk(procMu_);
+      for (auto& kv : procs_) list.push_back(kv.second);
+    }
+    double td = 0, tu = 0;
+    for (auto& p : list) {
+      applyPolicy(*p, *pol, game, pingActive);
+      uint64_t u = p->up, d = p->down;
+      double ub = (double)(u - p->prevUp) / dt, db = (double)(d - p->prevDown) / dt;
+      p->prevUp = u;
+      p->prevDown = d;
+      p->upBps = p->upBps * 0.5 + ub * 0.5;
+      p->downBps = p->downBps * 0.5 + db * 0.5;
+      if (ub > 0 || db > 0) p->lastActive = now;
+      td += p->downBps;
+      tu += p->upBps;
+    }
+    totDown_ = td;
+    totUp_ = tu;
+    // forget dead idle processes
+    std::lock_guard<std::mutex> lk(procMu_);
+    for (auto it = procs_.begin(); it != procs_.end();) {
+      bool dead = !alive.count(it->first);
+      double idle = std::chrono::duration<double>(now - it->second->lastActive).count();
+      if (dead && idle > 10.0) {
+        std::lock_guard<std::mutex> ql(it->second->qm);
+        if (it->second->lim[0].q.empty() && it->second->lim[1].q.empty())
+          it = procs_.erase(it);
+        else
+          ++it;
+      } else {
+        ++it;
+      }
+    }
+  }
+}
+
+void Engine::refreshFallback() {
+  std::unordered_map<uint32_t, uint32_t> m;
+  auto add = [&](uint8_t proto, DWORD portNet, DWORD pid) {
+    m[((uint32_t)proto << 16) | ntohs((u_short)portNet)] = pid;
+  };
+  auto fetch = [&](bool tcp, ULONG af, auto&& cb) {
+    ULONG size = 0;
+    DWORD rc = tcp ? GetExtendedTcpTable(nullptr, &size, FALSE, af, TCP_TABLE_OWNER_PID_ALL, 0)
+                   : GetExtendedUdpTable(nullptr, &size, FALSE, af, UDP_TABLE_OWNER_PID, 0);
+    (void)rc;
+    if (!size) return;
+    std::vector<char> buf(size + 8192);
+    size = (ULONG)buf.size();
+    rc = tcp ? GetExtendedTcpTable(buf.data(), &size, FALSE, af, TCP_TABLE_OWNER_PID_ALL, 0)
+             : GetExtendedUdpTable(buf.data(), &size, FALSE, af, UDP_TABLE_OWNER_PID, 0);
+    if (rc == NO_ERROR) cb(buf.data());
+  };
+  fetch(true, AF_INET, [&](char* b) {
+    auto* t = (PMIB_TCPTABLE_OWNER_PID)b;
+    for (DWORD i = 0; i < t->dwNumEntries; i++) add(6, t->table[i].dwLocalPort, t->table[i].dwOwningPid);
+  });
+  fetch(true, AF_INET6, [&](char* b) {
+    auto* t = (PMIB_TCP6TABLE_OWNER_PID)b;
+    for (DWORD i = 0; i < t->dwNumEntries; i++) add(6, t->table[i].dwLocalPort, t->table[i].dwOwningPid);
+  });
+  fetch(false, AF_INET, [&](char* b) {
+    auto* t = (PMIB_UDPTABLE_OWNER_PID)b;
+    for (DWORD i = 0; i < t->dwNumEntries; i++) add(17, t->table[i].dwLocalPort, t->table[i].dwOwningPid);
+  });
+  fetch(false, AF_INET6, [&](char* b) {
+    auto* t = (PMIB_UDP6TABLE_OWNER_PID)b;
+    for (DWORD i = 0; i < t->dwNumEntries; i++) add(17, t->table[i].dwLocalPort, t->table[i].dwOwningPid);
+  });
+  std::lock_guard<std::mutex> lk(fbMu_);
+  fallback_.swap(m);
+}
+
+std::vector<ProcRow> Engine::snapshot() {
+  std::shared_ptr<const Policy> pol;
+  {
+    std::lock_guard<std::mutex> lk(polMu_);
+    pol = policy_;
+  }
+  std::unordered_map<std::string, ProcRow> rows;
+  {
+    std::lock_guard<std::mutex> lk(procMu_);
+    for (auto& kv : procs_) {
+      Proc& p = *kv.second;
+      ProcRow& r = rows[p.name];
+      r.name = p.name;
+      r.instances++;
+      r.downBps += p.downBps;
+      r.upBps += p.upBps;
+      r.totalDown += p.down;
+      r.totalUp += p.up;
+      r.blocked = r.blocked || p.blocked;
+      r.throttled = r.throttled || p.throttled;
+      r.isGame = r.isGame || p.isGame;
+    }
+  }
+  std::vector<ProcRow> out;
+  out.reserve(rows.size());
+  for (auto& kv : rows) out.push_back(std::move(kv.second));
+  std::sort(out.begin(), out.end(), [](const ProcRow& a, const ProcRow& b) {
+    bool aa = a.downBps + a.upBps > 1.0, ba = b.downBps + b.upBps > 1.0;
+    if (aa != ba) return aa;
+    return a.name < b.name;
+  });
+  return out;
+}
+
+std::vector<float> Engine::pingHistory() {
+  std::lock_guard<std::mutex> lk(histMu_);
+  return std::vector<float>(hist_.begin(), hist_.end());
+}
+
+void Engine::pingLoop() {
+  WSADATA wsa;
+  WSAStartup(MAKEWORD(2, 2), &wsa);
+  HANDLE icmp = IcmpCreateFile();
+  std::string target;
+  IPAddr addr = 0;
+  std::deque<double> samples;
+  int highCount = 0, lowCount = 0;
+  while (running_) {
+    std::string want;
+    int threshold;
+    {
+      std::lock_guard<std::mutex> lk(cfg_.m);
+      want = cfg_.pingTarget;
+      threshold = cfg_.pingThreshold;
+    }
+    if (want != target || addr == 0) {
+      target = want;
+      addr = 0;
+      in_addr ia;
+      if (inet_pton(AF_INET, target.c_str(), &ia) == 1) {
+        addr = ia.S_un.S_addr;
+      } else {
+        addrinfo hints{}, *res = nullptr;
+        hints.ai_family = AF_INET;
+        if (getaddrinfo(target.c_str(), nullptr, &hints, &res) == 0 && res) {
+          addr = ((sockaddr_in*)res->ai_addr)->sin_addr.S_un.S_addr;
+          freeaddrinfo(res);
+        }
+      }
+    }
+    double ms = -1;
+    if (icmp != INVALID_HANDLE_VALUE && addr != 0) {
+      char payload[32] = "FlowLockPingPayload0123456789";
+      char reply[sizeof(ICMP_ECHO_REPLY) + 64];
+      DWORD n = IcmpSendEcho(icmp, addr, payload, sizeof(payload), nullptr, reply, sizeof(reply), 1000);
+      if (n > 0) ms = (double)((ICMP_ECHO_REPLY*)reply)->RoundTripTime;
+    }
+    {
+      std::lock_guard<std::mutex> lk(histMu_);
+      hist_.push_back((float)ms);
+      while (hist_.size() > 120) hist_.pop_front();
+    }
+    if (ms >= 0) {
+      pingMs_ = ms;
+      samples.push_back(ms);
+      while (samples.size() > 120) samples.pop_front();
+      std::vector<double> s(samples.begin(), samples.end());
+      std::sort(s.begin(), s.end());
+      double base = s[s.size() / 10];
+      pingBase_ = base;
+      if (ms > base + threshold) {
+        highCount++;
+        lowCount = 0;
+      } else if (ms < base + threshold * 0.5) {
+        lowCount++;
+        highCount = 0;
+      }
+      bool enabled;
+      {
+        std::lock_guard<std::mutex> lk(cfg_.m);
+        enabled = cfg_.pingGuard;
+      }
+      if (!enabled) {
+        pingActive_ = false;
+        highCount = lowCount = 0;
+      } else if (highCount >= 2) {
+        pingActive_ = true;
+      } else if (lowCount >= 5) {
+        pingActive_ = false;
+      }
+    }
+    for (int i = 0; i < 10 && running_; i++) Sleep(100);
+  }
+  if (icmp != INVALID_HANDLE_VALUE) IcmpCloseHandle(icmp);
+  WSACleanup();
+}

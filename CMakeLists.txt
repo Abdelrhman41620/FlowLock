@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.20)
+project(FlowLock VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+if(NOT MSVC)
+  message(FATAL_ERROR "FlowLock needs MSVC (Visual Studio Build Tools, x64).")
+endif()
+
+# Third party files are downloaded by scripts/fetch_deps.ps1
+set(WD_DIR    ${CMAKE_SOURCE_DIR}/third_party/WinDivert)
+set(IMGUI_DIR ${CMAKE_SOURCE_DIR}/third_party/imgui)
+foreach(f "${WD_DIR}/include/windivert.h" "${WD_DIR}/x64/WinDivert.lib"
+          "${IMGUI_DIR}/imgui.cpp" "${IMGUI_DIR}/backends/imgui_impl_dx11.cpp"
+          "${CMAKE_SOURCE_DIR}/third_party/nlohmann/json.hpp")
+  if(NOT EXISTS "${f}")
+    message(FATAL_ERROR "Missing ${f}. Run: powershell -ExecutionPolicy Bypass -File scripts/fetch_deps.ps1")
+  endif()
+endforeach()
+
+add_library(imgui STATIC
+  ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+  ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
+  ${IMGUI_DIR}/backends/imgui_impl_win32.cpp
+  ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
+target_include_directories(imgui PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends)
+target_compile_definitions(imgui PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
+
+add_executable(FlowLock WIN32
+  src/main.cpp src/config.cpp src/core/engine.cpp src/ui/arabic.cpp
+  src/ui/i18n.cpp src/ui/theme.cpp src/ui/app_ui.cpp src/ui/osd.cpp)
+
+target_include_directories(FlowLock PRIVATE src ${CMAKE_SOURCE_DIR}/third_party ${WD_DIR}/include)
+target_compile_definitions(FlowLock PRIVATE
+  UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+  _WIN32_WINNT=0x0A00 WINVER=0x0A00 _CRT_SECURE_NO_WARNINGS)
+target_compile_options(FlowLock PRIVATE /W3 /permissive- /utf-8 /EHsc
+  $<$<CONFIG:Release>:/O2 /GL /Gy /Gw>)
+target_link_options(FlowLock PRIVATE
+  "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
+  $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>)
+target_link_libraries(FlowLock PRIVATE imgui ${WD_DIR}/x64/WinDivert.lib
+  d3d11 dxgi dwmapi iphlpapi ws2_32 shell32 user32 gdi32 ole32 advapi32 shlwapi)
+
+add_custom_command(TARGET FlowLock POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    ${WD_DIR}/x64/WinDivert.dll ${WD_DIR}/x64/WinDivert64.sys $<TARGET_FILE_DIR:FlowLock>)

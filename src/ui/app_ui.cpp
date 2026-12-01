@@ -1,0 +1,624 @@
+#include "ui/app_ui.h"
+#include <d3d11.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include "imgui.h"
+#include "imgui_impl_dx11.h"
+#include "imgui_impl_win32.h"
+#include "ui/arabic.h"
+#include "ui/i18n.h"
+#include "ui/theme.h"
+#include "util.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+namespace {
+UiRuntime* g_ui = nullptr;
+const wchar_t* kUiClass = L"FlowLockUiWindow";
+
+LRESULT CALLBACK UiProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  if (ImGui_ImplWin32_WndProcHandler(h, m, w, l)) return true;
+  switch (m) {
+    case WM_SIZE:
+      if (g_ui) {
+        g_ui->setMinimized(w == SIZE_MINIMIZED);
+        if (w != SIZE_MINIMIZED) g_ui->onResize(LOWORD(l), HIWORD(l));
+      }
+      return 0;
+    case WM_SYSCOMMAND:
+      if ((w & 0xfff0) == SC_KEYMENU) return 0;
+      break;
+    case WM_CLOSE:
+      if (g_ui) g_ui->requestClose();
+      return 0;
+  }
+  return DefWindowProcW(h, m, w, l);
+}
+
+template <typename T> void Rel(void*& p) {
+  if (p) { ((T*)p)->Release(); p = nullptr; }
+}
+
+std::string Rate(double bps) {
+  char b[48];
+  if (bps < 1024) std::snprintf(b, sizeof b, "%.0f B/s", bps);
+  else if (bps < 1024 * 1024) std::snprintf(b, sizeof b, "%.1f KB/s", bps / 1024);
+  else std::snprintf(b, sizeof b, "%.2f MB/s", bps / 1024 / 1024);
+  return b;
+}
+
+bool Toggle(const char* id, bool* v, const Theme& t) {
+  const float h = ImGui::GetFrameHeight() * 0.78f, w = h * 1.85f;
+  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (ImGui::GetFrameHeight() - h) * 0.5f);
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  ImGui::InvisibleButton(id, ImVec2(w, h));
+  bool changed = false;
+  if (ImGui::IsItemClicked()) { *v = !*v; changed = true; }
+  ImGuiStorage* st = ImGui::GetStateStorage();
+  ImGuiID gid = ImGui::GetItemID();
+  float target = *v ? 1.f : 0.f;
+  float a = st->GetFloat(gid, target);
+  a += (target - a) * 0.28f;
+  if (std::fabs(target - a) < 0.01f) a = target;
+  st->SetFloat(gid, a);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImVec4 off = ImGui::IsItemHovered() ? Mix(t.cardHi, t.dim, 0.35f) : Mix(t.cardHi, t.dim, 0.22f);
+  ImVec4 bg = Mix(off, t.accent, a);
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(bg), h * 0.5f);
+  float cx = p.x + h * 0.5f + a * (w - h);
+  dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), h * 0.38f, IM_COL32(240, 240, 235, 255));
+  return changed;
+}
+
+void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
+  ImVec2 ts = ImGui::CalcTextSize(text);
+  ImVec2 pad(14, 7);
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  float s = ImGui::GetFontSize() / 17.f;
+  ImVec2 sz(ts.x + pad.x * 2 * s, ts.y + pad.y * 2 * s);
+  dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(col), sz.y * 0.5f);
+  dl->AddText(ImVec2(p.x + pad.x * s, p.y + pad.y * s), ImGui::ColorConvertFloat4ToU32(txt), text);
+  ImGui::Dummy(sz);
+}
+
+void SpeedCell(double bps, double scaleMax, const Theme& t) {
+  std::string s = Rate(bps);
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  float w = ImGui::GetContentRegionAvail().x;
+  float frac = (float)std::min(1.0, std::log10(1.0 + bps / 1024.0) / std::log10(1.0 + scaleMax / 1024.0));
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  float bh = 5.f * ImGui::GetFontSize() / 17.f;
+  float y = p.y + ImGui::GetTextLineHeight() + 3.f;
+  dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + w, y + bh), ImGui::ColorConvertFloat4ToU32(t.cardHi), bh);
+  if (frac > 0.005f)
+    dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + std::max(bh, w * frac), y + bh),
+                      ImGui::ColorConvertFloat4ToU32(Mix(t.accent, t.accent2, frac)), bh);
+  ImGui::TextUnformatted(s.c_str());
+  ImGui::Dummy(ImVec2(0, bh + 2));
+}
+}  // namespace
+
+void SetAutostart(bool on) {
+  wchar_t exe[MAX_PATH];
+  GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  std::wstring cmd;
+  if (on)
+    cmd = L"schtasks.exe /Create /TN \"FlowLock\" /TR \"\\\"" + std::wstring(exe) +
+          L"\\\" --tray\" /SC ONLOGON /RL HIGHEST /F";
+  else
+    cmd = L"schtasks.exe /Delete /TN \"FlowLock\" /F";
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+  buf.push_back(0);
+  if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+}
+
+bool UiRuntime::createDevice() {
+  DXGI_SWAP_CHAIN_DESC sd{};
+  sd.BufferCount = 2;
+  sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+  sd.OutputWindow = hwnd_;
+  sd.SampleDesc.Count = 1;
+  sd.Windowed = TRUE;
+  sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+  D3D_FEATURE_LEVEL fl;
+  const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
+  IDXGISwapChain* sc = nullptr;
+  ID3D11Device* dev = nullptr;
+  ID3D11DeviceContext* ctx = nullptr;
+  HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2,
+                                             D3D11_SDK_VERSION, &sd, &sc, &dev, &fl, &ctx);
+  if (FAILED(hr))
+    hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 2, D3D11_SDK_VERSION,
+                                       &sd, &sc, &dev, &fl, &ctx);
+  if (FAILED(hr)) return false;
+  sc_ = sc;
+  dev_ = dev;
+  ctx_ = ctx;
+  createRtv();
+  return true;
+}
+
+void UiRuntime::createRtv() {
+  Rel<ID3D11RenderTargetView>(rtv_);
+  ID3D11Texture2D* back = nullptr;
+  ((IDXGISwapChain*)sc_)->GetBuffer(0, IID_PPV_ARGS(&back));
+  ID3D11RenderTargetView* rtv = nullptr;
+  ((ID3D11Device*)dev_)->CreateRenderTargetView(back, nullptr, &rtv);
+  back->Release();
+  rtv_ = rtv;
+}
+
+void UiRuntime::onResize(UINT w, UINT h) {
+  pendW_ = w;
+  pendH_ = h;
+}
+
+bool UiRuntime::create(HINSTANCE inst, AppState* st) {
+  inst_ = inst;
+  st_ = st;
+  g_ui = this;
+  closeRequested_ = false;
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = UiProc;
+  wc.hInstance = inst;
+  wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+  wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
+  wc.lpszClassName = kUiClass;
+  RegisterClassExW(&wc);
+  UINT dpi = GetDpiForSystem();
+  scale_ = dpi / 96.0f;
+  int w = (int)(1040 * scale_), h = (int)(680 * scale_);
+  RECT wa;
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+  int x = wa.left + ((wa.right - wa.left) - w) / 2, y = wa.top + ((wa.bottom - wa.top) - h) / 2;
+  hwnd_ = CreateWindowExW(0, kUiClass, L"FlowLock", WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, inst,
+                          nullptr);
+  if (!hwnd_) return false;
+  if (!createDevice()) {
+    DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+    return false;
+  }
+  IMGUI_CHECKVERSION();
+  ImGui::CreateContext();
+  ImGuiIO& io = ImGui::GetIO();
+  io.IniFilename = nullptr;
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  const float fs = 17.0f * scale_;
+  static const ImWchar arRanges[] = {0x0600, 0x06FF, 0xFB50, 0xFDFF, 0xFE70, 0xFEFF, 0};
+  ImFont* base = nullptr;
+  if (GetFileAttributesW(L"C:\\Windows\\Fonts\\segoeui.ttf") != INVALID_FILE_ATTRIBUTES)
+    base = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", fs, nullptr,
+                                        io.Fonts->GetGlyphRangesDefault());
+  if (!base) base = io.Fonts->AddFontDefault();
+  ImFontConfig mc;
+  mc.MergeMode = true;
+  if (GetFileAttributesW(L"C:\\Windows\\Fonts\\tahoma.ttf") != INVALID_FILE_ATTRIBUTES)
+    io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahoma.ttf", fs, &mc, arRanges);
+  else if (GetFileAttributesW(L"C:\\Windows\\Fonts\\arial.ttf") != INVALID_FILE_ATTRIBUTES)
+    io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\arial.ttf", fs, &mc, arRanges);
+  ImGui_ImplWin32_Init(hwnd_);
+  ImGui_ImplDX11_Init((ID3D11Device*)dev_, (ID3D11DeviceContext*)ctx_);
+  appliedTheme_ = -1;
+  ShowWindow(hwnd_, SW_SHOWNORMAL);
+  UpdateWindow(hwnd_);
+  SetForegroundWindow(hwnd_);
+  return true;
+}
+
+void UiRuntime::destroy() {
+  if (!hwnd_) return;
+  ImGui_ImplDX11_Shutdown();
+  ImGui_ImplWin32_Shutdown();
+  ImGui::DestroyContext();
+  Rel<ID3D11RenderTargetView>(rtv_);
+  Rel<IDXGISwapChain>(sc_);
+  Rel<ID3D11DeviceContext>(ctx_);
+  Rel<ID3D11Device>(dev_);
+  DestroyWindow(hwnd_);
+  hwnd_ = nullptr;
+  g_ui = nullptr;
+  rows_.clear();
+  rows_.shrink_to_fit();
+}
+
+void UiRuntime::focus() {
+  if (!hwnd_) return;
+  if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
+  SetForegroundWindow(hwnd_);
+}
+
+void UiRuntime::frame() {
+  if (!hwnd_) return;
+  if (minimized_) { Sleep(80); return; }
+  if (pendW_ && pendH_) {
+    Rel<ID3D11RenderTargetView>(rtv_);
+    ((IDXGISwapChain*)sc_)->ResizeBuffers(0, pendW_, pendH_, DXGI_FORMAT_UNKNOWN, 0);
+    createRtv();
+    pendW_ = pendH_ = 0;
+  }
+  int theme;
+  {
+    std::lock_guard<std::mutex> lk(st_->cfg->m);
+    theme = st_->cfg->theme;
+  }
+  if (theme != appliedTheme_) {
+    ApplyTheme(theme, scale_);
+    appliedTheme_ = theme;
+    BOOL dark = (theme != 1) ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd_, 20, &dark, sizeof(dark));
+  }
+  ImGui_ImplDX11_NewFrame();
+  ImGui_ImplWin32_NewFrame();
+  ImGui::NewFrame();
+  draw();
+  ImGui::Render();
+  const Theme& t = GetTheme(theme);
+  const float clear[4] = {t.bg.x, t.bg.y, t.bg.z, 1.f};
+  ID3D11RenderTargetView* rtv = (ID3D11RenderTargetView*)rtv_;
+  ID3D11DeviceContext* ctx = (ID3D11DeviceContext*)ctx_;
+  ctx->OMSetRenderTargets(1, &rtv, nullptr);
+  ctx->ClearRenderTargetView(rtv, clear);
+  ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+  ((IDXGISwapChain*)sc_)->Present(1, 0);
+}
+
+void UiRuntime::draw() {
+  double now = ImGui::GetTime();
+  if (now - lastRows_ > 0.25) {
+    rows_ = st_->eng->snapshot();
+    lastRows_ = now;
+  }
+  ImGuiViewport* vp = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(vp->Pos);
+  ImGui::SetNextWindowSize(vp->Size);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+  ImGui::Begin("##root", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                   ImGuiWindowFlags_NoBringToFrontOnFocus);
+  ImGui::PopStyleVar();
+  drawHeader();
+  ImGui::BeginChild("##content", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+  switch (tab_) {
+    case 0: drawApps(); break;
+    case 1: drawGame(); break;
+    case 2: drawPing(); break;
+    default: drawSettings(); break;
+  }
+  ImGui::EndChild();
+  ImGui::End();
+}
+
+void UiRuntime::drawHeader() {
+  int lang;
+  int theme;
+  {
+    std::lock_guard<std::mutex> lk(st_->cfg->m);
+    lang = st_->cfg->lang;
+    theme = st_->cfg->theme;
+  }
+  const Theme& t = GetTheme(theme);
+  ImGui::AlignTextToFramePadding();
+  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+  ImGui::SetWindowFontScale(1.45f);
+  ImGui::TextUnformatted("FlowLock");
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::PopStyleColor();
+  ImGui::SameLine(0, 24 * scale_);
+  // status pill
+  const char* msg;
+  ImVec4 col = Mix(t.card, t.good, 0.25f);
+  if (!st_->engineOk) { msg = Tr("engine_off", lang); col = Mix(t.card, t.danger, 0.35f); }
+  else if (st_->eng->panic()) { msg = Tr("panic_on", lang); col = Mix(t.card, t.danger, 0.35f); }
+  else if (st_->eng->gameActive() && st_->cfg->gameMode) { msg = Tr("game_on", lang); col = Mix(t.card, t.accent, 0.3f); }
+  else if (st_->eng->pingGuardActive()) { msg = Tr("ping_on", lang); col = Mix(t.card, t.accent2, 0.3f); }
+  else msg = Tr("protected", lang);
+  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2);
+  Pill(msg, col, t.text);
+  // right side: totals
+  char tot[96];
+  std::snprintf(tot, sizeof tot, "%s %s   %s %s", Tr("down", 0), Rate(st_->eng->totalDownBps()).c_str(),
+                Tr("up", 0), Rate(st_->eng->totalUpBps()).c_str());
+  float tw = ImGui::CalcTextSize(tot).x;
+  ImGui::SameLine(ImGui::GetWindowWidth() - tw - ImGui::GetStyle().WindowPadding.x);
+  ImGui::AlignTextToFramePadding();
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextUnformatted(tot);
+  ImGui::PopStyleColor();
+
+  ImGui::Dummy(ImVec2(0, 4));
+  const char* keys[4] = {"apps", "game", "ping", "settings"};
+  for (int i = 0; i < 4; i++) {
+    if (i) ImGui::SameLine();
+    bool sel = tab_ == i;
+    ImGui::PushStyleColor(ImGuiCol_Button, sel ? Mix(t.cardHi, t.accent, 0.35f) : t.card);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Mix(t.cardHi, t.accent, sel ? 0.45f : 0.2f));
+    ImGui::PushStyleColor(ImGuiCol_Text, sel ? t.text : t.dim);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 22 * scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(20 * scale_, 8 * scale_));
+    std::string id = Lbl(keys[i], lang, keys[i]);
+    if (ImGui::Button(id.c_str())) tab_ = i;
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(3);
+  }
+  ImGui::Dummy(ImVec2(0, 2));
+}
+
+void UiRuntime::drawApps() {
+  Config& cfg = *st_->cfg;
+  int lang, theme;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+  }
+  const Theme& t = GetTheme(theme);
+  if (!st_->engineOk) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+    ImGui::TextWrapped("%s", Tr("eng_err", lang));
+    ImGui::PopStyleColor();
+    ImGui::TextWrapped("%s", st_->engineErr.c_str());
+    return;
+  }
+  if (rows_.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextUnformatted(Tr("no_data", lang));
+    ImGui::PopStyleColor();
+    return;
+  }
+  double mx = 100 * 1024;
+  for (auto& r : rows_) mx = std::max(mx, std::max(r.downBps, r.upBps));
+  ImGuiTableFlags fl = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
+                       ImGuiTableFlags_PadOuterX;
+  if (!ImGui::BeginTable("apps", 7, fl)) return;
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableSetupColumn(Tr("app", lang), ImGuiTableColumnFlags_WidthStretch, 2.2f);
+  ImGui::TableSetupColumn(Tr("down", lang), ImGuiTableColumnFlags_WidthStretch, 1.5f);
+  ImGui::TableSetupColumn(Tr("up", lang), ImGuiTableColumnFlags_WidthStretch, 1.5f);
+  ImGui::TableSetupColumn(Tr("limit_down", lang), ImGuiTableColumnFlags_WidthStretch, 1.4f);
+  ImGui::TableSetupColumn(Tr("limit_up", lang), ImGuiTableColumnFlags_WidthStretch, 1.4f);
+  ImGui::TableSetupColumn(Tr("block", lang), ImGuiTableColumnFlags_WidthFixed, 80 * scale_);
+  ImGui::TableSetupColumn(Tr("status", lang), ImGuiTableColumnFlags_WidthStretch, 1.1f);
+  ImGui::TableHeadersRow();
+  for (auto& r : rows_) {
+    Rule rule;
+    {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      auto it = cfg.rules.find(r.name);
+      if (it != cfg.rules.end()) rule = it->second;
+    }
+    ImGui::PushID(r.name.c_str());
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : t.text);
+    ImGui::TextUnformatted(r.name.c_str());
+    ImGui::PopStyleColor();
+    ImGui::TableNextColumn();
+    SpeedCell(r.downBps, mx, t);
+    ImGui::TableNextColumn();
+    SpeedCell(r.upBps, mx, t);
+    bool changed = false;
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputInt("##d", &rule.downKB, 0, 0)) changed = true;
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputInt("##u", &rule.upKB, 0, 0)) changed = true;
+    ImGui::TableNextColumn();
+    if (Toggle("##b", &rule.block, t)) changed = true;
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    if (r.blocked) { ImGui::PushStyleColor(ImGuiCol_Text, t.danger); ImGui::TextUnformatted(Tr("st_blocked", lang)); ImGui::PopStyleColor(); }
+    else if (r.throttled) { ImGui::PushStyleColor(ImGuiCol_Text, t.accent2); ImGui::TextUnformatted(Tr("st_throttled", lang)); ImGui::PopStyleColor(); }
+    else if (r.isGame) { ImGui::PushStyleColor(ImGuiCol_Text, t.accent); ImGui::TextUnformatted(Tr("st_game", lang)); ImGui::PopStyleColor(); }
+    else { ImGui::PushStyleColor(ImGuiCol_Text, t.dim); ImGui::TextUnformatted(Tr("st_ok", lang)); ImGui::PopStyleColor(); }
+    if (changed) {
+      rule.downKB = std::clamp(rule.downKB, 0, 10000000);
+      rule.upKB = std::clamp(rule.upKB, 0, 10000000);
+      std::lock_guard<std::mutex> lk(cfg.m);
+      cfg.rules[r.name] = rule;
+      cfg.dirty = true;
+    }
+    ImGui::PopID();
+  }
+  ImGui::EndTable();
+}
+
+void UiRuntime::drawGame() {
+  Config& cfg = *st_->cfg;
+  std::unique_lock<std::mutex> lk(cfg.m);
+  int lang = cfg.lang;
+  const Theme& t = GetTheme(cfg.theme);
+  bool gm = cfg.gameMode;
+  int bg = cfg.bgLimitKB;
+  std::vector<std::string> games = cfg.games;
+  lk.unlock();
+  bool changed = false;
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("game_toggle", lang));
+  ImGui::SameLine(0, 16 * scale_);
+  if (Toggle("##gm", &gm, t)) changed = true;
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("game_hint", lang));
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::TextUnformatted(Tr("bg_limit", lang));
+  ImGui::SetNextItemWidth(320 * scale_);
+  if (ImGui::SliderInt("##bg", &bg, 8, 1024, "%d KB/s")) changed = true;
+  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::TextUnformatted(Tr("games_list", lang));
+  ImGui::BeginChild("##games", ImVec2(0, -80 * scale_), ImGuiChildFlags_Borders);
+  int removeIdx = -1;
+  for (size_t i = 0; i < games.size(); i++) {
+    ImGui::PushID((int)i);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(games[i].c_str());
+    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
+    std::string id = Lbl("remove", lang, "rm");
+    if (ImGui::SmallButton(id.c_str())) removeIdx = (int)i;
+    ImGui::PopID();
+  }
+  ImGui::EndChild();
+  // add from running apps
+  std::string addLbl = Lbl("add_running", lang, "addrun");
+  ImGui::SetNextItemWidth(300 * scale_);
+  if (ImGui::BeginCombo("##running", Tr("add_running", lang))) {
+    for (auto& r : rows_) {
+      if (std::find(games.begin(), games.end(), r.name) != games.end()) continue;
+      if (ImGui::Selectable(r.name.c_str())) { games.push_back(r.name); changed = true; }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(260 * scale_);
+  ImGui::InputTextWithHint("##manual", Tr("add_manual", lang), manualGame_, sizeof manualGame_);
+  ImGui::SameLine();
+  std::string addId = Lbl("add", lang, "addbtn");
+  if (ImGui::Button(addId.c_str()) && manualGame_[0]) {
+    std::string n = Lower(manualGame_);
+    if (std::find(games.begin(), games.end(), n) == games.end()) games.push_back(n);
+    manualGame_[0] = 0;
+    changed = true;
+  }
+  if (removeIdx >= 0) { games.erase(games.begin() + removeIdx); changed = true; }
+  if (changed) {
+    lk.lock();
+    cfg.gameMode = gm;
+    cfg.bgLimitKB = bg;
+    cfg.games = games;
+    cfg.dirty = true;
+  }
+}
+
+void UiRuntime::drawPing() {
+  Config& cfg = *st_->cfg;
+  std::unique_lock<std::mutex> lk(cfg.m);
+  int lang = cfg.lang;
+  const Theme& t = GetTheme(cfg.theme);
+  bool on = cfg.pingGuard;
+  int th = cfg.pingThreshold;
+  char target[96];
+  std::snprintf(target, sizeof target, "%s", cfg.pingTarget.c_str());
+  lk.unlock();
+  bool changed = false;
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("ping_toggle", lang));
+  ImGui::SameLine(0, 16 * scale_);
+  if (Toggle("##pg", &on, t)) changed = true;
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("ping_hint", lang));
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::TextUnformatted(Tr("ping_target", lang));
+  ImGui::SetNextItemWidth(260 * scale_);
+  if (ImGui::InputText("##pt", target, sizeof target)) changed = true;
+  ImGui::TextUnformatted(Tr("ping_thresh", lang));
+  ImGui::SetNextItemWidth(320 * scale_);
+  if (ImGui::SliderInt("##th", &th, 5, 100, "+%d ms")) changed = true;
+  ImGui::Dummy(ImVec2(0, 8));
+  char buf[128];
+  std::snprintf(buf, sizeof buf, "%s: %.0f ms     %s: %.0f ms", Tr("ping_now", 0), st_->eng->pingMs(),
+                Tr("ping_base", 0), st_->eng->pingBaseline());
+  ImGui::TextUnformatted(buf);
+  // graph
+  std::vector<float> h = st_->eng->pingHistory();
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  ImVec2 sz(ImGui::GetContentRegionAvail().x, std::max(120.f * scale_, ImGui::GetContentRegionAvail().y - 8));
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(t.cardHi), 12 * scale_);
+  float mx = 50;
+  for (float v : h) mx = std::max(mx, v);
+  mx *= 1.15f;
+  float base = (float)st_->eng->pingBaseline();
+  float ty = p.y + sz.y - (base + th) / mx * (sz.y - 20 * scale_) - 10 * scale_;
+  dl->AddLine(ImVec2(p.x + 8, ty), ImVec2(p.x + sz.x - 8, ty), ImGui::ColorConvertFloat4ToU32(Mix(t.danger, t.cardHi, 0.4f)), 1.5f);
+  if (h.size() > 1) {
+    ImVec2 prev(0, 0);
+    bool havePrev = false;
+    for (size_t i = 0; i < h.size(); i++) {
+      if (h[i] < 0) { havePrev = false; continue; }
+      float x = p.x + 12 + (sz.x - 24) * ((float)i / 119.f);
+      float y = p.y + sz.y - h[i] / mx * (sz.y - 20 * scale_) - 10 * scale_;
+      if (havePrev) dl->AddLine(prev, ImVec2(x, y), ImGui::ColorConvertFloat4ToU32(t.accent), 2.5f * scale_);
+      prev = ImVec2(x, y);
+      havePrev = true;
+    }
+  }
+  ImGui::Dummy(sz);
+  if (changed) {
+    lk.lock();
+    cfg.pingGuard = on;
+    cfg.pingThreshold = th;
+    cfg.pingTarget = target;
+    cfg.dirty = true;
+  }
+}
+
+void UiRuntime::drawSettings() {
+  Config& cfg = *st_->cfg;
+  std::unique_lock<std::mutex> lk(cfg.m);
+  int lang = cfg.lang;
+  int theme = cfg.theme;
+  bool auto_ = cfg.autostart;
+  bool osd = cfg.osd;
+  lk.unlock();
+  const Theme& t = GetTheme(theme);
+  bool changed = false;
+  ImGui::TextUnformatted(Tr("theme", lang));
+  ImGui::SetNextItemWidth(300 * scale_);
+  if (ImGui::BeginCombo("##theme", GetTheme(theme).name)) {
+    for (int i = 0; i < kThemeCount; i++)
+      if (ImGui::Selectable(GetTheme(i).name, i == theme)) { theme = i; changed = true; }
+    ImGui::EndCombo();
+  }
+  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::TextUnformatted(Tr("language", lang));
+  if (ImGui::Button("English")) { lang = 0; changed = true; }
+  ImGui::SameLine();
+  std::string arLbl = std::string(Tr("language", 1)) + "###arbtn";
+  std::string arName = ShapeArabicUtf8("العربية") + "###arbtn2";
+  if (ImGui::Button(arName.c_str())) { lang = 1; changed = true; }
+  ImGui::Dummy(ImVec2(0, 10));
+  ImGui::AlignTextToFramePadding();
+  if (Toggle("##as", &auto_, t)) { changed = true; SetAutostart(auto_); }
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("autostart", lang));
+  if (Toggle("##osd", &osd, t)) changed = true;
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("osd", lang));
+  ImGui::Dummy(ImVec2(0, 10));
+  bool panic = st_->eng->panic();
+  if (Toggle("##panic", &panic, t)) st_->eng->setPanic(panic);
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("panic_btn", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextUnformatted(Tr("hotkey", lang));
+  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::TextWrapped("%s", Tr("tray_hint", lang));
+  ImGui::PopStyleColor();
+  if (changed) {
+    lk.lock();
+    cfg.theme = theme;
+    cfg.lang = lang;
+    cfg.autostart = auto_;
+    cfg.osd = osd;
+    cfg.dirty = true;
+  }
+}

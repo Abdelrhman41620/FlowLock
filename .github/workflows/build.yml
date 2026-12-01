@@ -1,0 +1,30 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch dependencies
+        shell: pwsh
+        run: ./scripts/fetch_deps.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/FlowLock | Out-Null
+          Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
+          Copy-Item LICENSE, README.md dist/FlowLock/
+          Get-ChildItem dist/FlowLock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlowLock-windows-x64
+          path: dist/FlowLock

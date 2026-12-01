@@ -1,0 +1,118 @@
+#pragma once
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include "config.h"
+
+struct ProcRow {
+  std::string name;
+  int instances = 0;
+  double downBps = 0, upBps = 0;
+  uint64_t totalDown = 0, totalUp = 0;
+  bool blocked = false;
+  bool throttled = false;
+  bool isGame = false;
+};
+
+class Engine {
+ public:
+  explicit Engine(Config& cfg);
+  ~Engine();
+  bool start(std::string& err);
+  void stop();
+
+  std::vector<ProcRow> snapshot();
+  void setPanic(bool on) { panic_ = on; }
+  bool panic() const { return panic_; }
+  bool gameActive() const { return gameActive_; }
+  bool pingGuardActive() const { return pingActive_; }
+  double pingMs() const { return pingMs_; }
+  double pingBaseline() const { return pingBase_; }
+  std::vector<float> pingHistory();
+  double totalDownBps() const { return totDown_; }
+  double totalUpBps() const { return totUp_; }
+  bool running() const { return running_; }
+
+ private:
+  struct Pkt {
+    std::vector<char> data;
+    unsigned char addr[96];  // WINDIVERT_ADDRESS storage
+  };
+  struct Limiter {
+    double tokens = 0;
+    std::chrono::steady_clock::time_point last{};
+    std::deque<Pkt> q;
+    size_t qbytes = 0;
+  };
+  struct Proc {
+    uint32_t pid = 0;
+    std::string name;
+    std::atomic<uint64_t> up{0}, down{0};
+    std::atomic<uint64_t> limUp{0}, limDown{0};  // bytes per second, 0 = unlimited
+    std::atomic<bool> blocked{false};
+    bool throttled = false;
+    bool isGame = false;
+    std::mutex qm;
+    Limiter lim[2];  // 0 = down (inbound), 1 = up (outbound)
+    bool pending = false;
+    uint64_t prevUp = 0, prevDown = 0;
+    double upBps = 0, downBps = 0;
+    std::chrono::steady_clock::time_point lastActive{};
+  };
+  struct Policy {
+    std::unordered_map<std::string, Rule> rules;
+    std::unordered_set<std::string> games;
+    bool gameMode = true, pingGuard = false;
+    uint64_t bgBytes = 64 * 1024;
+    std::string pingTarget;
+    int threshold = 15;
+  };
+
+  void netLoop();
+  void flowLoop();
+  void pumpLoop();
+  void controlLoop();
+  void pingLoop();
+  void handlePacket(char* data, unsigned len, void* addr);
+  void sendPacket(const char* data, unsigned len, void* addr);
+  std::shared_ptr<Proc> getProc(uint32_t pid);
+  uint32_t lookupPid(uint8_t proto, uint16_t lport, uint16_t rport);
+  void refreshFallback();
+  void applyPolicy(Proc& p, const Policy& pol, bool gameActive, bool pingActive);
+
+  Config& cfg_;
+  void* net_ = nullptr;
+  void* flow_ = nullptr;
+  std::atomic<bool> running_{false};
+  std::atomic<bool> panic_{false};
+  std::atomic<bool> gameActive_{false};
+  std::atomic<bool> pingActive_{false};
+  std::atomic<double> pingMs_{0}, pingBase_{0};
+  std::atomic<double> totDown_{0}, totUp_{0};
+  uint32_t selfPid_ = 0;
+
+  std::mutex procMu_;
+  std::unordered_map<uint32_t, std::shared_ptr<Proc>> procs_;
+  std::mutex flowMu_;
+  std::unordered_map<uint64_t, uint32_t> flows_;
+  std::mutex fbMu_;
+  std::unordered_map<uint32_t, uint32_t> fallback_;
+  std::mutex pendMu_;
+  std::vector<std::shared_ptr<Proc>> pending_;
+  std::mutex histMu_;
+  std::deque<float> hist_;
+  std::mutex polMu_;
+  std::shared_ptr<const Policy> policy_;
+  std::mutex nameMu_;
+  std::unordered_map<std::string, bool> gameNames_;
+
+  std::vector<std::thread> threads_;
+};

@@ -1,0 +1,61 @@
+#pragma once
+#include <string>
+#include <vector>
+#include <windows.h>
+#include "config.h"
+#include "core/engine.h"
+
+struct AppState {
+  Config* cfg = nullptr;
+  Engine* eng = nullptr;
+  bool engineOk = false;
+  std::string engineErr;
+};
+
+void SetAutostart(bool on);
+
+class UiRuntime {
+ public:
+  // Creates the window + Direct3D + ImGui. Returns false on failure.
+  bool create(HINSTANCE inst, AppState* st);
+  // Frees everything the interface used (window, GPU objects, fonts).
+  void destroy();
+  bool alive() const { return hwnd_ != nullptr; }
+  bool wantsClose() const { return closeRequested_; }
+  HWND hwnd() const { return hwnd_; }
+  void frame();
+  void focus();
+  // used by the window procedure
+  void onResize(UINT w, UINT h);
+  void requestClose() { closeRequested_ = true; }
+  bool minimized() const { return minimized_; }
+  void setMinimized(bool m) { minimized_ = m; }
+
+ private:
+  void draw();
+  void drawHeader();
+  void drawApps();
+  void drawGame();
+  void drawPing();
+  void drawSettings();
+  bool createDevice();
+  void createRtv();
+
+  HWND hwnd_ = nullptr;
+  HINSTANCE inst_ = nullptr;
+  AppState* st_ = nullptr;
+  void* dev_ = nullptr;
+  void* ctx_ = nullptr;
+  void* sc_ = nullptr;
+  void* rtv_ = nullptr;
+  UINT pendW_ = 0, pendH_ = 0;
+  bool closeRequested_ = false;
+  bool minimized_ = false;
+  float scale_ = 1.0f;
+  int tab_ = 0;
+  int appliedTheme_ = -1;
+  int appliedLang_ = -1;
+  double lastRows_ = -1;
+  std::vector<ProcRow> rows_;
+  char manualGame_[128] = {0};
+};
