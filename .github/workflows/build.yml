@@ -148,6 +148,18 @@ jobs:
             Remove-Item "$env:TEMP\l2b.bin" -Force -ErrorAction SilentlyContinue
             $c = Start-Process $cutter -ArgumentList "-s","-o","$env:TEMP\l2b.bin","--max-time","10",$url -PassThru -Wait
             Write-Host "TEST light blocked-new-conn curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l2b.bin -ErrorAction SilentlyContinue).Length) (fresh connection must fail = block works)"
+            # Diagnostics: is the Windows Firewall service enforcing at all, and does a
+            # hand-written netsh rule (control) block the same exe from a clean path?
+            Write-Host "TEST light svc mpssvc=$((Get-Service mpssvc -ErrorAction SilentlyContinue).Status) bfe=$((Get-Service BFE -ErrorAction SilentlyContinue).Status)"
+            Write-Host (Get-NetFirewallProfile -ErrorAction SilentlyContinue | ForEach-Object { "TEST light fwprofile $($_.Name) enabled=$($_.Enabled)" } | Out-String)
+            New-Item -ItemType Directory -Force C:\flowlock-test | Out-Null
+            Copy-Item $cutter C:\flowlock-test\fl-curl.exe -Force
+            netsh advfirewall firewall add rule name="FlowLockE2E manual" dir=out action=block program="C:\flowlock-test\fl-curl.exe" enable=yes | Out-Null
+            Remove-Item "$env:TEMP\l2c.bin" -Force -ErrorAction SilentlyContinue
+            $m = Start-Process "C:\flowlock-test\fl-curl.exe" -ArgumentList "-s","-o","$env:TEMP\l2c.bin","--max-time","10",$url -PassThru -Wait
+            Write-Host "TEST light manual-netsh-rule curl exit=$($m.ExitCode) size=$((Get-Item $env:TEMP\l2c.bin -ErrorAction SilentlyContinue).Length)"
+            netsh advfirewall firewall delete rule name="FlowLockE2E manual" | Out-Null
+            Write-Host (netsh advfirewall firewall show rule name=all verbose | Select-String -Pattern 'fl-curl' -Context 1,14 | Out-String -Width 220)
             Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
             Remove-Item "$env:TEMP\l2.bin" -Force -ErrorAction SilentlyContinue
             $t0 = Get-Date; $r2 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\l3.bin -TimeoutSec 60; $r2 = "ok" } catch { $r2 = "fail" }
