@@ -179,9 +179,12 @@ bool LightRules::addBlock(const std::string& path, std::string& err) {
   hr = ((INetFwRules*)rules_)->Add(r);
   r->Release();
   if (FAILED(hr)) {
+    char hb[16];
+    std::snprintf(hb, sizeof hb, "0x%08lx", (unsigned long)hr);
     err = (hr == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED) || hr == E_ACCESSDENIED)
-              ? "Windows Firewall refused the rule: run FlowLock as Administrator"
-              : "Windows Firewall refused the rule";
+              ? "Windows Firewall refused the rule for " + ExeNameOf(path) +
+                    ": run FlowLock as Administrator"
+              : "Windows Firewall refused the rule for " + ExeNameOf(path) + " (hr=" + hb + ")";
     return false;
   }
   blocked_.insert(path);
