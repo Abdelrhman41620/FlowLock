@@ -72,6 +72,12 @@ class Engine {
   double totalDownBps() const { return totDown_; }
   double totalUpBps() const { return totUp_; }
   bool running() const { return running_; }
+  // The intercept handle is the only thing that can add latency: packets wait
+  // for the app while it is open. It exists only while there is narrowing to
+  // enforce. At idle the app keeps a passive tap instead, which copies packets
+  // for the speed counters without the real packets ever waiting.
+  bool interceptOn() const { return interceptOn_; }
+  bool sniffOn() const { return sniffOn_; }
   int blockedApps();
   int throttledApps();
   std::vector<std::string> blockedNames();
@@ -116,20 +122,33 @@ class Engine {
   };
 
   void netLoop();
+  void sniffLoop();
   void lightLoop();
   void flowLoop();
   void pumpLoop();
   void controlLoop();
   void pingLoop();
   void handlePacket(char* data, unsigned len, void* addr);
+  void countPacket(char* data, unsigned len, void* addr);
   void sendPacket(const char* data, unsigned len, void* addr);
+  bool openIntercept();
+  void closeIntercept();
+  bool openSniffLocked();  // tapMu_ held
   std::shared_ptr<Proc> getProc(uint32_t pid);
   uint32_t lookupPid(uint8_t proto, uint16_t lport, uint16_t rport);
   void refreshFallback();
   void applyPolicy(Proc& p, const Policy& pol, bool pingActive);
 
   Config& cfg_;
-  void* net_ = nullptr;
+  void* net_ = nullptr;     // intercept: open only while narrowing is enforced
+  void* sniff_ = nullptr;   // passive tap: open whenever the intercept is not
+  std::atomic<bool> interceptOn_{false};
+  std::atomic<bool> sniffOn_{false};
+  std::atomic<int> activeSends_{0};
+  std::thread netThread_, sniffThread_;
+  std::mutex tapMu_;
+  std::mutex resMu_;
+  std::unordered_set<uint32_t> resolveQueue_;  // pids controlLoop must identify
   bool light_ = false;
   std::thread lightThread_;
   std::unique_ptr<LightRules> lightRules_;

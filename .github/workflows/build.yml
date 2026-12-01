@@ -479,7 +479,7 @@ jobs:
             $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
             Start-Sleep -Seconds 9
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
-            Write-Host "TEST detected=$($st.detectedGame) engaged=$($st.gameMode) overlayVisible=$($st.overlayVisible) engineOk=$($st.engineOk) cfgOverlay=$($st.overlay)"
+            Write-Host "TEST detected=$($st.detectedGame) engaged=$($st.gameMode) overlayVisible=$($st.overlayVisible) engineOk=$($st.engineOk) cfgOverlay=$($st.overlay) interceptOn=$($st.interceptOn) sniffOn=$($st.sniffOn) (idle: intercept must be False, tap True)"
             Get-Content (Join-Path $dir "status.json") -Raw | Write-Host
             $t0 = Get-Date; $r1 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\g1.bin -TimeoutSec 60; $r1 = "ok" } catch { $r1 = "fail" }
             Write-Host "TEST before-press download=$r1 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
@@ -500,7 +500,7 @@ jobs:
             [FL.W]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
             Start-Sleep -Seconds 4
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
-            Write-Host "TEST after-click engaged=$($st.gameMode) blocked=$($st.blockedApps) throttled=$($st.throttledApps)"
+            Write-Host "TEST after-click engaged=$($st.gameMode) blocked=$($st.blockedApps) throttled=$($st.throttledApps) interceptOn=$($st.interceptOn) (engaged: intercept must be True)"
             if (-not $st.gameMode -and $h -ne [System.IntPtr]::Zero) {
               $lp = [System.IntPtr](($cy -shl 16) -bor $cx)
               [void][FL.W]::PostMessage($h, 0x0202, [System.IntPtr]::Zero, $lp)
@@ -519,7 +519,7 @@ jobs:
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 6
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
-            Write-Host "TEST after-game-exit engaged=$($st.gameMode) detected='$($st.detectedGame)'"
+            Write-Host "TEST after-game-exit engaged=$($st.gameMode) detected='$($st.detectedGame)' interceptOn=$($st.interceptOn) (idle again: must flip back to False)"
             $t0 = Get-Date; $r3 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\g4.bin -TimeoutSec 60; $r3 = "ok" } catch { $r3 = "fail" }
             Write-Host "TEST after-exit download=$r3 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
           } finally {
@@ -568,7 +568,7 @@ jobs:
             $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray","--engage=valorant.exe" -PassThru
             Start-Sleep -Seconds 7
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
-            Write-Host "TEST gm engaged=$($st.gameMode) engagedGame=$($st.engagedGame) engineOk=$($st.engineOk) (engaged to the BOOTSTRAPPER on purpose)"
+            Write-Host "TEST gm engaged=$($st.gameMode) engagedGame=$($st.engagedGame) engineOk=$($st.engineOk) interceptOn=$($st.interceptOn) (engaged to the BOOTSTRAPPER on purpose)"
             # The real game downloads at full speed even though engagement
             # latched to valorant.exe: nothing in the games list is narrowed.
             $g = Start-Process $fake -ArgumentList "-s","-o","$env:TEMP\gm-game.bin","--max-time","25",$url -PassThru -Wait
@@ -596,6 +596,53 @@ jobs:
             Stop-Process -Id $rch.Id -Force -ErrorAction SilentlyContinue
             Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
           }
+      - name: Idle latency test (running app must not add ping)
+        shell: pwsh
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          # The user's report: ping 90ms with the app off, 160-300ms with it
+          # running. The intercept handle is the only thing that can cost ping;
+          # it must be CLOSED at idle (passive tap counts the stats instead).
+          function Measure-Rtt($n) {
+            $samples = @()
+            for ($i = 0; $i -lt $n; $i++) {
+              $sw = [System.Diagnostics.Stopwatch]::StartNew()
+              try {
+                $c = New-Object System.Net.Sockets.TcpClient
+                $iar = $c.BeginConnect("1.1.1.1", 443, $null, $null)
+                [void]$iar.AsyncWaitHandle.WaitOne(3000)
+                $c.EndConnect($iar)
+                $sw.Stop()
+                $samples += $sw.Elapsed.TotalMilliseconds
+                $c.Close()
+              } catch { }
+            }
+            $samples = @($samples | Sort-Object)
+            if ($samples.Count -eq 0) { return -1 }
+            return $samples[[int]($samples.Count / 2)]
+          }
+          $base = Measure-Rtt 30
+          Write-Host "TEST idle-latency baseline-median-ms=$([math]::Round($base,2)) (app not running)"
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+          '{"lang":0}' | Set-Content (Join-Path $dir "config.json")
+          $p = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 6
+          $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+          Write-Host "TEST idle interceptOn=$($st.interceptOn) sniffOn=$($st.sniffOn) engineOk=$($st.engineOk) (intercept False + tap True = zero packet detour)"
+          $with = Measure-Rtt 30
+          Write-Host "TEST idle-latency with-app-median-ms=$([math]::Round($with,2)) delta-ms=$([math]::Round($with - $base,2))"
+          # The tap must still feed the counters: a download moves the totals
+          # while the intercept stays closed.
+          $dl = Start-Job { Invoke-WebRequest "https://speed.cloudflare.com/__down?bytes=20000000" -OutFile $env:TEMP\idle.bin -TimeoutSec 60 }
+          Start-Sleep -Seconds 4
+          $st2 = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+          Write-Host "TEST idle sniff-counters downBps=$([math]::Round($st2.downBps,0)) upBps=$([math]::Round($st2.upBps,0)) interceptOn=$($st2.interceptOn) (counters move with tap only, intercept still False)"
+          Remove-Job $dl -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
       - name: Throttle test (real traffic through WinDivert)
         shell: pwsh
         timeout-minutes: 5

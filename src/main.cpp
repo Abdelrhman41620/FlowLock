@@ -97,6 +97,8 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["version"] = FLOWLOCK_VERSION;
   j["build"] = FLOWLOCK_BUILD;
   j["engineOk"] = engineOk;
+  j["interceptOn"] = eng.interceptOn();
+  j["sniffOn"] = eng.sniffOn();
   j["detectedGame"] = eng.detectedGame();
   j["detectedForeground"] = eng.detectedForeground();
   j["launcher"] = eng.launcherRunning();

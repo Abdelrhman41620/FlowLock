@@ -156,21 +156,27 @@ bool Engine::start(std::string& err) {
           (e == 5 ? " (run as Administrator)" : e == 2 ? " (WinDivert64.sys missing next to the exe)" : "");
     return false;
   }
-  HANDLE n = WinDivertOpen("!loopback and (tcp or udp)", WINDIVERT_LAYER_NETWORK, 0, 0);
-  if (n == INVALID_HANDLE_VALUE) {
+  // Passive tap only: copies of packets for the speed counters. Real packets
+  // never wait for FlowLock here, so an idle app cannot add ping. The
+  // intercept handle opens only while there is narrowing to enforce (game
+  // mode pressed, an app blocked or limited, ping guard actively clamping).
+  HANDLE s = WinDivertOpen("!loopback and (tcp or udp)", WINDIVERT_LAYER_NETWORK, -999,
+                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY);
+  if (s == INVALID_HANDLE_VALUE) {
     DWORD e = GetLastError();
     WinDivertClose(f);
     err = "WinDivertOpen(network) failed, error " + std::to_string(e);
     return false;
   }
   flow_ = f;
-  net_ = n;
-  WinDivertSetParam(n, WINDIVERT_PARAM_QUEUE_LENGTH, 8192);
-  WinDivertSetParam(n, WINDIVERT_PARAM_QUEUE_TIME, 1000);
+  WinDivertSetParam(s, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
+  WinDivertSetParam(s, WINDIVERT_PARAM_QUEUE_TIME, 200);
   running_ = true;
+  sniff_ = s;
+  sniffOn_ = true;
   refreshFallback();
+  sniffThread_ = std::thread(&Engine::sniffLoop, this);
   threads_.emplace_back(&Engine::flowLoop, this);
-  threads_.emplace_back(&Engine::netLoop, this);
   threads_.emplace_back(&Engine::pumpLoop, this);
   threads_.emplace_back(&Engine::controlLoop, this);
   threads_.emplace_back(&Engine::pingLoop, this);
@@ -179,12 +185,29 @@ bool Engine::start(std::string& err) {
 
 void Engine::stop() {
   bool was = running_.exchange(false);
-  if (net_) WinDivertClose((HANDLE)net_);
-  if (flow_) WinDivertClose((HANDLE)flow_);
+  interceptOn_ = false;
+  sniffOn_ = false;
+  while (activeSends_.load() > 0) Sleep(0);
+  {
+    std::lock_guard<std::mutex> tk(tapMu_);
+    if (net_) {
+      WinDivertClose((HANDLE)net_);
+      net_ = nullptr;
+    }
+    if (sniff_) {
+      WinDivertClose((HANDLE)sniff_);
+      sniff_ = nullptr;
+    }
+    if (flow_) {
+      WinDivertClose((HANDLE)flow_);
+      flow_ = nullptr;
+    }
+  }
   for (auto& t : threads_)
     if (t.joinable()) t.join();
   threads_.clear();
-  net_ = flow_ = nullptr;
+  if (netThread_.joinable()) netThread_.join();
+  if (sniffThread_.joinable()) sniffThread_.join();
   // The light-mode thread removes its own firewall rules and QoS policies before
   // it ends, on the same thread that created them.
   if (lightThread_.joinable()) lightThread_.join();
@@ -364,36 +387,160 @@ std::shared_ptr<Engine::Proc> Engine::getProc(uint32_t pid) {
   }
   auto p = std::make_shared<Proc>();
   p->pid = pid;
-  p->name = ExeNameFromPid(pid);
-  p->path = ExePathFromPid(pid);
+  // Never identify the exe on the packet path: OpenProcess and image-path
+  // queries cost milliseconds (more under antivirus), and while the packet
+  // thread waits, every packet on the machine queues - that queueing is ping.
+  // A new process is "unknown" (never narrowed, full speed) until controlLoop
+  // identifies it on its own thread.
+  p->name = "unknown";
+  p->path = "";
   p->lastActive = Clock::now();
   std::shared_ptr<const Policy> pol;
   {
     std::lock_guard<std::mutex> lk(polMu_);
     pol = policy_;
   }
-  applyPolicy(*p, *pol, pingActive_);
+  if (pol) applyPolicy(*p, *pol, pingActive_);
+  {
+    std::lock_guard<std::mutex> lk(resMu_);
+    resolveQueue_.insert(pid);
+  }
   std::lock_guard<std::mutex> lk(procMu_);
   auto res = procs_.emplace(pid, p);
   return res.first->second;
 }
 
 void Engine::sendPacket(const char* data, unsigned len, void* addr) {
-  WinDivertSend((HANDLE)net_, data, len, nullptr, (const WINDIVERT_ADDRESS*)addr);
+  // Flag-counter handshake with closeIntercept: a sender registers before it
+  // re-checks the flag, so closeIntercept can only pass zero when every
+  // registered sender already saw the flag down. No send ever races the close.
+  activeSends_.fetch_add(1);
+  if (interceptOn_.load() && net_)
+    WinDivertSend((HANDLE)net_, data, len, nullptr, (const WINDIVERT_ADDRESS*)addr);
+  activeSends_.fetch_sub(1);
+}
+
+bool Engine::openIntercept() {
+  std::lock_guard<std::mutex> tk(tapMu_);
+  if (net_ || !running_) return net_ != nullptr;
+  // Close the tap first so packets are not counted twice.
+  if (sniff_) {
+    sniffOn_ = false;
+    WinDivertClose((HANDLE)sniff_);
+    sniff_ = nullptr;
+    if (sniffThread_.joinable()) sniffThread_.join();
+  }
+  HANDLE n = WinDivertOpen("!loopback and (tcp or udp)", WINDIVERT_LAYER_NETWORK, 0, 0);
+  if (n == INVALID_HANDLE_VALUE) {
+    // Fail open: stats back on, traffic untouched.
+    openSniffLocked();
+    return false;
+  }
+  WinDivertSetParam(n, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
+  WinDivertSetParam(n, WINDIVERT_PARAM_QUEUE_TIME, 200);
+  net_ = n;
+  interceptOn_ = true;
+  netThread_ = std::thread(&Engine::netLoop, this);
+  return true;
+}
+
+void Engine::closeIntercept() {
+  std::lock_guard<std::mutex> tk(tapMu_);
+  if (!net_) {
+    openSniffLocked();
+    return;
+  }
+  interceptOn_ = false;
+  while (activeSends_.load() > 0) Sleep(0);
+  WinDivertClose((HANDLE)net_);
+  net_ = nullptr;
+  if (netThread_.joinable()) netThread_.join();
+  // Packets queued for the pump belonged to the closing tap: drop them.
+  {
+    std::lock_guard<std::mutex> pl(pendMu_);
+    pending_.clear();
+  }
+  std::lock_guard<std::mutex> pl2(procMu_);
+  for (auto& kv : procs_) {
+    std::lock_guard<std::mutex> ql(kv.second->qm);
+    for (int d = 0; d < 2; d++) {
+      kv.second->lim[d].q.clear();
+      kv.second->lim[d].qbytes = 0;
+    }
+    kv.second->pending = false;
+  }
+  openSniffLocked();
+}
+
+bool Engine::openSniffLocked() {
+  if (sniff_ || !running_) return sniff_ != nullptr;
+  HANDLE s = WinDivertOpen("!loopback and (tcp or udp)", WINDIVERT_LAYER_NETWORK, -999,
+                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY);
+  if (s == INVALID_HANDLE_VALUE) return false;
+  WinDivertSetParam(s, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
+  WinDivertSetParam(s, WINDIVERT_PARAM_QUEUE_TIME, 200);
+  sniff_ = s;
+  sniffOn_ = true;
+  sniffThread_ = std::thread(&Engine::sniffLoop, this);
+  return true;
 }
 
 void Engine::netLoop() {
   std::vector<char> buf(65535 + 128);
   WINDIVERT_ADDRESS addr;
   UINT len = 0;
-  while (running_) {
+  while (running_ && interceptOn_) {
     if (!WinDivertRecv((HANDLE)net_, buf.data(), (UINT)buf.size(), &len, &addr)) {
-      if (!running_) break;
+      if (!running_ || !interceptOn_) break;
       Sleep(1);
       continue;
     }
     handlePacket(buf.data(), len, &addr);
   }
+}
+
+void Engine::sniffLoop() {
+  std::vector<char> buf(65535 + 128);
+  WINDIVERT_ADDRESS addr;
+  UINT len = 0;
+  while (running_ && sniffOn_) {
+    if (!WinDivertRecv((HANDLE)sniff_, buf.data(), (UINT)buf.size(), &len, &addr)) {
+      if (!running_ || !sniffOn_) break;
+      Sleep(1);
+      continue;
+    }
+    countPacket(buf.data(), len, &addr);
+  }
+}
+
+// Passive path: count bytes per process, never touch the packet.
+void Engine::countPacket(char* data, unsigned len, void* vaddr) {
+  WINDIVERT_ADDRESS* addr = (WINDIVERT_ADDRESS*)vaddr;
+  PWINDIVERT_IPHDR ip = nullptr;
+  PWINDIVERT_IPV6HDR ip6 = nullptr;
+  UINT8 proto = 0;
+  PWINDIVERT_TCPHDR tcp = nullptr;
+  PWINDIVERT_UDPHDR udp = nullptr;
+  WinDivertHelperParsePacket(data, len, &ip, &ip6, &proto, nullptr, nullptr, &tcp, &udp, nullptr, nullptr,
+                             nullptr, nullptr);
+  uint16_t src = 0, dst = 0;
+  if (tcp) {
+    src = WinDivertHelperNtohs(tcp->SrcPort);
+    dst = WinDivertHelperNtohs(tcp->DstPort);
+  } else if (udp) {
+    src = WinDivertHelperNtohs(udp->SrcPort);
+    dst = WinDivertHelperNtohs(udp->DstPort);
+  } else {
+    return;
+  }
+  bool outbound = addr->Outbound != 0;
+  uint16_t lport = outbound ? src : dst;
+  uint16_t rport = outbound ? dst : src;
+  if (lport == 53 || rport == 53 || lport == 67 || rport == 67 || lport == 68 || rport == 68) return;
+  uint32_t pid = lookupPid(proto, lport, rport);
+  if (pid <= 4 || pid == selfPid_) return;
+  auto p = getProc(pid);
+  (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
 }
 
 void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
@@ -696,6 +843,27 @@ void Engine::controlLoop() {
         if (pid > 4 && pid != selfPid_) getProc(pid);
     }
 
+    // Identify new processes here, on this thread - never on the packet path.
+    std::vector<uint32_t> todo;
+    {
+      std::lock_guard<std::mutex> lk(resMu_);
+      todo.assign(resolveQueue_.begin(), resolveQueue_.end());
+      resolveQueue_.clear();
+    }
+    for (uint32_t pid : todo) {
+      if (!alive.count(pid)) continue;
+      std::shared_ptr<Proc> p;
+      {
+        std::lock_guard<std::mutex> lk(procMu_);
+        auto it = procs_.find(pid);
+        if (it == procs_.end()) continue;
+        p = it->second;
+      }
+      if (p->name != "unknown") continue;
+      p->name = ExeNameFromPid(pid);
+      p->path = ExePathFromPid(pid);
+    }
+
     std::vector<std::shared_ptr<Proc>> list;
     {
       std::lock_guard<std::mutex> lk(procMu_);
@@ -716,6 +884,28 @@ void Engine::controlLoop() {
     }
     totDown_ = td;
     totUp_ = tu;
+    // The intercept handle exists only while there is narrowing to enforce;
+    // the rest of the time the passive tap keeps the counters at zero cost.
+    if (!light_) {
+      bool want = false;
+      for (auto& p : list)
+        if (p->blocked || p->limUp.load() > 0 || p->limDown.load() > 0) {
+          want = true;
+          break;
+        }
+      // A configured rule for a running app is narrowing work even before that
+      // app makes traffic: open the intercept so its first packet is policed.
+      if (!want)
+        for (const auto& kv : pol->rules)
+          if ((kv.second.block || kv.second.downKB > 0 || kv.second.upKB > 0) &&
+              running.count(kv.first)) {
+            want = true;
+            break;
+          }
+      bool have = interceptOn_.load();
+      if (want && !have) openIntercept();
+      else if (!want && have) closeIntercept();
+    }
     // forget dead idle processes
     std::lock_guard<std::mutex> lk(procMu_);
     for (auto it = procs_.begin(); it != procs_.end();) {
