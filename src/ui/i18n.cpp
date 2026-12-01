@@ -6,6 +6,8 @@
 namespace {
 struct Entry { const char* key; const char* en; const char* ar; };
 const Entry kEntries[] = {
+    {"feat_9_t", "Open about what it touches", "واضح في اللي بيلمسه"},
+    {"feat_9_d", "Needs Administrator to use the WinDivert driver, which sees network packets so it can count and limit them. It reads running app names and the active window title to detect games. It does not edit the registry and does not touch other programs.", "محتاج صلاحية أدمن عشان يستخدم درايفر WinDivert، اللي بيشوف باكتات الشبكة عشان يعدّها ويحدّها. بيقرأ أسماء التطبيقات الشغالة وعنوان النافذة النشطة عشان يكتشف الألعاب. مش بيعدّل الريجستري ومش بيلمس برامج تانية."},
     {"features", "Features", "المميزات"},
     {"feat_head", "What makes FlowLock different", "إيه اللي بيميّز FlowLock"},
     {"feat_sub", "You stay in control. Nothing happens without your press, and the app tells you honestly what it can and cannot fix.", "إنت المتحكم. مفيش حاجة بتحصل من غير ما تضغط، والتطبيق بيقولك بصراحة إيه اللي يقدر يصلّحه وإيه اللي لأ."},

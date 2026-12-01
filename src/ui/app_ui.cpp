@@ -931,7 +931,7 @@ void UiRuntime::drawFeatures() {
   ImGui::Dummy(ImVec2(0, 4));
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12 * scale_);
-  for (int i = 1; i <= 8; i++) {
+  for (int i = 1; i <= 9; i++) {
     char tk[16], dk[16], id[16];
     std::snprintf(tk, sizeof tk, "feat_%d_t", i);
     std::snprintf(dk, sizeof dk, "feat_%d_d", i);
