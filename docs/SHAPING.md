@@ -24,7 +24,7 @@ cannot copy it exactly.
 | Windows Filtering Platform (WFP) callout driver | Yes | Yes | Same as above: WFP callouts live in a kernel driver we would have to sign | None once loaded | Same blocker |
 | Per-app firewall rules (WFP, visible in Windows Defender Firewall) | **No** | Yes (block only) | Administrator | Blocks the whole program, not one connection | Block only |
 | Policy-based QoS (`New-NetQosPolicy`) | Outbound throttle only | No | Administrator | Can clash with other QoS policies | Outbound only |
-| **WinDivert (what FlowLock ships)** | **Yes, TCP/UDP** | **Yes** | Administrator at run time; a Microsoft-signed driver (WinDivert 2.2.2) that is already on the machine | Shares the network stack cleanly with other software | **Chosen** |
+| **WinDivert (what FlowLock ships)** | **Yes, TCP/UDP** | **Yes** | Administrator at run time; the WinDivert 2.2.2 driver file, which carries a valid digital signature | Shares the network stack cleanly with other software | **Chosen** |
 
 ### Why not our own driver
 
@@ -46,7 +46,7 @@ prefix, so you can see them in Windows Defender Firewall (group "FlowLock") and 
 
 ### Why WinDivert
 
-WinDivert is a small, widely used, Microsoft-signed packet filter (Wireshark's dumpcap
+WinDivert is a small, widely used, digitally signed packet filter (Wireshark's dumpcap
 and many VPN tools use it). It hands us each packet with the owning process id, we decide
 whether to pass, delay or drop it, and we hand it back. That gives real per-app rate
 limits and real blocking without writing a driver.
@@ -79,8 +79,8 @@ limits and real blocking without writing a driver.
    promise a game's anti-cheat will be happy; the user decides per game. Light mode loads
    no driver at all, which removes the driver from that question, but FlowLock makes no
    promise about any anti-cheat.
-6. **Signatures.** `WinDivert64.sys` is signed by Microsoft (attestation), and CI checks
-   that on every build. `FlowLock.exe` itself is not code-signed: Windows SmartScreen may
+6. **Signatures.** `WinDivert64.sys` carries a valid digital signature, and CI prints the
+   signer it finds on every build. `FlowLock.exe` itself is not code-signed: Windows SmartScreen may
    warn the first time it runs. The CI check also verifies the exe is unsigned, so the
    app's wording can never quietly become wrong.
 7. **Exclusive fullscreen hides overlays.** The on-screen game-mode button is a normal

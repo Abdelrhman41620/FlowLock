@@ -6,8 +6,8 @@ narrows the connection to the game and Discord; Smart Ping Guard; a floating spe
 Arabic and English; seven eye-friendly themes; and a normal Setup.exe installer.
 
 Windows 10/11 x64. Needs Administrator. The full engine runs on the WinDivert driver
-(Microsoft signs that driver; FlowLock's own exe is not code-signed, so Windows may warn
-the first time it runs). Light mode uses no driver at all.
+(the WinDivert driver file carries a valid digital signature; FlowLock's own exe is not
+code-signed, so Windows may warn the first time it runs). Light mode uses no driver at all.
 
 ## Game mode: detection never touches the network
 
@@ -47,7 +47,7 @@ job from anywhere.
 ## How the shaping works, and its limits
 See [docs/SHAPING.md](docs/SHAPING.md). Short version: a signed driver is the only way to
 shape traffic like NetLimiter does, and we cannot ship our own signed driver, so FlowLock
-uses WinDivert (Microsoft signs that driver) and shapes TCP/UDP per process in user mode.
+uses WinDivert (whose driver file is digitally signed) and shapes TCP/UDP per process in user mode.
 No priority marking, ICMP untouched, download limits work by dropping and delaying packets,
 and anti-cheat software may object to any packet driver. Light mode avoids the driver
 entirely, with the trade-offs listed in the docs.
