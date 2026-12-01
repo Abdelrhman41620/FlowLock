@@ -211,6 +211,33 @@ jobs:
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
           }
+          # Row-order stability: ONE app instance, two captures, a new online
+          # process spawned in between. Existing rows must not move; the new
+          # app appends at the bottom. Verified visually from the two shots.
+          $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
+          $mk1 = Join-Path $env:TEMP "zz-order-marker.exe"
+          $mk2 = Join-Path $env:TEMP "zz-order-late.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $mk1 -Force
+          Copy-Item "$env:WINDIR\System32\curl.exe" $mk2 -Force
+          $m1 = Start-Process $mk1 -ArgumentList "-s","-o","NUL","--max-time","60","--limit-rate","64k",$url -WindowStyle Hidden -PassThru
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0 --theme=0 --lang=0" -PassThru
+          Start-Sleep -Seconds 7
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("dist/shots/apps-order-1.png")
+          $m2 = Start-Process $mk2 -ArgumentList "-s","-o","NUL","--max-time","60","--limit-rate","64k",$url -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 4
+          $bmp2 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+          $g2.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp2.Save("dist/shots/apps-order-2.png")
+          Write-Host "SMOKE apps-order alive=$(-not $p.HasExited) (rows must not move; zz-order-late appends at bottom)"
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $m1.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $m2.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
           Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 3 | ForEach-Object { $m = ($_.Message -replace '\s+', ' '); Write-Host "TOUR crash-event $($_.TimeCreated): $($m.Substring(0, [Math]::Min(350, $m.Length)))" }
           $ev = Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 1
           if ($ev -and ($ev.Message -match 'Fault offset: 0x([0-9a-fA-F]+)') -and (Test-Path dist/FlowLock.map)) {

@@ -286,7 +286,23 @@ void UiRuntime::frame() {
 void UiRuntime::draw() {
   double now = ImGui::GetTime();
   if (now - lastRows_ > 0.25) {
-    rows_ = st_->eng->snapshot();
+    // Stable row order: rows keep their first-seen positions, apps that just
+    // appeared append at the bottom, and apps that left drop out without
+    // moving the rest. A raw snapshot comes from unordered maps, so taking it
+    // as-is made the list re-sort and jump under the user's cursor.
+    auto snap = st_->eng->snapshot();
+    std::vector<ProcRow> merged;
+    merged.reserve(rows_.size() + snap.size());
+    for (const auto& old : rows_) {
+      auto it = std::find_if(snap.begin(), snap.end(),
+                             [&](const ProcRow& r) { return r.name == old.name; });
+      if (it != snap.end()) {
+        merged.push_back(*it);
+        snap.erase(it);
+      }
+    }
+    for (const auto& r : snap) merged.push_back(r);
+    rows_ = std::move(merged);
     lastRows_ = now;
   }
   ImGuiViewport* vp = ImGui::GetMainViewport();
