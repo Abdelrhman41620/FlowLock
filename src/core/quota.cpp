@@ -199,23 +199,37 @@ std::string Tracker::save() const {
   std::ostringstream o;
   for (const auto& kv : st_)
     o << kv.first << ' ' << kv.second.period << ' ' << kv.second.used << ' ' << kv.second.warnedPct << ' '
-      << kv.second.reached << ' ' << kv.second.extra << '\n';
+      << kv.second.reached << ' ' << kv.second.extra << ' ' << (kv.second.extraApplied ? 1 : 0) << '\n';
   return o.str();
 }
 
+// One line per quota, read field by field with the last two optional, so a file
+// written by an older build still loads. The top-up has to come back with the
+// rest: a top-up that vanishes on restart looks like the app stole the data the
+// user paid for.
 void Tracker::load(const std::string& text) {
   std::istringstream in(text);
-  std::string id;
-  while (in >> id) {
-    State s;
+  std::string line;
+  while (std::getline(in, line)) {
+    std::istringstream ls(line);
+    std::string id;
+    if (!(ls >> id)) continue;
     long long period = -1;
     unsigned long long used = 0;
     int w = 0, r = 0;
-    if (!(in >> period >> used >> w >> r)) break;
+    if (!(ls >> period >> used >> w >> r)) continue;
+    State s;
     s.period = period;
     s.used = used;
     s.warnedPct = w;
     s.reached = r != 0;
+    unsigned long long extra = 0;
+    int applied = 0;
+    if (ls >> extra) s.extra = extra;
+    if (ls >> applied) s.extraApplied = applied != 0;
+    // Remember that this amount was already handed out, so the config's top-up
+    // is not applied a second time after a restart.
+    if (s.extraApplied && s.extra > 0) usedExtra_[id] = s.extra;
     st_[id] = s;
   }
 }

@@ -135,5 +135,38 @@ inline int RunQuotaTests(std::ostream& f) {
     t.tick(lt(2026, 12, 6, 12, 1));
     check("disabled-quota-does-nothing", !t.blocked("app.exe"), "disabled");
   }
+  {
+    // A top-up bought mid-period must survive a restart, and must not be handed
+    // out a second time when it does.
+    Tracker t;
+    Def d = def("k", "app.exe", 100, Block);
+    d.extraBytes = 50 * MB;
+    t.configure({d});
+    t.tick(lt(2026, 12, 6));
+    t.add("app.exe", 120 * MB, 0);
+    t.tick(lt(2026, 12, 6, 12, 1));
+    std::string saved = t.save();
+    Tracker t2;
+    t2.configure({d});
+    t2.load(saved);
+    t2.tick(lt(2026, 12, 6, 12, 2));
+    check("topup-survives-restart", t2.status()[0].limit == 150 * MB, "still 150, not back to 100");
+    check("topup-not-granted-twice", t2.status()[0].limit == 150 * MB && !t2.blocked("app.exe"), "150, not 200");
+  }
+  {
+    // Two quotas, both of which must come back: the older file format lost
+    // everything after the first line.
+    Tracker t;
+    t.configure({def("p", "one.exe", 100, Block), def("q", "two.exe", 200, Block)});
+    t.tick(lt(2026, 12, 6));
+    t.add("one.exe", 100 * MB, 0);
+    t.add("two.exe", 150 * MB, 0);
+    t.tick(lt(2026, 12, 6, 12, 1));
+    Tracker t2;
+    t2.configure({def("p", "one.exe", 100, Block), def("q", "two.exe", 200, Block)});
+    t2.load(t.save());
+    t2.tick(lt(2026, 12, 6, 12, 2));
+    check("both-quotas-reload", t2.blocked("one.exe") && !t2.blocked("two.exe"), "100 of 100 blocked, 150 of 200 not");
+  }
   return fails ? 1 : 0;
 }

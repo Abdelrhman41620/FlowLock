@@ -467,6 +467,91 @@ static int ProbeServiceConfig() {
   return back == cfgText ? 0 : 1;
 }
 
+// The settings the tabs will edit have to survive a save and a reload. This
+// exists because one of them did not: a filter's local port was written and
+// never read back, so it silently became "any port" on the next start.
+static int ConfigRoundTrip() {
+  auto path = DataDir() / L"config.json";
+  std::string original;
+  bool hadFile = std::filesystem::exists(path);
+  if (hadFile) {
+    std::ifstream f(path, std::ios::binary);
+    original.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  }
+  int fails = 0;
+  auto check = [&](const char* n, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    printf("%s %s %s\n", ok ? "PASS" : "FAIL", n, d.c_str());
+  };
+  {
+    Config c1;
+    {
+      std::lock_guard<std::mutex> lk(c1.m);
+      c1.prio.clear();
+      c1.prio["chrome.exe"] = 3;
+      c1.prioOn = true;
+      c1.quotas.clear();
+      quota::Def q;
+      q.id = "rt-quota";
+      q.app = "steam.exe";
+      q.limitBytes = 500ull * 1024 * 1024;
+      q.dir = 0;
+      q.period = 2;
+      q.resetDay = 5;
+      q.resetHour = 7;
+      q.action = 1;
+      q.throttleBps = 128ull * 1024;
+      q.enabled = true;
+      q.extraBytes = 50ull * 1024 * 1024;
+      c1.quotas.push_back(q);
+      c1.connRules.clear();
+      connlimit::Rule r;
+      r.app = "game.exe";
+      r.remoteV4 = connlimit::ParseV4("192.168.0.0");
+      r.prefixBits = 16;
+      r.remotePort = 443;
+      r.localPort = 6881;
+      r.proto = 6;
+      r.downBps = 100ull * 1024;
+      r.upBps = 20ull * 1024;
+      r.block = false;
+      r.enabled = true;
+      c1.connRules.push_back(r);
+    }
+    c1.save();
+    Config c2;
+    c2.load();
+    std::lock_guard<std::mutex> lk(c2.m);
+    check("prio-survives", c2.prioOn && c2.prio.count("chrome.exe") && c2.prio["chrome.exe"] == 3, "Low");
+    check("quota-count", c2.quotas.size() == 1, std::to_string(c2.quotas.size()));
+    if (c2.quotas.size() == 1) {
+      const quota::Def& d = c2.quotas[0];
+      check("quota-fields", d.id == "rt-quota" && d.app == "steam.exe" && d.limitBytes == 500ull * 1024 * 1024 &&
+                                d.period == 2 && d.resetDay == 5 && d.resetHour == 7 && d.action == 1 &&
+                                d.throttleBps == 128ull * 1024 && d.enabled,
+            "limit, period, day, hour, action, throttle");
+      check("quota-topup-survives", d.extraBytes == 50ull * 1024 * 1024, "extra 50 MB");
+    }
+    check("rule-count", c2.connRules.size() == 1, std::to_string(c2.connRules.size()));
+    if (c2.connRules.size() == 1) {
+      const connlimit::Rule& r = c2.connRules[0];
+      check("rule-address", r.app == "game.exe" && r.remoteV4 == connlimit::ParseV4("192.168.0.0") && r.prefixBits == 16,
+            "192.168.0.0/16");
+      check("rule-ports", r.remotePort == 443 && r.localPort == 6881, "443 from 6881");
+      check("rule-proto-rate", r.proto == 6 && r.downBps == 100ull * 1024 && r.upBps == 20ull * 1024, "tcp, 100/20");
+    }
+  }
+  // Put the machine's own settings back, whatever happened above.
+  if (hadFile) {
+    std::ofstream f(path, std::ios::trunc | std::ios::binary);
+    if (f) f << original;
+  } else {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+  }
+  return fails ? 1 : 0;
+}
+
 static int SelfTestStats() {
   std::ofstream f(DataDir() / L"stats-selftest.txt", std::ios::trunc);
   return RunStatsTests(f);
@@ -907,6 +992,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--quota-selftest") != std::wstring::npos) return SelfTestQuota();
     if (c0.find(L"--stats-selftest") != std::wstring::npos) return SelfTestStats();
     if (c0.find(L"--ipc-selftest") != std::wstring::npos) return SelfTestIpc();
+    if (c0.find(L"--config-roundtrip") != std::wstring::npos) return ConfigRoundTrip();
     if (c0.find(L"--service-probe") != std::wstring::npos) return ProbeService();
     if (c0.find(L"--service-config-probe") != std::wstring::npos) return ProbeServiceConfig();
     if (c0.find(L"--service-install") != std::wstring::npos) {
