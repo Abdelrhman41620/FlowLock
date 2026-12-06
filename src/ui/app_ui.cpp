@@ -1778,7 +1778,17 @@ void UiRuntime::drawGame() {
     ImGui::PopID();
   }
 
-  CardEnd();
+  // A long exe name must never run under the Remove button, in either direction:
+// Arabic draws the row from the right and a name that does not fit used to be
+// clipped from its start, which read as a different program.
+static std::string FitName(const std::string& name, float maxW) {
+  if (ImGui::CalcTextSize(name.c_str()).x <= maxW) return name;
+  std::string out = name;
+  while (!out.empty() && ImGui::CalcTextSize((out + "...").c_str()).x > maxW) out.pop_back();
+  return out + "...";
+}
+
+CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##gmgames", cardW, t, scale_);
   Txt(Tr("allow_list", lang));
@@ -1790,12 +1800,13 @@ void UiRuntime::drawGame() {
   for (size_t i = 0; i < allow.size(); i++) {
     ImGui::PushID((int)(1000 + i));
     ImGui::AlignTextToFramePadding();
+    const float nameW = ImGui::GetContentRegionAvail().x - 96 * scale_;
     if (gRtl) {
       if (ImGui::SmallButton(Lbl("remove", lang, "rma").c_str())) rmAllow = (int)i;
       ImGui::SameLine();
-      TxtEnd(allow[i].c_str());
+      TxtEnd(FitName(allow[i], nameW).c_str());
     } else {
-      Txt(allow[i].c_str());
+      Txt(FitName(allow[i], nameW).c_str());
       ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
       if (ImGui::SmallButton(Lbl("remove", lang, "rma").c_str())) rmAllow = (int)i;
     }
@@ -1829,7 +1840,7 @@ void UiRuntime::drawGame() {
   for (size_t i = 0; i < games.size(); i++) {
     ImGui::PushID((int)i);
     ImGui::AlignTextToFramePadding();
-    Txt(games[i].c_str());
+    Txt(FitName(games[i], ImGui::GetContentRegionAvail().x - 96 * scale_).c_str());
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
     if (ImGui::SmallButton(Lbl("remove", lang, "rm").c_str())) removeIdx = (int)i;
     ImGui::PopID();
