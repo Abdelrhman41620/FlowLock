@@ -307,6 +307,13 @@ static bool CardIsLight(const ImVec4& card) {
 static ImVec4 CardEdge(const Theme& t) {
   return CardIsLight(t.card) ? ImVec4(0.0f, 0.0f, 0.0f, 0.10f) : ImVec4(1, 1, 1, 0.055f);
 }
+// ImGui only strokes a child's border when the child was opened with the
+// border flag, and this build never passes it, so PushStyleColor(Border) alone
+// drew nothing: on the light palettes two cards side by side merged into one
+// sheet with no seam. CardBegin records the edge here and CardEnd strokes the
+// rounded rect itself, which works for fixed and auto-sized cards alike.
+static ImVec4 g_cardEdge = ImVec4(1, 1, 1, 0.055f);
+static float g_cardRad = 16.0f;
 
 // A pane of glass: rounded, hairline border, and a 1px light line along its top
 // edge so the surface reads as lit from above instead of as a flat rectangle.
@@ -315,6 +322,8 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   // The mock's card is not a stroke of the theme colour: it is a 5.5% white
   // hairline, which is what makes the pane read as glass on any palette.
   ImGui::PushStyleColor(ImGuiCol_Border, CardEdge(t));
+  g_cardEdge = CardEdge(t);
+  g_cardRad = 16 * scale;
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 16 * scale);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 18 * scale));
@@ -346,6 +355,8 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
 void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
   ImGui::PushStyleColor(ImGuiCol_Border, CardEdge(t));
+  g_cardEdge = CardEdge(t);
+  g_cardRad = 16 * scale;
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 16 * scale);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 16 * scale));
@@ -397,6 +408,13 @@ void RowSep(float scale) {
 }
 
 void CardEnd() {
+  {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetWindowPos();
+    const ImVec2 sz = ImGui::GetWindowSize();
+    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y),
+                ImGui::ColorConvertFloat4ToU32(g_cardEdge), g_cardRad, 0, 1.0f);
+  }
   ImGui::EndChild();
   ImGui::PopStyleVar(3);
   ImGui::PopStyleColor(2);
@@ -1661,13 +1679,13 @@ void UiRuntime::drawPing() {
   const float availH = ImGui::GetContentRegionAvail().y;
   // The reading and the chart are the hero; the switches that steer them are
   // a quieter card underneath, so the tab is not a form with a picture in it.
-  // The switches under the reading need a fixed 262px; the old 58% split gave
-  // them less than that on a 768px window and the last control was cut off at
-  // the window edge. The reading takes what is left, with a 220px floor.
-  const float heroH = std::max(220 * scale_, availH - gap - 262 * scale_);
+  // The reading keeps a band of its own and the switches under it take exactly
+  // the height their contents need. Giving the controls whatever was left cut
+  // the last line off at the window edge on a 768px screen.
+  const float heroH = std::clamp(availH * 0.5f, 220 * scale_, 340 * scale_);
   drawPingHero(t, lang, availW, heroH, th);
   ImGui::Dummy(ImVec2(0, gap));
-  CardBegin("##pingctl", ImVec2(availW, availH - heroH - gap), t, scale_);
+  CardBeginAuto("##pingctl", availW, t, scale_);
   if (gRtl) {
     // Mirrored: the switch sits at the far end, the label against the right.
     if (Toggle("##pg", &on, t)) changed = true;
