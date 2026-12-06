@@ -1057,6 +1057,8 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
+          $env:FLOWLOCK_UIDEBUG = "1"
+          Remove-Item (Join-Path $dir "uidebug.txt") -Force -ErrorAction SilentlyContinue
           # Real decisions, so the tables are shot with something in them: one
           # blocked app and one limited app, then long enough for the engine's
           # 30 s flush to put them on disk.
@@ -1093,6 +1095,7 @@ jobs:
             Start-Sleep -Seconds 1
           }
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Get-Content (Join-Path $dir "uidebug.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "UIDEBUG $_" }
       - name: Service test (install, start, answer the window over the pipe, stop, internet survives)
         shell: pwsh
         timeout-minutes: 6
