@@ -71,7 +71,7 @@ bool Configure(const std::string& server) {
   ps += L"Remove-VpnConnection -Name '" + std::wstring(kEntry) + L"' -Force -ErrorAction SilentlyContinue;";
   ps += L"Add-VpnConnection -Name '" + std::wstring(kEntry) + L"' -ServerAddress '" + Widen(server) +
         L"' -TunnelType L2tp -L2tpPsk 'vpn' -AuthenticationMethod Pap -EncryptionLevel Optional "
-        L"-RememberCredential -Force *>&1 | Out-File -Encoding utf8 '" + log + L"';";
+        L"-Force *>&1 | Out-File -Encoding utf8 '" + log + L"';";
   ps += L"exit $LASTEXITCODE;";
   ps += L"\"";
   const int code = Run(ps, 60000);
@@ -96,6 +96,7 @@ std::string LastDetail() { return g_detail; }
 
 bool Up(const vpngate::Relay& relay, std::string& errKey) {
   errKey.clear();
+  g_detail = "server=" + relay.ip + " proto=" + relay.proto + " ";
   if (!Configure(relay.ip)) {
     // A half-created entry would sit in his VPN list forever, so a failed setup
     // removes it again before returning.
