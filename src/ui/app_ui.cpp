@@ -1550,10 +1550,11 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   ImGui::SetWindowFontScale(12.f / 15.f);
   const float stateH = ImGui::CalcTextSize(line, nullptr, false, ImGui::GetContentRegionAvail().x).y +
                        14 * scale_ + 1.0f;
-  // The plot fills whatever the card has left, the way the mock's does; only a
-  // tiny card floors it. A 300px plot is fine when it is full of real samples.
+  // The plot is a fixed 180px instrument, per the design: the same height on
+  // every screen and every window size, so two screenshots of the same tab are
+  // comparable. A short card is the only thing that shrinks it.
   const float chartH =
-      std::max(90 * scale_, ImGui::GetContentRegionAvail().y - stateH - 4 * scale_);
+      std::min(180 * scale_, std::max(90 * scale_, ImGui::GetContentRegionAvail().y - stateH - 4 * scale_));
   drawPingChart(t, ImGui::GetContentRegionAvail().x, chartH, (float)threshold);
   {
     // The sentence stays pinned to the bottom of the card whatever height the
