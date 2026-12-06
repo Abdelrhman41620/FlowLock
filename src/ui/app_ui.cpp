@@ -84,14 +84,23 @@ bool Toggle(const char* id, bool* v, const Theme& t) {
 }
 
 void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
+  // The mock's pill: 9px 15px padding, fully round, a 6% white edge and a lit
+  // top rim, which is what makes it read as a piece of glass rather than a
+  // flat lozenge.
+  ImGui::SetWindowFontScale(13.f / 14.f);
   ImVec2 ts = ImGui::CalcTextSize(text);
-  ImVec2 pad(14, 7);
+  ImVec2 pad(15, 9);
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  float s = ImGui::GetFontSize() / 14.f;
+  float s = ImGui::GetFontSize() / 13.f;
   ImVec2 sz(ts.x + pad.x * 2 * s, ts.y + pad.y * 2 * s);
-  dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(col), sz.y * 0.5f);
+  const float r = sz.y * 0.5f;
+  dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(col), r);
+  dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(255, 255, 255, 15), r, 0, 1.0f);
+  dl->AddLine(ImVec2(p.x + r, p.y + 1.0f), ImVec2(p.x + sz.x - r, p.y + 1.0f), IM_COL32(255, 255, 255, 23),
+              1.0f);
   dl->AddText(ImVec2(p.x + pad.x * s, p.y + pad.y * s), ImGui::ColorConvertFloat4ToU32(txt), text);
+  ImGui::SetWindowFontScale(1.0f);
   ImGui::Dummy(sz);
 }
 
