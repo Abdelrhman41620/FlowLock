@@ -16,6 +16,7 @@
 #include "core/priority.h"
 #include "core/quota.h"
 #include "core/connlimit.h"
+#include "core/stats.h"
 
 class LightRules;
 
@@ -103,6 +104,12 @@ class Engine {
   void resetQuota(const std::string& id);
   // Per-connection limits: how many connections are being tracked right now.
   size_t connTracked();
+  // Long-term stats and the connection log (stage 6).
+  std::vector<stats::Day> appHistory(const std::string& app);
+  std::vector<std::string> historyApps();
+  std::string exportHistoryCsv();
+  std::vector<stats::Entry> recentConnections(size_t max);
+  std::string connLogPath();
   // The intercept handle is the only thing that can add latency: packets wait
   // for the app while it is open. It exists only while there is narrowing to
   // enforce. At idle the app keeps a passive tap instead, which copies packets
@@ -225,6 +232,17 @@ class Engine {
     std::atomic<uint64_t> spent{0};
   };
   MachineBudget mqb_[3];
+  stats::History hist_;
+  std::mutex statsMu_;
+  std::string connLogBuf_;
+  std::unordered_map<uint64_t, std::string> loggedFlows_;  // flow key -> "verdict|rule"
+  std::unordered_map<uint64_t, uint32_t> flowRemote_;      // flow key -> remote address (host order)
+  std::mutex flowRemoteMu_;
+  std::chrono::steady_clock::time_point lastStatsFlush_{};
+  int64_t lastStatsDay_ = 0;
+  void updateStats(const std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>>& deltas);
+  void logDecisions(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol);
+  void flushStats();
   connlimit::Buckets connBuckets_;
   std::mutex connMu_;
   std::chrono::steady_clock::time_point lastConnPrune_{};
