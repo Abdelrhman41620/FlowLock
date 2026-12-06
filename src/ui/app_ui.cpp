@@ -138,12 +138,15 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   // The mock fills each card with a light wash at the top fading to almost
   // nothing. ImDrawList has no gradient fill with rounded corners, so it is
   // three stacked rounded-top bands whose alphas add up to the same ramp.
-  const float hh = ImGui::GetWindowHeight();
   const float rad = 16 * scale;
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + hh), IM_COL32(255, 255, 255, 4), rad);
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + hh * 0.55f), IM_COL32(255, 255, 255, 6), rad,
+  // Fixed band heights, not fractions of the card: a child's height is only
+  // settled after its content has laid out, so a fraction of it painted a band
+  // in the wrong place. The child's clip rect trims the long one.
+  const float tall = 4000.0f;
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + tall), IM_COL32(255, 255, 255, 4), rad);
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 220 * scale), IM_COL32(255, 255, 255, 5), rad,
                     ImDrawFlags_RoundCornersTop);
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + hh * 0.24f), IM_COL32(255, 255, 255, 7), rad,
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 90 * scale), IM_COL32(255, 255, 255, 6), rad,
                     ImDrawFlags_RoundCornersTop);
   dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + w - 18 * scale, p.y + 0.5f),
               IM_COL32(255, 255, 255, 26), 1.0f);
@@ -161,12 +164,12 @@ void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p = ImGui::GetWindowPos();
   float ww = ImGui::GetWindowWidth();
-  const float hh = ImGui::GetWindowHeight();
   const float rad = 16 * scale;
-  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + hh), IM_COL32(255, 255, 255, 4), rad);
-  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + hh * 0.55f), IM_COL32(255, 255, 255, 6), rad,
+  const float tall = 4000.0f;
+  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + tall), IM_COL32(255, 255, 255, 4), rad);
+  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + 220 * scale), IM_COL32(255, 255, 255, 5), rad,
                     ImDrawFlags_RoundCornersTop);
-  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + hh * 0.24f), IM_COL32(255, 255, 255, 7), rad,
+  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + 90 * scale), IM_COL32(255, 255, 255, 6), rad,
                     ImDrawFlags_RoundCornersTop);
   dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + ww - 18 * scale, p.y + 0.5f),
               IM_COL32(255, 255, 255, 26), 1.0f);
@@ -703,7 +706,6 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   else std::snprintf(num, sizeof num, "%s", "--");
   {
     ImFont* big = heroFont_ ? heroFont_ : ImGui::GetFont();
-    const float rowY = ImGui::GetCursorScreenPos().y;
     ImGui::PushFont(big);
     ImGui::PushStyleColor(ImGuiCol_Text, bigCol);
     ImGui::TextUnformatted(num);
@@ -712,8 +714,10 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     ImGui::PopFont();
     const float smallH = ImGui::GetTextLineHeight();
     ImGui::SameLine(0, 5 * scale_);
-    // The unit sits on the number's baseline, not on its cap line.
-    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, rowY + bigH - smallH));
+    // The unit sits on the number's baseline, not on its cap line. Moving the
+    // cursor down inside the same line keeps it on that line; setting a screen
+    // position above the line start made ImGui wrap it to the next one.
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (bigH - smallH) - 2 * scale_);
     ImGui::SetWindowFontScale(13.f / 17.f);
     ImGui::PushStyleColor(ImGuiCol_Text, meta);
     ImGui::TextUnformatted("ms");
@@ -806,7 +810,9 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - tw);
     ImGui::PushStyleColor(ImGuiCol_Text, meta);
     ImGui::PushStyleColor(ImGuiCol_CheckMark, t.accent);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3 * scale_, 2 * scale_));
     bool toggled = ImGui::Checkbox(Tr("show_all", lang), &sa);
+    ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     ImGui::PopStyleColor();
     if (toggled) {
@@ -833,7 +839,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(1, 1, 1, 0.045f));
   ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(1, 1, 1, 0.045f));
   ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImVec4(0, 0, 0, 0));
-  if (!ImGui::BeginTable("apps", 7, fl)) {
+  if (!ImGui::BeginTable("apps", 7, fl, ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar();
     CardEnd();
