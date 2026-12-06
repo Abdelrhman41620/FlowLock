@@ -1646,7 +1646,10 @@ void UiRuntime::drawPing() {
   const float availH = ImGui::GetContentRegionAvail().y;
   // The reading and the chart are the hero; the switches that steer them are
   // a quieter card underneath, so the tab is not a form with a picture in it.
-  const float heroH = std::max(240 * scale_, availH * 0.58f);
+  // The switches under the reading need a fixed 262px; the old 58% split gave
+  // them less than that on a 768px window and the last control was cut off at
+  // the window edge. The reading takes what is left, with a 220px floor.
+  const float heroH = std::max(220 * scale_, availH - gap - 262 * scale_);
   drawPingHero(t, lang, availW, heroH, th);
   ImGui::Dummy(ImVec2(0, gap));
   CardBegin("##pingctl", ImVec2(availW, availH - heroH - gap), t, scale_);
