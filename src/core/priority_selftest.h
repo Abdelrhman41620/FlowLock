@@ -88,6 +88,19 @@ inline int RunPriorityTests(std::ostream& f) {
   }
   {
     prio::Scheduler s;
+    auto game = mk(1, prio::Critical, 10 * 1024, 2 * 1024);  // a quiet game
+    game.alwaysActive = true;
+    auto r = step(s, 10, L, {game, mk(2, prio::Normal, 9 * MB, 0)});
+    check("quiet-game-still-protected", cd(r, 2) > 0, "10 KB/s game keeps the clamp on");
+  }
+  {
+    prio::Scheduler s;
+    double small = 2 * MB;  // a 2 MB/s line: the reserve is the 450 KB/s floor
+    auto r = step(s, 10, small, {mk(1, prio::Critical, 100 * 1024, 0), mk(2, prio::Normal, 1.5 * MB, 0)});
+    check("small-line-reserve-floor", cd(r, 2) > 0 && cd(r, 2) <= small - 450 * 1024, "cap=" + n(cd(r, 2)));
+  }
+  {
+    prio::Scheduler s;
     auto r = step(s, 10, 0, {mk(1, prio::Critical, 100 * 1024, 0), mk(2, prio::Normal, 9 * MB, 0)});
     check("unknown-line-slows-nothing", r.empty(), "line=0");
   }
