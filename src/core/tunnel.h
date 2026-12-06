@@ -17,6 +17,10 @@ const wchar_t* EntryName();
 // key explaining why ("" when it worked).
 bool Up(const vpngate::Relay& relay, std::string& errKey);
 
+// What the last setup attempt printed, for the log. Never contains a secret:
+// the only credential is the published vpn/vpn pair.
+std::string LastDetail();
+
 // Hangs up. Safe to call when nothing is up.
 void Down();
 

@@ -26,5 +26,7 @@ void Stop();
 State GetState();
 // i18n key explaining a failure ("" when there is none).
 const char* ErrorKey();
+// Stops the watchdog and joins the workers. Used before a test process exits.
+void Shutdown();
 
 }  // namespace vpn

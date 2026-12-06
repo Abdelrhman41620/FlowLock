@@ -366,6 +366,8 @@ static int SelfTestVpnConnect(std::string code) {
   const std::string during = netguard::PublicIp();
   f << "INFO connected state=" << (int)connected << " public-before=" << before
     << " public-during=" << during << " error=" << vpn::ErrorKey() << "\n";
+  if (!tunnel::LastDetail().empty())
+    f << "INFO tunnel-setup " << tunnel::LastDetail() << "\n";
   check("connected", connected == vpn::State::Connected, std::string(vpn::ErrorKey()));
   check("leaves-from-relay", !during.empty() && during != before,
         during.empty() ? "no HTTPS through the tunnel" : during);
@@ -395,6 +397,7 @@ static int SelfTestVpnConnect(std::string code) {
   const std::string after = netguard::PublicIp();
   f << "INFO final state=" << (int)vpn::GetState() << " public-after=" << after << "\n";
   check("internet-after-stop", !after.empty(), after.empty() ? "no internet after stop" : after);
+  vpn::Shutdown();
   f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
   return fails ? 1 : 0;
 }

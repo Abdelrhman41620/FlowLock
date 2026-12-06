@@ -139,6 +139,13 @@ State GetState() {
   return g_state == State::NoProvider ? State::Ready : g_state;
 }
 
+void Shutdown() {
+  g_watchStop = true;
+  g_cancel = true;
+  if (g_watch.joinable()) g_watch.join();
+  if (g_worker.joinable()) g_worker.join();
+}
+
 const char* ErrorKey() {
   std::lock_guard<std::mutex> lk(g_m);
   return g_errKey.c_str();

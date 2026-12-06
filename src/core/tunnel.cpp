@@ -40,25 +40,50 @@ int Run(const std::wstring& cmd, DWORD timeoutMs) {
   return (int)code;
 }
 
+std::string g_detail;
+
+std::string ReadFileText(const std::wstring& path) {
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return std::string();
+  std::string out;
+  char buf[2048];
+  DWORD got = 0;
+  while (ReadFile(h, buf, sizeof buf, &got, nullptr) && got > 0) out.append(buf, got);
+  CloseHandle(h);
+  if (out.size() > 1200) out = out.substr(out.size() - 1200);
+  for (auto& c : out)
+    if (c == '\r' || c == '\n') c = ' ';
+  return out;
+}
+
 // One PowerShell call sets up the L2TP entry with the published credentials.
-// It is the documented way to set the pre-shared key; nothing in the registry
-// is edited and no driver or service is installed.
+// It is the documented way to set the pre-shared key: no registry edit, no
+// driver, no service. Split tunnelling is left at its default (off), so the
+// relay's own routes carry the traffic.
 bool Configure(const std::string& server) {
+  wchar_t tmp[MAX_PATH] = {0};
+  GetTempPathW(MAX_PATH, tmp);
+  const std::wstring log = std::wstring(tmp) + L"flowlock-vpn-setup.txt";
+  DeleteFileW(log.c_str());
   std::wstring ps = L"powershell.exe -NoProfile -NonInteractive -Command \"";
-  ps += L"$ErrorActionPreference='Stop';";
+  ps += L"$ErrorActionPreference='Continue';";
   ps += L"Remove-VpnConnection -Name '" + std::wstring(kEntry) + L"' -Force -ErrorAction SilentlyContinue;";
   ps += L"Add-VpnConnection -Name '" + std::wstring(kEntry) + L"' -ServerAddress '" + Widen(server) +
         L"' -TunnelType L2tp -L2tpPsk 'vpn' -AuthenticationMethod Pap -EncryptionLevel Optional "
-        L"-SplitTunneling:$false -RememberCredential:$true -Force;";
-  ps += L"Add-VpnConnectionRoute -ConnectionName '" + std::wstring(kEntry) +
-        L"' -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue;";
+        L"-RememberCredential -Force *>&1 | Out-File -Encoding utf8 '" + log + L"';";
+  ps += L"exit $LASTEXITCODE;";
   ps += L"\"";
-  return Run(ps, 60000) == 0;
+  const int code = Run(ps, 60000);
+  g_detail = ReadFileText(log);
+  return code == 0;
 }
 
 }  // namespace
 
 const wchar_t* EntryName() { return kEntry; }
+
+std::string LastDetail() { return g_detail; }
 
 bool Up(const vpngate::Relay& relay, std::string& errKey) {
   errKey.clear();
