@@ -303,7 +303,10 @@ void Engine::stop() {
   for (auto& t : threads_)
     if (t.joinable()) t.join();
   threads_.clear();
-  if (measureThread_.joinable()) measureThread_.join();
+  {
+    std::lock_guard<std::mutex> lk(measureMu_);
+    if (measureThread_.joinable()) measureThread_.join();
+  }
   if (was) {
     saveQuotaUsage();
     flushStats();
@@ -1134,21 +1137,36 @@ void Engine::flushStats() {
   }
   if (!logText.empty()) {
     auto path = FlowLockDataDir() / connLogPath().c_str();
-    std::string existing;
-    {
+    // The line count is kept in memory: reading the whole log back on every
+    // flush is what made a 30 second flush cost more as the log grew.
+    const std::string today = connLogPath();
+    if (logPath_ != today) {
+      logPath_ = today;
+      logLines_ = 0;
       std::ifstream in(path, std::ios::binary);
-      if (in) existing.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      if (in) {
+        std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        for (char ch : s)
+          if (ch == '\n') logLines_++;
+      }
     }
-    existing += logText;
-    size_t lines = 0;
-    for (char ch : existing)
-      if (ch == '\n') lines++;
-    if (lines > 20000) {
+    for (char ch : logText)
+      if (ch == '\n') logLines_++;
+    if (logLines_ > 20000) {
       // Only rewrite the file when it has actually outgrown its cap: appending
       // is one small write, rewriting the whole file is not.
+      std::string existing;
+      {
+        std::ifstream in(path, std::ios::binary);
+        if (in) existing.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      }
+      existing += logText;
       existing = stats::TrimLog(existing, 20000);
       std::ofstream out(path, std::ios::trunc);
       if (out) out << existing;
+      logLines_ = 0;
+      for (char ch : existing)
+        if (ch == '\n') logLines_++;
     } else {
       std::ofstream out(path, std::ios::app);
       if (out) out << logText;
@@ -1293,6 +1311,9 @@ int Engine::prioLevelOf(const std::string& exe) {
 
 bool Engine::measureLineNow() {
   if (measuring_.exchange(true)) return false;
+  // Two threads can ask at once (the window and the service pipe), and moving or
+  // joining a running thread outside a lock is undefined behaviour.
+  std::lock_guard<std::mutex> lk(measureMu_);
   if (measureThread_.joinable()) measureThread_.join();
   lastMeasure_ = Clock::now();
   measureThread_ = std::thread([this]() {

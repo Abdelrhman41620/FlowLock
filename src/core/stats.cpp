@@ -170,11 +170,16 @@ bool ParseEntry(const std::string& line, Entry* out) {
   if (!std::getline(ls, proto, '\t')) return false;
   if (!std::getline(ls, verdict, '\t')) return false;
   std::getline(ls, rule);
+  // Digits only, and a value that cannot overflow: a corrupt line must make the
+  // entry unreadable, never throw out of the log reader and take the app with it.
   auto num = [](const std::string& s, long long& v) {
-    if (s.empty()) return false;
-    for (char c : s)
+    if (s.empty() || s.size() > 18) return false;
+    long long out = 0;
+    for (char c : s) {
       if (c < '0' || c > '9') return false;
-    v = std::stoll(s);
+      out = out * 10 + (c - '0');
+    }
+    v = out;
     return true;
   };
   long long t = 0, p = 0, pr = 0;

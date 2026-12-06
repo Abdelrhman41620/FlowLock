@@ -5,6 +5,10 @@ namespace ipc {
 const wchar_t* kPipeName = L"\\\\.\\pipe\\FlowLockIPC";
 
 std::string Encode(Type t, const std::string& body) {
+  // The reader rejects anything over kMaxFrame and treats a bad length as a dead
+  // stream, so an oversized frame must never leave here: it comes back empty and
+  // the caller answers with a small error instead.
+  if (body.size() + 1 > kMaxFrame) return std::string();
   std::string out;
   uint32_t n = (uint32_t)(body.size() + 1);
   out.reserve(4 + n);

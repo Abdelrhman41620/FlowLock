@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <sddl.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -144,22 +145,47 @@ bool WriteAtomically(const std::filesystem::path& path, const std::string& text,
       return false;
     }
   }
-  std::error_code ec;
-  std::filesystem::rename(tmp, path, ec);
-  if (ec) {
-    // Rename over an existing file can fail on Windows; replace it explicitly.
-    std::filesystem::remove(path, ec);
-    ec.clear();
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-      err = "cannot replace " + path.string();
-      return false;
-    }
+  // One call, with the write flushed through: the original file is replaced,
+  // never deleted first, so a power cut at any point leaves the old settings or
+  // the new ones and never nothing.
+  if (!MoveFileExW(tmp.wstring().c_str(), path.wstring().c_str(),
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    err = "cannot replace " + path.string();
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+    return false;
   }
   return true;
 }
 
-std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok) {
+// The window runs elevated (the manifest asks for administrator), so a command
+// that changes something must come from an administrator or from SYSTEM. A plain
+// user on the same machine may read status and history and nothing else.
+bool ClientIsAdmin(HANDLE pipe) {
+  ULONG pid = 0;
+  if (!GetNamedPipeClientProcessId(pipe, &pid)) return false;
+  HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!proc) return false;
+  bool admin = false;
+  HANDLE tok = nullptr;
+  if (OpenProcessToken(proc, TOKEN_QUERY, &tok)) {
+    BYTE buf[SECURITY_MAX_SID_SIZE];
+    DWORD n = sizeof(buf);
+    PSID admins = nullptr;
+    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+    if (AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                 &admins)) {
+      BOOL member = FALSE;
+      if (CheckTokenMembership(tok, admins, &member)) admin = member != FALSE;
+      FreeSid(admins);
+    }
+    CloseHandle(tok);
+  }
+  CloseHandle(proc);
+  return admin;
+}
+
+std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok, bool admin) {
   json req = json::parse(body, nullptr, false);
   ok = false;
   if (req.is_discarded() || !req.is_object() || !req.contains("cmd")) {
@@ -169,6 +195,21 @@ std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok) 
   out["id"] = req.value("id", (unsigned long long)0);
   const std::string c = req.value("cmd", std::string());
   const json args = req.value("args", json::object());
+
+  // Anything that changes the machine asks for an administrator. Reading status,
+  // history and connections stays open to the signed-in user who owns the window.
+  static const char* kAdminOnly[] = {ipc::cmd::kSetConfig, ipc::cmd::kPanic,        ipc::cmd::kGameEngage,
+                                     ipc::cmd::kGameDisengage, ipc::cmd::kQuotaTopUp, ipc::cmd::kQuotaReset,
+                                     ipc::cmd::kExport, ipc::cmd::kLineMeasure};
+  if (!admin) {
+    for (const char* a : kAdminOnly) {
+      if (c == a) {
+        out["ok"] = false;
+        out["error"] = "this command needs an administrator";
+        return out.dump();
+      }
+    }
+  }
 
   if (c == ipc::cmd::kStatus) {
     out["status"] = StatusJson(eng, cfg);
@@ -313,7 +354,11 @@ HANDLE CreateServerPipe() {
                                                            SDDL_REVISION_1, &sd, nullptr)) {
     sa.lpSecurityDescriptor = sd;
   }
-  HANDLE h = CreateNamedPipeW(ipc::kPipeName, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+  // FILE_FLAG_FIRST_PIPE_INSTANCE: if something else already owns this name the
+  // create fails instead of quietly sharing it, so the window can never be
+  // answered by a process that got there first.
+  HANDLE h = CreateNamedPipeW(ipc::kPipeName,
+                              PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                               PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0,
                               sa.lpSecurityDescriptor ? &sa : nullptr);
   if (sd) LocalFree(sd);
@@ -339,6 +384,7 @@ bool WaitOverlapped(HANDLE pipe, OVERLAPPED& ov, DWORD& got, bool& stopped) {
 
 void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
   ipc::Parser parser;
+  const bool admin = ClientIsAdmin(pipe);
   char buf[16384];
   for (;;) {
     OVERLAPPED ov{};
@@ -361,10 +407,29 @@ void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
     while (parser.next(type, body)) {
       if (type != ipc::Type::Request) continue;
       bool ok = false;
-      std::string reply = Handle(eng, cfg, body, ok);
+      std::string reply = Handle(eng, cfg, body, ok, admin);
       std::string frame = ipc::Encode(ipc::Type::Reply, reply);
+      if (frame.empty())
+        frame = ipc::Encode(ipc::Type::Reply,
+                            json{{"ok", false}, {"error", "the answer is larger than one frame"}}.dump());
+      if (frame.empty()) return;
+      // The pipe is overlapped, so the write needs an OVERLAPPED too: a plain
+      // WriteFile here can report completion before the bytes have gone.
+      OVERLAPPED wov{};
+      wov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+      if (!wov.hEvent) return;
       DWORD written = 0;
-      if (!WriteFile(pipe, frame.data(), (DWORD)frame.size(), &written, nullptr)) return;
+      BOOL started = WriteFile(pipe, frame.data(), (DWORD)frame.size(), nullptr, &wov);
+      bool okWrite = false;
+      if (started) {
+        okWrite = GetOverlappedResult(pipe, &wov, &written, TRUE) != 0;
+      } else if (GetLastError() == ERROR_IO_PENDING) {
+        bool stopped = false;
+        okWrite = WaitOverlapped(pipe, wov, written, stopped);
+        if (stopped) okWrite = false;
+      }
+      CloseHandle(wov.hEvent);
+      if (!okWrite || written != (DWORD)frame.size()) return;
     }
     if (parser.bad()) return;
   }
@@ -374,7 +439,20 @@ void PipeLoop(Engine* eng, Config* cfg) {
   while (g_running) {
     HANDLE pipe = CreateServerPipe();
     if (pipe == INVALID_HANDLE_VALUE) {
-      Sleep(500);
+      // Access denied means another process is holding the pipe name: that is a
+      // security event, not a transient failure, so it is recorded and the retry
+      // slows right down instead of spinning.
+      if (GetLastError() == ERROR_ACCESS_DENIED) {
+        HANDLE ev = RegisterEventSourceW(nullptr, L"FlowLock");
+        if (ev) {
+          LPCWSTR msg[] = {L"Another process already owns the FlowLock pipe. Commands are refused until it is gone."};
+          ReportEventW(ev, EVENTLOG_WARNING_TYPE, 0, 1, nullptr, 1, 0, msg, nullptr);
+          DeregisterEventSource(ev);
+        }
+        Sleep(5000);
+      } else {
+        Sleep(500);
+      }
       continue;
     }
     OVERLAPPED ov{};
@@ -505,11 +583,38 @@ bool Install(std::wstring& err) {
   return true;
 }
 
+// A squatter can own the pipe name before the service does, so the window checks
+// who is on the other end before it sends a single setting. 1 = LocalSystem (the
+// service), 0 = somebody else, -1 = cannot tell (then it carries on: refusing to
+// talk to our own service would be worse than the risk it guards against).
+int ServerOwner(HANDLE pipe) {
+  ULONG pid = 0;
+  if (!GetNamedPipeServerProcessId(pipe, &pid)) return -1;
+  HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!proc) return -1;
+  int owner = -1;
+  HANDLE tok = nullptr;
+  if (OpenProcessToken(proc, TOKEN_QUERY, &tok)) {
+    BYTE buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD n = 0;
+    if (GetTokenInformation(tok, TokenUser, buf, sizeof(buf), &n)) {
+      BYTE sid[SECURITY_MAX_SID_SIZE];
+      DWORD sn = sizeof(sid);
+      if (CreateWellKnownSid(WinLocalSystemSid, nullptr, sid, &sn))
+        owner = EqualSid(((TOKEN_USER*)buf)->User.Sid, (PSID)sid) ? 1 : 0;
+    }
+    CloseHandle(tok);
+  }
+  CloseHandle(proc);
+  return owner;
+}
+
 bool Call(const std::string& request, std::string& reply, std::wstring& err) {
   HANDLE h = INVALID_HANDLE_VALUE;
   DWORD last = 0;
   for (int attempt = 0; attempt < 40; attempt++) {
-    h = CreateFileW(ipc::kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    h = CreateFileW(ipc::kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED, nullptr);
     if (h != INVALID_HANDLE_VALUE) break;
     last = GetLastError();
     if (last != ERROR_PIPE_BUSY && last != ERROR_FILE_NOT_FOUND && last != ERROR_PIPE_NOT_CONNECTED) {
@@ -522,19 +627,66 @@ bool Call(const std::string& request, std::string& reply, std::wstring& err) {
     err = L"the service did not open its pipe (error " + std::to_wstring(last) + L")";
     return false;
   }
-  std::string frame = ipc::Encode(ipc::Type::Request, request);
-  DWORD written = 0;
-  if (!WriteFile(h, frame.data(), (DWORD)frame.size(), &written, nullptr)) {
-    err = L"cannot write to the pipe (error " + std::to_wstring(GetLastError()) + L")";
+  if (ServerOwner(h) == 0) {
     CloseHandle(h);
+    err = L"another process is holding the FlowLock pipe";
+    return false;
+  }
+  // Every wait below has a deadline. A service that stops answering costs one
+  // failed call, never a window that has to be killed from Task Manager.
+  const ULONGLONG deadline = GetTickCount64() + 3000;
+  std::string frame = ipc::Encode(ipc::Type::Request, request);
+  if (frame.empty()) {
+    CloseHandle(h);
+    err = L"the request is larger than one frame";
+    return false;
+  }
+  bool wrote = false;
+  {
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    DWORD written = 0;
+    if (ov.hEvent) {
+      if (WriteFile(h, frame.data(), (DWORD)frame.size(), nullptr, &ov)) {
+        wrote = GetOverlappedResult(h, &ov, &written, TRUE) != 0;
+      } else if (GetLastError() == ERROR_IO_PENDING) {
+        wrote = WaitForSingleObject(ov.hEvent, 2000) == WAIT_OBJECT_0 &&
+                GetOverlappedResult(h, &ov, &written, FALSE) != 0;
+      }
+      CloseHandle(ov.hEvent);
+    }
+  }
+  if (!wrote) {
+    CloseHandle(h);
+    err = L"cannot write to the pipe (error " + std::to_wstring(GetLastError()) + L")";
     return false;
   }
   ipc::Parser parser;
   char buf[65536];
-  DWORD got = 0;
   bool answered = false;
-  for (int i = 0; i < 200 && !answered; i++) {
-    if (!ReadFile(h, buf, sizeof(buf), &got, nullptr) || got == 0) break;
+  while (!answered && GetTickCount64() < deadline) {
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) break;
+    DWORD got = 0;
+    BOOL started = ReadFile(h, buf, sizeof(buf), nullptr, &ov);
+    bool okRead = false;
+    if (started) {
+      okRead = GetOverlappedResult(h, &ov, &got, TRUE) != 0;
+    } else if (GetLastError() == ERROR_IO_PENDING) {
+      ULONGLONG nowMs = GetTickCount64();
+      DWORD wait = (DWORD)(nowMs < deadline ? deadline - nowMs : 1);
+      if (wait > 1000) wait = 1000;
+      okRead = WaitForSingleObject(ov.hEvent, wait) == WAIT_OBJECT_0 &&
+               GetOverlappedResult(h, &ov, &got, FALSE) != 0;
+    }
+    if (!okRead) {
+      CancelIoEx(h, &ov);
+      CloseHandle(ov.hEvent);
+      break;
+    }
+    CloseHandle(ov.hEvent);
+    if (got == 0) break;
     parser.feed(buf, got);
     ipc::Type t{};
     std::string body;

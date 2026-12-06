@@ -116,7 +116,8 @@ class Backend {
   std::vector<stats::Day> hist_;
   std::string histApp_;
   std::vector<std::string> histApps_;
-  double histAt_ = -1;
+  double histAppsAt_ = -1;  // one timer each: a shared one starved the app list
+  double histAppAt_ = -1;
   std::vector<stats::Entry> conns_;
   double connsAt_ = -1;
   std::vector<quota::Event> events_;

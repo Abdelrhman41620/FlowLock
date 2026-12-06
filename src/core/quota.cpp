@@ -107,6 +107,16 @@ std::vector<Event> Tracker::tick(const LocalTime& now) {
         ev.push_back({d.id, d.app, EventKind::Warn, pct, s.used, limit, d.action});
       }
     }
+    // A top-up, or any change that lifts the limit above what the app has used,
+    // takes the block off again: the app goes back online the moment it has room,
+    // without waiting for the period to end or for a manual reset.
+    if (s.reached && s.used < limit) {
+      s.reached = false;
+      int passed = 0;
+      for (int pct : {75, 90, 98})
+        if (s.used * 100 >= limit * (uint64_t)pct) passed = pct;
+      s.warnedPct = passed;  // no second warning for a line already crossed
+    }
     if (!s.reached && s.used >= limit) {
       s.reached = true;
       s.warnedPct = 100;
@@ -149,7 +159,9 @@ int64_t Tracker::blockRoom(const std::string& app, int dir) const {
     if (!d.enabled || d.action != Block || d.app != app || d.dir != dir || d.limitBytes == 0) continue;
     auto it = st_.find(d.id);
     uint64_t used = it == st_.end() ? 0 : it->second.used;
-    int64_t room = used >= d.limitBytes ? 0 : (int64_t)(d.limitBytes - used);
+    // The limit the user sees is the base plus whatever they topped up.
+    const uint64_t limit = d.limitBytes + (it == st_.end() ? 0 : it->second.extra);
+    int64_t room = used >= limit ? 0 : (int64_t)(limit - used);
     best = best < 0 ? room : std::min(best, room);
   }
   return best;

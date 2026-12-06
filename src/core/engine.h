@@ -110,6 +110,8 @@ class Engine {
   std::string exportHistoryCsv();
   std::vector<stats::Entry> recentConnections(size_t max);
   std::string connLogPath();
+  size_t logLines_ = 0;      // lines already in today's connection log
+  std::string logPath_;      // which day that count belongs to
   // The intercept handle is the only thing that can add latency: packets wait
   // for the app while it is open. It exists only while there is narrowing to
   // enforce. At idle the app keeps a passive tap instead, which copies packets
@@ -266,6 +268,7 @@ class Engine {
   std::atomic<bool> prioClamp_{false};
   std::atomic<bool> measuring_{false};
   std::thread measureThread_;
+  std::mutex measureMu_;  // the thread handle moves between the pipe and control threads
   std::chrono::steady_clock::time_point lastMeasure_{};
   std::atomic<bool> idleNow_{false};
   double avgDown_ = 0, avgUp_ = 0;                     // controlLoop only

@@ -85,17 +85,21 @@ void Backend::pollLoop() {
       for (int i = 0; i < 20 && !stop_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
       continue;
     }
+    // The pipe is asked with no lock held: a service that stops answering must
+    // never freeze the window's own reads behind it.
+    std::string statusReply, snapReply;
+    // Status every other pass: two and a half times a second is enough for the
+    // gauges and half the pipe traffic.
+    const bool gotStatus = tick % 2 == 0 && call(ipc::cmd::kStatus, "", statusReply);
+    const bool gotSnap = call(ipc::cmd::kSnapshot, "", snapReply);
     {
       std::lock_guard<std::mutex> lk(mu_);
-      std::string reply;
-      // Status every other pass: two and a half times a second is enough for
-      // the gauges and half the pipe traffic.
-      if (tick % 2 == 0 && call(ipc::cmd::kStatus, "", reply)) {
-        json r = json::parse(reply, nullptr, false);
+      if (gotStatus) {
+        json r = json::parse(statusReply, nullptr, false);
         if (!r.is_discarded() && r.contains("status")) applyStatus(r["status"].dump());
       }
-      if (call(ipc::cmd::kSnapshot, "", reply)) {
-        json r = json::parse(reply, nullptr, false);
+      if (gotSnap) {
+        json r = json::parse(snapReply, nullptr, false);
         if (!r.is_discarded() && r.contains("apps")) {
           std::vector<ProcRow> rows;
           for (const auto& a : r["apps"]) {
@@ -191,9 +195,13 @@ void Backend::saveConfig(Config& cfg) {
   }
   const std::string text = cfg.saveText();
   json args = {{"config", text}};
-  std::lock_guard<std::mutex> lk(mu_);
   std::string reply;
-  call(ipc::cmd::kSetConfig, args.dump(), reply);
+  if (!call(ipc::cmd::kSetConfig, args.dump(), reply)) {
+    // The settings are still only in memory and the window keeps saying so: a
+    // silent failure here is a user watching his own changes disappear.
+    cfg.dirty = true;
+    return;
+  }
   // The service wrote its copy; the window keeps the same settings in memory so
   // the next save does not send an older version back over it.
   cfg.loadText(text);
@@ -448,7 +456,6 @@ void Backend::resetQuota(const std::string& id) {
     return;
   }
   json args = {{"id", id}};
-  std::lock_guard<std::mutex> lk(mu_);
   std::string reply;
   call(ipc::cmd::kQuotaReset, args.dump(), reply);
 }
@@ -456,30 +463,44 @@ void Backend::resetQuota(const std::string& id) {
 // ------------------------------------------------------------------- history
 std::vector<std::string> Backend::historyApps() {
   if (eng_) return eng_->historyApps();
-  std::lock_guard<std::mutex> lk(mu_);
-  const double now = nowSec();
-  if (histAt_ < 0 || now - histAt_ > 5.0) {
-    histAt_ = now;
+  bool stale = false;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    const double now = nowSec();
+    if (histAppsAt_ < 0 || now - histAppsAt_ > 5.0) {
+      histAppsAt_ = now;
+      stale = true;
+    }
+  }
+  if (stale) {
     std::string reply;
     if (call(ipc::cmd::kHistory, "{\"app\":\"\"}", reply)) {
       json r = json::parse(reply, nullptr, false);
       if (!r.is_discarded() && r.contains("apps")) {
         std::vector<std::string> apps;
         for (const auto& a : r["apps"]) apps.push_back(a.get<std::string>());
+        std::lock_guard<std::mutex> lk(mu_);
         histApps_ = apps;
       }
     }
   }
+  std::lock_guard<std::mutex> lk(mu_);
   return histApps_;
 }
 
 std::vector<stats::Day> Backend::appHistory(const std::string& app) {
   if (eng_) return eng_->appHistory(app);
-  std::lock_guard<std::mutex> lk(mu_);
-  const double now = nowSec();
-  if (histApp_ != app || histAt_ < 0 || now - histAt_ > 2.0) {
-    histApp_ = app;
-    histAt_ = now;
+  bool stale = false;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    const double now = nowSec();
+    if (histApp_ != app || histAppAt_ < 0 || now - histAppAt_ > 2.0) {
+      histApp_ = app;
+      histAppAt_ = now;
+      stale = true;
+    }
+  }
+  if (stale) {
     json args = {{"app", app}};
     std::string reply;
     if (call(ipc::cmd::kHistory, args.dump(), reply)) {
@@ -493,19 +514,28 @@ std::vector<stats::Day> Backend::appHistory(const std::string& app) {
           day.up = (uint64_t)d.value("up", (long long)0);
           days.push_back(day);
         }
-        hist_ = days;
+        {
+          std::lock_guard<std::mutex> lk(mu_);
+          hist_ = days;
+        }
       }
     }
   }
-  return hist_;
+  { std::lock_guard<std::mutex> lk(mu_); return hist_; }
 }
 
 std::vector<stats::Entry> Backend::recentConnections(size_t max) {
   if (eng_) return eng_->recentConnections(max);
-  std::lock_guard<std::mutex> lk(mu_);
-  const double now = nowSec();
-  if (connsAt_ < 0 || now - connsAt_ > 2.0) {
-    connsAt_ = now;
+  bool stale = false;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    const double now = nowSec();
+    if (connsAt_ < 0 || now - connsAt_ > 2.0) {
+      connsAt_ = now;
+      stale = true;
+    }
+  }
+  if (stale) {
     json args = {{"max", (long long)max}};
     std::string reply;
     if (call(ipc::cmd::kConnections, args.dump(), reply)) {
@@ -529,10 +559,14 @@ std::vector<stats::Entry> Backend::recentConnections(size_t max) {
           else en.verdict = stats::Verdict::Allowed;
           rows.push_back(en);
         }
-        conns_ = rows;
+        {
+          std::lock_guard<std::mutex> lk(mu_);
+          conns_ = rows;
+        }
       }
     }
   }
+  std::lock_guard<std::mutex> lk(mu_);
   std::vector<stats::Entry> out(conns_);
   if (out.size() > max) out.resize(max);
   return out;
