@@ -1786,9 +1786,23 @@ void UiRuntime::drawGame() {
     const int rbit[6] = {1, 2, 4, 8, 16, 64};
     ImGui::Dummy(ImVec2(0, 4));
     ImGui::PushID("osdopts");
-    for (int i = 0; i < 3; i++) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(Lbl(lay[i], lang, ("ol" + std::to_string(i)).c_str()).c_str(), oLay == i)) { oLay = i; changed = true; } }
-    for (int i = 0; i < 4; i++) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(Lbl(cor[i], lang, ("oc" + std::to_string(i)).c_str()).c_str(), oCor == i)) { oCor = i; changed = true; } }
-    for (int i = 0; i < 4; i++) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(Lbl(thm[i], lang, ("ot" + std::to_string(i)).c_str()).c_str(), oThm == i)) { oThm = i; changed = true; } }
+    // In Arabic a row of choices reads right to left, so the first option has to
+    // sit at the right edge. SameLine only ever grows to the right, so the row
+    // is drawn in reverse and the reading order matches the English one.
+    auto pillRow = [&](const char* const* keys, int n, int& value, const char* idPrefix) {
+      for (int k = 0; k < n; k++) {
+        const int i = gRtl ? (n - 1 - k) : k;
+        if (k) ImGui::SameLine();
+        if (ImGui::RadioButton(Lbl(keys[i], lang, (std::string(idPrefix) + std::to_string(i)).c_str()).c_str(),
+                               value == i)) {
+          value = i;
+          changed = true;
+        }
+      }
+    };
+    pillRow(lay, 3, oLay, "ol");
+    pillRow(cor, 4, oCor, "oc");
+    pillRow(thm, 4, oThm, "ot");
     for (int i = 0; i < 6; i++) {
       if (i) ImGui::SameLine();
       bool on = (oMask & rbit[i]) != 0;
@@ -1804,7 +1818,14 @@ void UiRuntime::drawGame() {
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("allow_hint", lang));
   ImGui::PopStyleColor();
-  ImGui::BeginChild("##allow", ImVec2(0, 110 * scale_), ImGuiChildFlags_Borders);
+  // A list must never end in a row cut through the middle: the region is a
+  // whole number of rows tall, and when there is more to scroll the bar is
+  // always drawn, so a cut row cannot read as a broken list.
+  const float rowPitch = ImGui::GetFrameHeightWithSpacing();
+  const int fitRows = std::max(2, (int)((110 * scale_) / (rowPitch > 0 ? rowPitch : 1)));
+  const bool allowMore = (int)allow.size() > fitRows;
+  ImGui::BeginChild("##allow", ImVec2(0, rowPitch * fitRows + 6 * scale_), ImGuiChildFlags_Borders,
+                    allowMore ? ImGuiWindowFlags_AlwaysVerticalScrollbar : ImGuiWindowFlags_None);
   int rmAllow = -1;
   for (size_t i = 0; i < allow.size(); i++) {
     ImGui::PushID((int)(1000 + i));

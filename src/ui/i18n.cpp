@@ -290,7 +290,7 @@ const Entry kEntries[] = {
     {"theme", "Theme", "المظهر"},
     {"language", "Language", "اللغة"},
     {"autostart", "Start with Windows (silent, in tray)", "التشغيل مع ويندوز (بصمت في الدرج)"},
-    {"osd", "Floating speed pill (OSD)", "شريط السرعة العائم"},
+    {"osd", "In-game performance overlay", "عدّاد الأداء فوق اللعبة"},
     {"hotkey", "Panic Mute hotkey: Ctrl + Alt + M", "اختصار كتم الطوارئ: Ctrl + Alt + M"},
     {"panic_btn", "Panic Mute", "كتم الطوارئ"},
     {"tray_hint", "Closing the window keeps FlowLock running in the tray and frees the interface memory.",
