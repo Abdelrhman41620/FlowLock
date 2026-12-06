@@ -1,4 +1,5 @@
 #include "core/vpn.h"
+#include "core/tunnelmask.h"
 
 #include <windows.h>
 
@@ -31,7 +32,10 @@ void SetState(State s, const std::string& errKey) {
   std::lock_guard<std::mutex> lk(g_m);
   g_state = s;
   g_errKey = errKey;
-  if (s != State::Connected) g_relayHost.clear();
+  if (s != State::Connected) {
+    g_relayHost.clear();
+    tunnelmask::Clear();
+  }
 }
 
 void SetRelayHost(const std::string& host) {
@@ -81,6 +85,7 @@ void ConnectWorker(std::string code) {
   std::string usedHost;
   for (const auto& r : tries) {
     if (g_cancel) break;
+    tunnelmask::Set(r.ip);
     if (tunnel::Up(r, errKey)) {
       up = true;
       usedHost = r.ip;
