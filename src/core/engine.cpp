@@ -1,5 +1,6 @@
 #include "core/engine.h"
 #include "core/light.h"
+#include "core/sensors.h"
 #include "util.h"
 #include <windows.h>
 #include <mmsystem.h>
@@ -18,6 +19,23 @@
 #include "windivert.h"
 
 static const char* kPlainFilter = "!loopback and (tcp or udp)";
+
+// Things that draw frames but are not games. Everything else that presents at a
+// real frame rate and owns the screen is treated as a game, which is how
+// detection generalises instead of growing a list of titles.
+bool IsDesktopDrawer(const std::string& n) {
+  static const char* kNo[] = {
+      "flowlock.exe", "explorer.exe", "dwm.exe", "searchhost.exe", "startmenuexperiencehost.exe",
+      "shellexperiencehost.exe", "textinputhost.exe", "chrome.exe", "msedge.exe", "firefox.exe",
+      "brave.exe", "opera.exe", "vivaldi.exe", "discord.exe", "spotify.exe", "vlc.exe", "mpc-hc64.exe",
+      "wmplayer.exe", "obs64.exe", "obs32.exe", "teams.exe", "ms-teams.exe", "zoom.exe", "code.exe",
+      "devenv.exe", "photoshop.exe", "premiere pro.exe", "netflix.exe", "spotifywebhelper.exe",
+      "systemsettings.exe", "applicationframehost.exe", "lockapp.exe", "taskmgr.exe",
+  };
+  for (const char* x : kNo)
+    if (n == x) return true;
+  return false;
+}
 
 #ifndef PROCESS_POWER_THROTTLING_EXECUTION_SPEED
 #define PROCESS_POWER_THROTTLING_EXECUTION_SPEED 0x1
@@ -981,6 +999,25 @@ void Engine::controlLoop() {
         }
       }
     }
+    // Generalised detection, after the named list had its say: a process that
+    // is genuinely presenting frames and owns the foreground window is a game,
+    // whatever it is called. The evidence is the display stack's own present
+    // events (the source PresentMon reads), so Battlefield, Call of Duty and a
+    // title released tomorrow all work without being added anywhere.
+    if (det.empty() && fg) {
+      DWORD fpid = 0;
+      GetWindowThreadProcessId(fg, &fpid);
+      auto it = pidName.find(fpid);
+      if (it != pidName.end() && !IsDesktopDrawer(it->second)) {
+        for (uint32_t hp : sensors::PresentingPids(24.0)) {
+          if (hp == fpid) {
+            det = it->second;
+            detFg = true;
+            break;
+          }
+        }
+      }
+    }
     {
       std::lock_guard<std::mutex> dl(detMu_);
       detected_ = det;
@@ -1265,6 +1302,11 @@ void Engine::pingLoop() {
 std::string Engine::detectedGame() const {
   std::lock_guard<std::mutex> lk(detMu_);
   return detected_;
+}
+
+bool Engine::detectedForeground() const {
+  std::lock_guard<std::mutex> dl(detMu_);
+  return detFg_;
 }
 
 bool Engine::detectedForeground() const {

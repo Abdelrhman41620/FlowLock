@@ -57,6 +57,9 @@ class Engine {
   // Detection only. It never touches the network by itself: it is what makes the
   // on-screen button appear.
   std::string detectedGame() const;
+  // True when the detected game owns the foreground window, not just a process
+  // that happens to be running. Auto game mode keys off this.
+  bool detectedForeground() const;
   bool detectedForeground() const;
   bool launcherRunning() const;
 

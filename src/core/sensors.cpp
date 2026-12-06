@@ -1,6 +1,6 @@
 #include "core/sensors.h"
 #include <windows.h>
-#include <pdh.h>
+#include <pdh.h>\n#include <psapi.h>
 #include <tdh.h>
 #include <comdef.h>
 #include <wbemidl.h>
@@ -8,10 +8,10 @@
 #include <cmath>
 #include <mutex>
 #include <thread>
-#include <vector>
+#include <unordered_map>\n#include <vector>
 
 #pragma comment(lib, "wbemuuid.lib")
-#pragma comment(lib, "pdh.lib")
+#pragma comment(lib, "pdh.lib")\n#pragma comment(lib, "psapi.lib")
 #pragma comment(lib, "tdh.lib")
 
 namespace sensors {
@@ -146,14 +146,24 @@ bool IsPresentStop(PEVENT_RECORD ev, USHORT* resolved) {
   return isStop;
 }
 
+// Per-process present counters. Counting every process (not just the filtered
+// one) is what makes detection general: any program that is really drawing
+// frames shows up here, whatever its executable is called.
+std::mutex g_pcMu;
+std::unordered_map<uint32_t, long long> g_pc;
+
 void WINAPI OnEvent(PEVENT_RECORD ev) {
   if (!ev) return;
-  uint32_t want = g_pid.load();
-  if (!want || ev->EventHeader.ProcessId != want) return;
   static USHORT dxgiStop = 0, d3d9Stop = 0;
   USHORT* slot = &dxgiStop;
   if (IsEqualGUID(ev->EventHeader.ProviderId, kD3d9Provider)) slot = &d3d9Stop;
-  if (IsPresentStop(ev, slot)) g_frameCount.fetch_add(1, std::memory_order_relaxed);
+  if (!IsPresentStop(ev, slot)) return;
+  const uint32_t pid = ev->EventHeader.ProcessId;
+  {
+    std::lock_guard<std::mutex> lk(g_pcMu);
+    g_pc[pid] += 1;
+  }
+  if (pid == g_pid.load()) g_frameCount.fetch_add(1, std::memory_order_relaxed);
 }
 
 ULONG WINAPI OnBuffer(PEVENT_TRACE_LOGFILE) { return g_stop.load() ? 0 : 1; }
@@ -202,6 +212,35 @@ Snapshot Read(uint32_t gamePid) {
 }
 
 void SetFrameTimingPid(uint32_t pid) { g_pid.store(pid); }
+
+std::vector<uint32_t> PresentingPids(double minFps) {
+  static std::unordered_map<uint32_t, long long> prev;
+  static ULONGLONG prevTick = 0;
+  static std::vector<uint32_t> cached;
+  ULONGLONG now = GetTickCount64();
+  if (prevTick && now - prevTick < 700) return cached;
+  std::unordered_map<uint32_t, long long> cur;
+  {
+    std::lock_guard<std::mutex> lk(g_pcMu);
+    cur = g_pc;
+  }
+  std::vector<uint32_t> hot;
+  if (prevTick) {
+    double dt = (double)(now - prevTick) / 1000.0;
+    if (dt > 0) {
+      for (const auto& kv : cur) {
+        auto it = prev.find(kv.first);
+        long long d = it == prev.end() ? kv.second : kv.second - it->second;
+        if (d <= 0) continue;
+        if ((double)d / dt >= minFps) hot.push_back(kv.first);
+      }
+    }
+  }
+  prev = cur;
+  prevTick = now;
+  cached = hot;
+  return hot;
+}
 
 bool StartFrameTiming() {
   if (g_etwRunning.load()) return true;

@@ -6,25 +6,33 @@
 #include "ui/theme.h"
 #include "util.h"
 
+// The Game mode badge. One small pane of glass at the top of the screen: the
+// FlowLock mark, what it is doing, and the game it is doing it for. It is a
+// layered, never-activating, always-on-top window with no injection into the
+// game and no hooks, which is what keeps it acceptable to anti-cheat.
 namespace {
 HWND g_w = nullptr;
 Engine* g_eng = nullptr;
 Config* g_cfg = nullptr;
 HINSTANCE g_inst = nullptr;
-HFONT g_font1 = nullptr, g_font2 = nullptr;
-int g_lang = 0;
+HFONT g_f1 = nullptr, g_f2 = nullptr;
+int g_lang = -1;
+int g_dpi = 96;
 std::string g_game;
 bool g_engaged = false;
 DWORD g_engagedAt = 0;
 int g_theme = 0;
 
-const int kW = 420, kH = 78;
+const int kW = 352, kH = 62;
+
+int S(int v) { return (int)((double)v * g_dpi / 96.0 + 0.5); }
 
 COLORREF C(const ImVec4& v) {
-  return RGB((int)(v.x * 255), (int)(v.y * 255), (int)(v.z * 255));
+  return RGB((int)(v.x * 255 + 0.5f), (int)(v.y * 255 + 0.5f), (int)(v.z * 255 + 0.5f));
 }
-
-int Luma(const ImVec4& c) { return (int)(255 * (0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z)); }
+COLORREF Edge(const ImVec4& v, double a) {
+  return RGB((int)(v.x * 255 * a), (int)(v.y * 255 * a), (int)(v.z * 255 * a));
+}
 
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
@@ -32,13 +40,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_ERASEBKGND: return 1;
     case WM_LBUTTONUP: {
       int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
+      (void)y;
       if (!g_eng || !g_cfg) return 0;
+      RECT r;
+      GetClientRect(h, &r);
       if (g_engaged) {
-        RECT r;
-        GetClientRect(h, &r);
-        RECT exit = {r.right - 96, 0, r.right, r.bottom};
-        if (x >= exit.left) g_eng->disengage();
-      } else {
+        RECT ex = {r.right - S(72), 0, r.right, r.bottom};
+        if (x >= ex.left) g_eng->disengage();
+      } else if (x < r.right - S(72)) {
         g_eng->engage(g_game);
         g_engagedAt = GetTickCount();
       }
@@ -51,62 +60,86 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       RECT r;
       GetClientRect(h, &r);
       const Theme& t = GetTheme(g_theme);
-      ImVec4 bgv = g_engaged ? Mix(t.accent, t.good, 0.35f) : t.accent;
-      COLORREF bg = C(bgv), fg = Luma(bgv) > 140 ? RGB(20, 22, 24) : RGB(245, 246, 243);
-      HBRUSH b = CreateSolidBrush(bg);
+
+      HBRUSH b = CreateSolidBrush(C(t.card));
       FillRect(dc, &r, b);
       DeleteObject(b);
       SetBkMode(dc, TRANSPARENT);
-      SetTextColor(dc, fg);
 
-      // icon: small padlock drawn with GDI so the pill reads as FlowLock
-      int ix = 22, iy = kH / 2 - 15, iw = 26, ih = 22;
-      HBRUSH ib = CreateSolidBrush(fg);
-      HGDIOBJ oldb = SelectObject(dc, ib);
-      HPEN ip = CreatePen(PS_SOLID, 4, fg);
-      HGDIOBJ oldp = SelectObject(dc, ip);
-      SelectObject(dc, GetStockObject(NULL_BRUSH));
-      Arc(dc, ix + 4, iy - 10, ix + iw - 4, iy + 10, ix + iw - 4, iy, ix + 4, iy);
-      SelectObject(dc, ib);
-      RoundRect(dc, ix, iy, ix + iw, iy + ih, 7, 7);
-      SelectObject(dc, oldb);
-      SelectObject(dc, oldp);
-      DeleteObject(ib);
-      DeleteObject(ip);
+      // A hairline along the top edge, the same "lit from above" cue the cards
+      // in the app use, and a bottom edge so the pill has a shape on any game.
+      HPEN top = CreatePen(PS_SOLID, 1, Edge(Mix(t.card, ImVec4(1, 1, 1, 1), 0.45f), 1.0));
+      HGDIOBJ op = SelectObject(dc, top);
+      MoveToEx(dc, S(16), 1, nullptr);
+      LineTo(dc, r.right - S(16), 1);
+      SelectObject(dc, op);
+      DeleteObject(top);
+      HPEN bot = CreatePen(PS_SOLID, 1, Edge(t.dim, 0.55));
+      op = SelectObject(dc, bot);
+      MoveToEx(dc, 0, r.bottom - 1, nullptr);
+      LineTo(dc, r.right, r.bottom - 1);
+      SelectObject(dc, op);
+      DeleteObject(bot);
 
-      RECT text = {ix + iw + 16, 10, r.right - (g_engaged ? 104 : 16), r.bottom - 8};
-      HGDIOBJ o1 = SelectObject(dc, g_font1);
-      std::wstring l1;
-      if (g_engaged)
-        l1 = Widen(Tr("gm_on", g_lang));
-      else
-        l1 = Widen(std::string(Tr("game_detected", g_lang)));
-      RECT t1 = text;
-      t1.bottom = text.top + 30;
-      DrawTextW(dc, l1.c_str(), -1, &t1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-      SelectObject(dc, g_font2);
-      std::wstring l2 = Widen(g_game);
-      if (g_engaged) l2 = Widen(std::string(Tr("gm_only", g_lang)) + " " + g_game);
-      RECT t2 = text;
-      t2.top = t1.bottom - 4;
-      DrawTextW(dc, l2.c_str(), -1, &t2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-      if (g_engaged) {
-        RECT ex = {r.right - 96, 0, r.right, r.bottom};
-        HBRUSH eb = CreateSolidBrush(RGB(0, 0, 0));
-        (void)eb;
-        DeleteObject(eb);
-        HPEN ep = CreatePen(PS_SOLID, 1, fg);
-        HGDIOBJ op = SelectObject(dc, ep);
-        MoveToEx(dc, ex.left, 18, nullptr);
-        LineTo(dc, ex.left, r.bottom - 18);
-        SelectObject(dc, op);
-        DeleteObject(ep);
-        SelectObject(dc, g_font2);
-        RECT xt = {ex.left, 0, ex.right, r.bottom};
-        std::wstring xs = Widen(Tr("exit_gm", g_lang));
-        DrawTextW(dc, xs.c_str(), -1, &xt, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      // Mark: a small rounded square in the accent with the FlowLock bolt cut
+      // out of it. Two convex quads, because a bolt is concave.
+      const int ms = S(26), mx = S(16), my = (r.bottom - S(26)) / 2;
+      ImVec4 acc = g_engaged ? Mix(t.accent, t.good, 0.45f) : t.accent;
+      HBRUSH mb = CreateSolidBrush(C(acc));
+      HGDIOBJ ob = SelectObject(dc, mb);
+      HPEN np = (HPEN)GetStockObject(NULL_PEN);
+      HGDIOBJ opn = SelectObject(dc, np);
+      RoundRect(dc, mx, my, mx + ms, my + ms, S(8), S(8));
+      SelectObject(dc, opn);
+      SelectObject(dc, ob);
+      DeleteObject(mb);
+      {
+        const int cxm = mx + ms / 2, cym = my + ms / 2;
+        const int u = ms / 2;
+        POINT q1[4] = {{cxm + u * 5 / 20, cym - u * 11 / 20}, {cxm - u * 6 / 20, cym + u * 2 / 20},
+                       {cxm, cym + u * 2 / 20}, {cxm + u * 2 / 20, cym - u * 4 / 20}};
+        POINT q2[4] = {{cxm, cym + u * 2 / 20}, {cxm - u * 3 / 20, cym + u * 11 / 20},
+                       {cxm + u * 6 / 20, cym - u * 2 / 20}, {cxm + u * 1 / 20, cym - u * 2 / 20}};
+        HBRUSH ink = CreateSolidBrush(C(t.card));
+        HGDIOBJ oi = SelectObject(dc, ink);
+        Polygon(dc, q1, 4);
+        Polygon(dc, q2, 4);
+        SelectObject(dc, oi);
+        DeleteObject(ink);
       }
-      SelectObject(dc, o1);
+
+      // Two lines: the state, then the game. Both left-aligned, 4px apart, so
+      // the badge reads as one sentence instead of a header and a caption.
+      const int tx = mx + ms + S(12);
+      const int rightPad = S(72);
+      RECT l1{tx, S(13), r.right - rightPad, S(31)};
+      SelectObject(dc, g_f1);
+      SetTextColor(dc, C(t.text));
+      std::wstring a = Widen(std::string(Tr(g_engaged ? "gm_on" : "game_detected", g_lang)));
+      DrawTextW(dc, a.c_str(), -1, &l1, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+      RECT l2{tx, S(32), r.right - rightPad, S(50)};
+      SelectObject(dc, g_f2);
+      SetTextColor(dc, Edge(t.dim, 1.0));
+      std::wstring sub = Widen(g_game);
+      if (g_engaged) sub = Widen(std::string(Tr("gm_only", g_lang)) + " " + g_game);
+      DrawTextW(dc, sub.c_str(), -1, &l2, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+
+      // Right side: a quiet Exit while engaged, nothing while it is only
+      // offering. A thin divider keeps the two zones apart.
+      if (g_engaged) {
+        HPEN dv = CreatePen(PS_SOLID, 1, Edge(t.dim, 0.45));
+        op = SelectObject(dc, dv);
+        MoveToEx(dc, r.right - rightPad, S(16), nullptr);
+        LineTo(dc, r.right - rightPad, r.bottom - S(16));
+        SelectObject(dc, op);
+        DeleteObject(dv);
+        RECT xt{r.right - rightPad, 0, r.right - S(10), r.bottom};
+        SelectObject(dc, g_f2);
+        SetTextColor(dc, Edge(t.dim, 1.0));
+        std::wstring xs = Widen(std::string(Tr("exit_gm", g_lang)));
+        DrawTextW(dc, xs.c_str(), -1, &xt, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      }
+
       EndPaint(h, &ps);
       return 0;
     }
@@ -115,14 +148,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 void EnsureFonts(int lang) {
-  if (g_font1 && g_lang == lang) return;
-  if (g_font1) { DeleteObject(g_font1); g_font1 = nullptr; }
-  if (g_font2) { DeleteObject(g_font2); g_font2 = nullptr; }
+  if (g_f1 && g_lang == lang) return;
+  if (g_f1) { DeleteObject(g_f1); g_f1 = nullptr; }
+  if (g_f2) { DeleteObject(g_f2); g_f2 = nullptr; }
   const wchar_t* face = lang == 1 ? L"Tahoma" : L"Segoe UI";
-  g_font1 = CreateFontW(-21, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
-  g_font2 = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
+  g_f1 = CreateFontW(-S(15), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                     CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
+  g_f2 = CreateFontW(-S(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                     CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
   g_lang = lang;
 }
 
@@ -140,19 +173,17 @@ void Show(HINSTANCE inst) {
     wc.lpszClassName = L"FlowLockGameButton";
     RegisterClassExW(&wc);
     g_w = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                          L"FlowLockGameButton", L"FlowLock", WS_POPUP, 0, 0, kW, kH, nullptr, nullptr, inst,
-                          nullptr);
+                          L"FlowLockGameButton", L"FlowLock", WS_POPUP, 0, 0, S(kW), S(kH), nullptr, nullptr,
+                          inst, nullptr);
     if (!g_w) return;
-    SetLayeredWindowAttributes(g_w, 0, 242, LWA_ALPHA);
-    SetWindowRgn(g_w, CreateRoundRectRgn(0, 0, kW + 1, kH + 1, kH, kH), TRUE);
-    RECT wa;
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    int x = wa.left + ((wa.right - wa.left) - kW) / 2;
-    SetWindowPos(g_w, HWND_TOPMOST, x, wa.top + 18, kW, kH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    g_dpi = (int)GetDpiForWindow(g_w);
+    if (g_dpi <= 0) g_dpi = 96;
+    SetLayeredWindowAttributes(g_w, 0, 244, LWA_ALPHA);
+    SetWindowRgn(g_w, CreateRoundRectRgn(0, 0, S(kW) + 1, S(kH) + 1, S(18), S(18)), TRUE);
   }
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-  SetWindowPos(g_w, HWND_TOPMOST, wa.left + ((wa.right - wa.left) - kW) / 2, wa.top + 18, kW, kH,
+  SetWindowPos(g_w, HWND_TOPMOST, wa.left + ((wa.right - wa.left) - S(kW)) / 2, wa.top + S(18), S(kW), S(kH),
                SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 }  // namespace
@@ -167,8 +198,9 @@ RECT OverlayRect() {
 
 void OverlayShutdown() {
   if (g_w) { DestroyWindow(g_w); g_w = nullptr; }
-  if (g_font1) { DeleteObject(g_font1); g_font1 = nullptr; }
-  if (g_font2) { DeleteObject(g_font2); g_font2 = nullptr; }
+  if (g_f1) { DeleteObject(g_f1); g_f1 = nullptr; }
+  if (g_f2) { DeleteObject(g_f2); g_f2 = nullptr; }
+  g_lang = -1;
 }
 
 void OverlayTick(HINSTANCE inst, Config& cfg, Engine& eng) {
@@ -184,7 +216,6 @@ void OverlayTick(HINSTANCE inst, Config& cfg, Engine& eng) {
     wantOverlay = cfg.overlay;
     feature = cfg.gameMode;
   }
-  (void)theme;
   std::string det = eng.detectedGame();
   bool engaged = eng.engaged();
   bool show = wantOverlay && feature && (!det.empty() || engaged);
@@ -206,8 +237,6 @@ void OverlayTick(HINSTANCE inst, Config& cfg, Engine& eng) {
   g_engaged = engaged;
   g_theme = theme;
   if (!engaged) g_engagedAt = 0;
-  bool was = g_w != nullptr;
-  (void)was;
   Show(inst);
   InvalidateRect(g_w, nullptr, FALSE);
 }

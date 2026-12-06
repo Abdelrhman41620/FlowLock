@@ -26,6 +26,12 @@ Snapshot Read(uint32_t gamePid);
 // PresentMon reads). Read-only: it opens a trace session and counts the presents
 // the display stack already reports. Returns false when the session could not be
 // opened, in which case fps stays -1 and the overlay says so instead of guessing.
+// Which processes put frames on the screen at >= minFps over the last sample.
+// This is what lets game detection work for games nobody wrote down: a game is
+// a process that presents frames, which is true of Battlefield, Call of Duty and
+// every other title, and false of a chat window sitting in the background.
+std::vector<uint32_t> PresentingPids(double minFps);
+
 bool StartFrameTiming();
 void StopFrameTiming();
 void SetFrameTimingPid(uint32_t pid);

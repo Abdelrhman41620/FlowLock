@@ -201,6 +201,21 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (w == TIMER_TICK) {
         OsdTick(g_inst, g_cfg, *g_eng);
         OverlayTick(g_inst, g_cfg, *g_eng);
+        // Smart game mode: when a game the detector is sure about owns the
+        // screen, game mode comes on by itself. It only ever engages for a
+        // foreground process that is really presenting frames, never for a
+        // background app, and Ctrl+Alt+G still turns it off.
+        if (g_eng && g_cfg.autoGameMode && g_cfg.gameMode && !g_eng->engaged()) {
+          static DWORD lastTry = 0;
+          DWORD nowTick = GetTickCount();
+          if (lastTry == 0 || nowTick - lastTry > 4000) {
+            std::string d = g_eng->detectedGame();
+            if (!d.empty() && g_eng->detectedForeground()) {
+              lastTry = nowTick;
+              g_eng->engage(d);
+            }
+          }
+        }
         if (g_eng) WriteStatus(g_cfg, *g_eng, true);
         if (g_cfg.dirty) g_cfg.save();
       }
