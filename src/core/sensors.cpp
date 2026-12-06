@@ -184,6 +184,55 @@ void ConsumerLoop() {
   g_trace = 0;
 }
 
+// ---- GPU load: the documented "GPU Engine" performance counters (PDH) ----
+// The same counters Task Manager shows. Per engine type (3D, compute, copy,
+// video) the per-process figures are summed and the busiest type is reported.
+// Instances appear as processes start, so the query is rebuilt every 15 s.
+// -1 when the PC does not publish the counters.
+double ReadGpuPct() {
+  static PDH_HQUERY q = nullptr;
+  static PDH_HCOUNTER c = nullptr;
+  static ULONGLONG built = 0;
+  static double last = -1;
+  static int failures = 0;
+  const ULONGLONG now = GetTickCount64();
+  if (failures > 3) return -1;
+  if (!q || now - built > 15000) {
+    if (q) { PdhCloseQuery(q); q = nullptr; c = nullptr; }
+    if (PdhOpenQueryW(nullptr, 0, &q) != ERROR_SUCCESS) { q = nullptr; failures++; return last; }
+    if (PdhAddEnglishCounterW(q, L"\\GPU Engine(*)\\Utilization Percentage", 0, &c) != ERROR_SUCCESS) {
+      PdhCloseQuery(q); q = nullptr; c = nullptr; failures++; return -1;
+    }
+    PdhCollectQueryData(q);
+    built = now;
+    return last;
+  }
+  if (PdhCollectQueryData(q) != ERROR_SUCCESS) return last;
+  DWORD bytes = 0, items = 0;
+  PDH_STATUS st = PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &bytes, &items, nullptr);
+  if (st != (PDH_STATUS)PDH_MORE_DATA || !bytes) return last;
+  std::vector<char> buf(bytes);
+  auto* arr = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
+  if (PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &bytes, &items, arr) != ERROR_SUCCESS) return last;
+  double sum[4] = {0, 0, 0, 0};
+  bool any = false;
+  for (DWORD i = 0; i < items; i++) {
+    if (arr[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && arr[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) continue;
+    std::wstring n = arr[i].szName ? arr[i].szName : L"";
+    int k = n.find(L"engtype_3D") != std::wstring::npos ? 0
+          : n.find(L"engtype_Compute") != std::wstring::npos ? 1
+          : n.find(L"engtype_VideoDecode") != std::wstring::npos ? 2
+          : n.find(L"engtype_Copy") != std::wstring::npos ? 3 : -1;
+    if (k < 0) continue;
+    sum[k] += arr[i].FmtValue.doubleValue;
+    any = true;
+  }
+  if (!any) return last;
+  double m = std::max(std::max(sum[0], sum[1]), std::max(sum[2], sum[3]));
+  last = m > 100 ? 100 : m;
+  return last;
+}
+
 }  // namespace
 
 Snapshot Read(uint32_t gamePid) {
@@ -198,6 +247,7 @@ Snapshot Read(uint32_t gamePid) {
   }
   s.gameRamMb = GameWorkingSetMb(gamePid);
   s.cpuTempC = ReadThermalZone();
+  s.gpuPct = ReadGpuPct();
   static long long prevFrames = 0;
   static ULONGLONG prevTick = 0;
   long long frames = g_frameCount.load(std::memory_order_relaxed);

@@ -114,12 +114,12 @@ std::wstring Rate(double bps, std::wstring& unit) {
 
 // Colour themes: one soft tone per readout. Ping and temperature still shift to
 // amber and red when they are bad, whatever the theme.
-const unsigned kPal[4][5] = {
+const unsigned kPal[4][6] = {
     // FPS, TEMP, RAM, PING, NET
-    {0xF8FAFC, 0xFBBF77, 0xB9A7F5, 0x5EEAD4, 0x7DD3FC},  // Soft: pastel, one tone each
-    {0xF1F5F9, 0xE2E8F0, 0xE2E8F0, 0x5EEAD4, 0xE2E8F0},  // Mono: white, only ping coloured
-    {0x39FF88, 0xFFB020, 0xC77DFF, 0x00E5FF, 0x4D9DFF},  // Neon
-    {0xFFF1D6, 0xFFB86B, 0xFFA3A3, 0xB8E986, 0xF7D774}}; // Warm
+    {0xF8FAFC, 0xFBBF77, 0xB9A7F5, 0x5EEAD4, 0x7DD3FC, 0xFDA4AF},  // Soft: pastel, one tone each
+    {0xF1F5F9, 0xE2E8F0, 0xE2E8F0, 0x5EEAD4, 0xE2E8F0, 0xE2E8F0},  // Mono: white, only ping coloured
+    {0x39FF88, 0xFFB020, 0xC77DFF, 0x00E5FF, 0x4D9DFF, 0xFF5CA8},  // Neon
+    {0xFFF1D6, 0xFFB86B, 0xFFA3A3, 0xB8E986, 0xF7D774, 0xFF9E7A}}; // Warm
 Color Pal(int i) {
   const unsigned v = kPal[g_osdTheme & 3][i];
   return Color(255, (v >> 16) & 255, (v >> 8) & 255, v & 255);
@@ -148,6 +148,7 @@ std::vector<Reading> Readings(int mask) {
     r.push_back({L"NET", v, nullptr, Pal(4)});
     r.back().unit = (u == L"MB/s") ? L"MB/s" : L"KB/s";
   }
+  if ((mask & 64) && g_snap.gpuPct >= 0) r.push_back({L"GPU", Num(g_snap.gpuPct, L""), L"%", Pal(5)});
   if (mask & 32) r.push_back({L"CPU", Num(g_snap.cpuPct, L""), L"%", Color(255, 0xFD, 0xA4, 0xAF)});
   (void)capCol;
   return r;
@@ -183,8 +184,10 @@ void Render(int layout, int corner, int mask) {
     float capRail = 0, numRail = numMin, unitRail = 0;
     for (int i = 0; i < n; i++) { capRail = std::max(capRail, cw[i]); numRail = std::max(numRail, vw[i]); unitRail = std::max(unitRail, uw[i]); }
     const float edge = capRail + S(8) + numRail;
-    for (int i = 0; i < n; i++) ps[i] = {0, i * (lineH + S(4)), edge};
-    cw_total = edge + unitRail;
+    (void)edge;
+    const float vx0 = capRail + S(6);
+    for (int i = 0; i < n; i++) ps[i] = {0, i * (lineH + S(4)), -vx0 - 1};
+    cw_total = vx0 + numRail + S(2) + unitRail;
     ch_total = n * lineH + (n - 1) * S(4);
   } else if (layout == 2) {  // grid: 2 rows, each column its own caption/number/unit rails
     const int cols = (n + 1) / 2;
@@ -199,7 +202,7 @@ void Render(int layout, int corner, int mask) {
     for (int c = 0; c < cols; c++) { colX[c] = x; x += capW[c] + S(6) + numW[c] + unitW[c] + S(18); }
     for (int i = 0; i < n; i++) {
       const int c = i % cols;
-      ps[i] = {colX[c], (i / cols) * (lineH + S(4)), colX[c] + capW[c] + S(6) + numW[c]};
+      ps[i] = {colX[c], (i / cols) * (lineH + S(4)), -(capW[c] + S(6)) - 1};
     }
     cw_total = x - S(18);
     ch_total = (n > cols ? 2 : 1) * lineH + (n > cols ? S(4) : 0);
@@ -239,10 +242,10 @@ void Render(int layout, int corner, int mask) {
       const float x0 = pad + 1 + ps[i].x, cy = pad + 1 + ps[i].y + lineH / 2;
       Txt(g, capPx, FontStyleBold, rs[i].cap, x0, cy, Color(255, 0xA8, 0xB4, 0xC6));
       float vx;
-      if (ps[i].numRight >= 0) vx = pad + 1 + ps[i].numRight - vw[i];  // right-align on the column edge
+      if (ps[i].numRight < -1) vx = x0 + (-ps[i].numRight - 1);  // numbers start on one left edge after the labels
       else vx = x0 + cw[i] + gapCap;
       const float ex = Txt(g, numPx, FontStyleBold, rs[i].val, vx, cy, rs[i].col);
-      if (rs[i].unit && *rs[i].unit) Txt(g, unitPx, FontStyleBold, rs[i].unit, (ps[i].numRight >= 0 ? pad + 1 + ps[i].numRight : ex) + S(2), cy, Color(255, 0xA8, 0xB4, 0xC6));
+      if (rs[i].unit && *rs[i].unit) Txt(g, unitPx, FontStyleBold, rs[i].unit, ex + S(2), cy, Color(255, 0xA8, 0xB4, 0xC6));
     }
   }
   RECT wa;

@@ -16,6 +16,7 @@ struct Snapshot {
   double ramTotalMb = -1;
   double gameRamMb = -1;   // working set of the game process, -1 when unknown
   double cpuTempC = -1;    // ACPI thermal zone, -1 when the firmware does not expose one
+  double gpuPct = -1;      // busiest GPU engine from the Windows GPU performance counters, -1 when not reported
   double fps = -1;         // measured presents per second, -1 when nothing is presenting
   const char* fpsSource = "";  // "etw" when measured, "" when not
 };
