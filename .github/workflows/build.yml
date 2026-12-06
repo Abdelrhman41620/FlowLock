@@ -764,36 +764,50 @@ jobs:
           $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\c.bin -TimeoutSec 15; Write-Host "TEST block: download SUCCEEDED (bad)" } catch { Write-Host "TEST block: download failed as expected after $(((Get-Date)-$t0).TotalSeconds)s" }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
-      - name: Stage release (installer + site files, nothing published)
+      - name: Stage release (installer + the flowlock/ site folder, nothing published)
         shell: pwsh
         continue-on-error: true
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force dist/release | Out-Null
+          New-Item -ItemType Directory -Force dist/release/flowlock | Out-Null
           $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
           if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
-          $name = "FlowLock-1.3.0-setup.exe"
-          Copy-Item $exe.FullName "dist/release/$name" -Force
-          $sha = (Get-FileHash "dist/release/$name" -Algorithm SHA256).Hash.ToLower()
-          $size = (Get-Item "dist/release/$name").Length
-          $version = @{ version = "1.3.0"; file = $name; size = $size; sha256 = $sha;
-                       published = $false } | ConvertTo-Json
-          Set-Content -Path "dist/release/version.json" -Value $version -Encoding utf8
-          "$sha  $name" | Set-Content -Path "dist/release/SHA256SUMS.txt" -Encoding utf8
-          @"
-          Release staging for FlowLock 1.3.0. Nothing here is published.
+          $version = "1.3.0"
+          # Firebase Spark rejects .exe uploads, so the file ships as .bin and the
+          # download is named .exe through Content-Disposition (see SITE-NOTES.md).
+          $bin = "FlowLock-$version-setup.bin"
+          Copy-Item $exe.FullName "dist/release/flowlock/$bin" -Force
+          $sha = (Get-FileHash "dist/release/flowlock/$bin" -Algorithm SHA256).Hash.ToLower()
+          $bytes = (Get-Item "dist/release/flowlock/$bin").Length
+          $size = "{0:N1} MB" -f ($bytes / 1MB)
+          @{ version = $version; file = $bin; exe_name = "FlowLock-$version-setup.exe";
+             size = $bytes; size_text = $size; sha256 = $sha; published = $false } |
+            ConvertTo-Json | Set-Content -Path "dist/release/flowlock/version.json" -Encoding utf8
+          "$sha  $bin" | Set-Content -Path "dist/release/flowlock/SHA256SUMS.txt" -Encoding utf8
+          $html = Get-Content site/flowlock/index.html -Raw
+          $html = $html.Replace('{{VERSION}}', $version).Replace('{{FILE}}', $bin).Replace('{{SIZE}}', $size).Replace('{{SHA256}}', $sha)
+          Set-Content -Path "dist/release/flowlock/index.html" -Value $html -Encoding utf8
+          $notes = @"
+          # flowlock/ drop-in for vyron-gg.web.app
 
-          Files:
-            $name      the installer users download
-            version.json   what the page reads: version, file name, size, sha256
-            SHA256SUMS.txt the same hash for manual checking
+          Deploy this folder as the flowlock/ path only. Nothing else on vyron-gg is touched or generated here.
 
-          What the site page needs:
-            - its download link pointing at $name in the same directory as the page
-            - the version text read from version.json (version), not typed by hand
-            - the size and sha256 shown next to the link so a download can be checked
-            - keep the 1.2.0 file reachable for rollback
-          "@ | Set-Content -Path "dist/release/README-upload.txt" -Encoding utf8
-          Write-Host "RELEASE staged $name sha256=$sha size=$size"
+          Files the page expects to sit next to it:
+          - $bin   the installer, shipped as .bin because Spark rejects .exe
+          - version.json   version, file, exe_name, size, sha256
+          - SHA256SUMS.txt   the same hash
+          - FlowLock-Setup-1.2.0.bin   the rollback download the page links to (1.2.0 stays reachable)
+
+          Content-Disposition for the .bin, the same way POOF does it (merge into hosting headers, not into this folder):
+          {"hosting":{"headers":[{"source":"/flowlock/$bin","headers":[
+            {"key":"Content-Disposition","value":"attachment; filename=\"FlowLock-$version-setup.exe\""},
+            {"key":"Content-Type","value":"application/octet-stream"}]}]}}
+
+          The page links to the 1.2.0 file as FlowLock-Setup-1.2.0.bin. If the live 1.2.0 file is named differently, rename it or fix that one href.
+          "@
+          Set-Content -Path "dist/release/SITE-NOTES.md" -Value $notes -Encoding utf8
+          Write-Host "RELEASE staged flowlock/$bin sha256=$sha size=$bytes"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -814,6 +828,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: FlowLock-release-1.3.0
+          name: FlowLock-site-flowlock
           path: dist/release
         continue-on-error: true
