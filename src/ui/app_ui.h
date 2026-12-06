@@ -5,6 +5,7 @@
 #include "config.h"
 #include "core/engine.h"
 #include "core/doctor.h"
+#include "ui/theme.h"
 
 struct AppState {
   Config* cfg = nullptr;
@@ -43,6 +44,9 @@ class UiRuntime {
   void drawTopBar();
   void drawRail(float w, float h);
   void drawApps();
+  void drawAppsTable(const Theme& t, int lang, bool showAll, float w, float h);
+  void drawPingHero(const Theme& t, int lang, float w, float h, int threshold);
+  void drawPingChart(const Theme& t, float w, float h, float threshold);
   void drawGame();
   void drawPing();
   void drawDoctor();

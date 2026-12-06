@@ -399,7 +399,11 @@ void UiRuntime::draw() {
     drawRail(railW, bandH);
     ImGui::SameLine(0, gap);
   }
-  CardBegin("##content", ImVec2(contentW, bandH), t, scale_);
+  // The content area itself is not a surface: every panel composes its own
+  // cards, which is what makes the screens read as bento instead of one sheet.
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::BeginChild("##content", ImVec2(contentW, bandH), ImGuiChildFlags_None);
+  ImGui::PopStyleVar();
   switch (tab_) {
     case 0: drawApps(); break;
     case 1: drawGame(); break;
@@ -410,9 +414,7 @@ void UiRuntime::draw() {
     case 6: drawAbout(); break;
     default: drawVoiceFix(); break;
   }
-  // Bottom padding: the last element must never sit clipped at the panel edge.
-  ImGui::Dummy(ImVec2(0, 18 * scale_));
-  CardEnd();
+  ImGui::EndChild();
   if (rtl) {
     ImGui::SameLine(0, gap);
     drawRail(railW, bandH);
@@ -528,17 +530,117 @@ void UiRuntime::drawTopBar() {
   ImGui::Dummy(ImVec2(0, 10 * scale_));
 }
 
-void UiRuntime::drawApps() {
-  Config& cfg = *st_->cfg;
-  int lang, theme;
-  bool showAll;
-  {
-    std::lock_guard<std::mutex> lk(cfg.m);
-    lang = cfg.lang;
-    theme = cfg.theme;
-    showAll = cfg.showAll;
+void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold) {
+  std::vector<float> hist = st_->eng->pingHistory();
+  if (w < 10 * scale_ || h < 10 * scale_) return;
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImU32 accent = ImGui::ColorConvertFloat4ToU32(t.accent);
+  const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.13f));
+  const ImU32 dimc = ImGui::ColorConvertFloat4ToU32(ImVec4(t.dim.x, t.dim.y, t.dim.z, 0.5f));
+  const ImU32 warn = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.6f));
+  const ImU32 bad = ImGui::ColorConvertFloat4ToU32(ImVec4(t.danger.x, t.danger.y, t.danger.z, 0.85f));
+  const float base = (float)st_->eng->pingBaseline();
+  float mx = 60.f;
+  for (float v : hist)
+    if (v > 0) mx = std::max(mx, v);
+  mx = std::max(mx, base + threshold * 2.5f);
+  const float top = 4 * scale_, bot = h - 4 * scale_;
+  auto yOf = [&](float v) { return p.y + bot - (v / mx) * (bot - top); };
+  auto xOf = [&](size_t i) {
+    return p.x + (hist.size() > 1 ? (w * (float)i / (float)(hist.size() - 1)) : 0.f);
+  };
+  // Area under the line, segment by segment so a lost probe leaves a gap
+  // instead of a line drawn straight across the hole.
+  for (size_t i = 1; i < hist.size(); i++) {
+    if (hist[i - 1] < 0 || hist[i] < 0) continue;
+    ImVec2 a(xOf(i - 1), yOf(hist[i - 1])), b(xOf(i), yOf(hist[i]));
+    dl->AddQuadFilled(ImVec2(a.x, p.y + bot), ImVec2(b.x, p.y + bot), b, a, fill);
   }
-  const Theme& t = GetTheme(theme);
+  auto dash = [&](float y, ImU32 c, float on, float off) {
+    if (y < p.y || y > p.y + h) return;
+    for (float x = p.x; x < p.x + w; x += on + off)
+      dl->AddLine(ImVec2(x, y), ImVec2(std::min(x + on, p.x + w), y), c, 1.0f);
+  };
+  if (base > 0) dash(yOf(base), dimc, 5 * scale_, 4 * scale_);
+  dash(yOf(base + threshold), warn, 2 * scale_, 4 * scale_);
+  for (size_t i = 0; i < hist.size(); i++) {
+    if (hist[i] < 0) {
+      // A lost probe is a tick on the floor, not a point on the line.
+      dl->AddRectFilled(ImVec2(xOf(i) - 1 * scale_, p.y + bot - 6 * scale_),
+                        ImVec2(xOf(i) + 1 * scale_, p.y + bot), bad);
+      continue;
+    }
+    if (i && hist[i - 1] >= 0)
+      dl->AddLine(ImVec2(xOf(i - 1), yOf(hist[i - 1])), ImVec2(xOf(i), yOf(hist[i])), accent, 2.0f * scale_);
+  }
+  ImGui::Dummy(ImVec2(w, h));
+}
+
+void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int threshold) {
+  CardBegin("##pinghero", ImVec2(w, h), t, scale_);
+  // Title on the reading side, the window it covers on the far side.
+  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+  ImGui::TextUnformatted(Tr("ping_now", lang));
+  ImGui::PopStyleColor();
+  {
+    const char* lab = Tr("last30", lang);
+    float tw = ImGui::CalcTextSize(lab).x;
+    float x = ImGui::GetWindowContentRegionMax().x - tw;
+    ImGui::SameLine(x);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextUnformatted(lab);
+    ImGui::PopStyleColor();
+  }
+  // The reading is the point of the card, so it is set large.
+  const double ms = st_->eng->pingMs();
+  char num[32];
+  if (ms > 0) std::snprintf(num, sizeof num, "%.0f", ms);
+  else std::snprintf(num, sizeof num, "%s", "--");
+  ImGui::SetWindowFontScale(2.6f);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+  ImGui::TextUnformatted(num);
+  ImGui::PopStyleColor();
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::SameLine(0, 6 * scale_);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextUnformatted("ms");
+  ImGui::PopStyleColor();
+  // The three numbers that explain it, then the chart.
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::Text("%s %.0f", Tr("ping_base", lang), st_->eng->pingBaseline());
+  ImGui::SameLine(0, 14 * scale_);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+  ImGui::Text("%s %.1f%%", Tr("doc_col_loss", lang), st_->eng->pingLossPct());
+  ImGui::PopStyleColor();
+  ImGui::SameLine(0, 14 * scale_);
+  ImGui::Text("%s %.0f ms", Tr("doc_col_jit", lang), st_->eng->pingJitterMs());
+  ImGui::PopStyleColor();
+  const float stateH = ImGui::GetTextLineHeightWithSpacing() * 2.1f;
+  const float chartH = std::max(80 * scale_, ImGui::GetContentRegionAvail().y - stateH - 8 * scale_);
+  drawPingChart(t, ImGui::GetContentRegionAvail().x, chartH, (float)threshold);
+  // One sentence, and only when it is true.
+  {
+    int gs = st_->eng->pingState();
+    const char* line = Tr("ping_st_idle", lang);
+    ImVec4 col = t.dim;
+    if (gs == 1) {
+      line = Tr("ping_st_clamp", lang);
+      col = t.accent2;
+    } else if (gs == 2) {
+      line = Tr("ping_st_line", lang);
+      col = t.danger;
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::TextWrapped("%s", line);
+    ImGui::PopStyleColor();
+  }
+  CardEnd();
+}
+
+void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, float h) {
+  Config& cfg = *st_->cfg;
+  CardBegin("##appscard", ImVec2(w, h), t, scale_);
   if (st_->lightMode && st_->engineOk) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextWrapped("%s", Tr("light_note", lang));
@@ -547,29 +649,37 @@ void UiRuntime::drawApps() {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextWrapped("%s", Tr("drv_off_note", lang));
     ImGui::PopStyleColor();
-  } else if (!st_->engineOk) {
-    ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
-    ImGui::TextWrapped("%s", Tr("eng_err", lang));
-    ImGui::PopStyleColor();
-    ImGui::TextWrapped("%s", st_->engineErr.c_str());
+    CardEnd();
     return;
   }
-  if (ImGui::Checkbox(Tr("show_all", lang), &showAll)) {
+  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+  ImGui::TextUnformatted(Tr("apps", lang));
+  ImGui::PopStyleColor();
+  ImGui::SameLine(0, 16 * scale_);
+  bool sa = showAll;
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  bool toggled = ImGui::Checkbox(Tr("show_all", lang), &sa);
+  ImGui::PopStyleColor();
+  if (toggled) {
     std::lock_guard<std::mutex> lk(cfg.m);
-    cfg.showAll = showAll;
+    cfg.showAll = sa;
     cfg.dirty = true;
   }
   if (rows_.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextUnformatted(Tr("no_data", lang));
     ImGui::PopStyleColor();
+    CardEnd();
     return;
   }
   double mx = 100 * 1024;
   for (auto& r : rows_) mx = std::max(mx, std::max(r.downBps, r.upBps));
   ImGuiTableFlags fl = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
                        ImGuiTableFlags_PadOuterX;
-  if (!ImGui::BeginTable("apps", 7, fl)) return;
+  if (!ImGui::BeginTable("apps", 7, fl)) {
+    CardEnd();
+    return;
+  }
   ImGui::TableSetupScrollFreeze(0, 1);
   // Column order follows the reading direction: in Arabic the app name sits on
   // the right and the status on the left, so the table is mirrored, not just
@@ -681,6 +791,47 @@ void UiRuntime::drawApps() {
     ImGui::PopID();
   }
   ImGui::EndTable();
+  CardEnd();
+}
+
+void UiRuntime::drawApps() {
+  Config& cfg = *st_->cfg;
+  int lang = 0, theme = 0, threshold = 15;
+  bool showAll = false;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+    showAll = cfg.showAll;
+    threshold = cfg.pingThreshold;
+  }
+  const Theme& t = GetTheme(theme);
+  const float gap = 12 * scale_;
+  const float availW = ImGui::GetContentRegionAvail().x;
+  const float availH = ImGui::GetContentRegionAvail().y;
+  if (!st_->engineOk) {
+    CardBegin("##appserr", ImVec2(availW, availH), t, scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+    ImGui::TextWrapped("%s", Tr("eng_err", lang));
+    ImGui::PopStyleColor();
+    ImGui::TextWrapped("%s", st_->engineErr.c_str());
+    CardEnd();
+    return;
+  }
+  // Two surfaces: the table, and the ping reading that explains what the
+  // numbers in it are doing to the game. The reading sits on the reading
+  // start side, so it moves with the language.
+  const float pingW = std::max(300 * scale_, std::min(380 * scale_, availW * 0.40f));
+  const float tableW = availW - pingW - gap;
+  if (lang == 1) {
+    drawPingHero(t, lang, pingW, availH, threshold);
+    ImGui::SameLine(0, gap);
+    drawAppsTable(t, lang, showAll, tableW, availH);
+  } else {
+    drawAppsTable(t, lang, showAll, tableW, availH);
+    ImGui::SameLine(0, gap);
+    drawPingHero(t, lang, pingW, availH, threshold);
+  }
 }
 
 void UiRuntime::drawGame() {
@@ -847,80 +998,53 @@ void UiRuntime::drawGame() {
 
 void UiRuntime::drawPing() {
   Config& cfg = *st_->cfg;
-  std::unique_lock<std::mutex> lk(cfg.m);
-  int lang = cfg.lang;
-  const Theme& t = GetTheme(cfg.theme);
-  bool on = cfg.pingGuard;
-  int th = cfg.pingThreshold;
+  int lang = 0, theme = 0, th = 15;
+  bool on = false;
   char target[96];
-  std::snprintf(target, sizeof target, "%s", cfg.pingTarget.c_str());
-  lk.unlock();
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+    on = cfg.pingGuard;
+    th = cfg.pingThreshold;
+    std::snprintf(target, sizeof target, "%s", cfg.pingTarget.c_str());
+  }
+  const Theme& t = GetTheme(theme);
   bool changed = false;
-  ImGui::AlignTextToFramePadding();
+  const float gap = 12 * scale_;
+  const float availW = ImGui::GetContentRegionAvail().x;
+  const float availH = ImGui::GetContentRegionAvail().y;
+  // The reading and the chart are the hero; the switches that steer them are
+  // a quieter card underneath, so the tab is not a form with a picture in it.
+  const float heroH = std::max(240 * scale_, availH * 0.58f);
+  drawPingHero(t, lang, availW, heroH, th);
+  ImGui::Dummy(ImVec2(0, gap));
+  CardBegin("##pingctl", ImVec2(availW, availH - heroH - gap), t, scale_);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
   ImGui::TextUnformatted(Tr("ping_toggle", lang));
+  ImGui::PopStyleColor();
   ImGui::SameLine(0, 16 * scale_);
   if (Toggle("##pg", &on, t)) changed = true;
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr("ping_hint", lang));
   ImGui::PopStyleColor();
-  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::Dummy(ImVec2(0, 4 * scale_));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextUnformatted(Tr("ping_target", lang));
+  ImGui::PopStyleColor();
   ImGui::SetNextItemWidth(260 * scale_);
   if (ImGui::InputText("##pt", target, sizeof target)) changed = true;
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextUnformatted(Tr("ping_thresh", lang));
+  ImGui::PopStyleColor();
   ImGui::SetNextItemWidth(320 * scale_);
   if (ImGui::SliderInt("##th", &th, 5, 100, "+%d ms")) changed = true;
-  ImGui::Dummy(ImVec2(0, 8));
-  char buf[320];
-  std::snprintf(buf, sizeof buf, "%s: %.0f ms     %s: %.0f ms     %s: %.0f%%     %s: %.0f ms",
-                Tr("ping_now", lang), st_->eng->pingMs(), Tr("ping_base", lang), st_->eng->pingBaseline(),
-                Tr("doc_col_loss", lang), st_->eng->pingLossPct(), Tr("doc_col_jit", lang),
-                st_->eng->pingJitterMs());
-  ImGui::TextUnformatted(buf);
-  // What the guard is doing about it, in one sentence, and only when that
-  // sentence is true.
-  {
-    int gs = st_->eng->pingState();
-    const char* line = Tr("ping_st_idle", lang);
-    ImVec4 col = t.dim;
-    if (gs == 1) {
-      line = Tr("ping_st_clamp", lang);
-      col = t.accent2;
-    } else if (gs == 2) {
-      line = Tr("ping_st_line", lang);
-      col = t.danger;
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, col);
-    ImGui::TextWrapped("%s", line);
-    ImGui::PopStyleColor();
-  }
-  // graph
-  std::vector<float> h = st_->eng->pingHistory();
-  ImVec2 p = ImGui::GetCursorScreenPos();
-  ImVec2 sz(ImGui::GetContentRegionAvail().x, std::max(120.f * scale_, ImGui::GetContentRegionAvail().y - 8));
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(t.cardHi), 12 * scale_);
-  float mx = 50;
-  for (float v : h) mx = std::max(mx, v);
-  mx *= 1.15f;
-  float base = (float)st_->eng->pingBaseline();
-  float ty = p.y + sz.y - (base + th) / mx * (sz.y - 20 * scale_) - 10 * scale_;
-  dl->AddLine(ImVec2(p.x + 8, ty), ImVec2(p.x + sz.x - 8, ty), ImGui::ColorConvertFloat4ToU32(Mix(t.danger, t.cardHi, 0.4f)), 1.5f);
-  if (h.size() > 1) {
-    ImVec2 prev(0, 0);
-    bool havePrev = false;
-    for (size_t i = 0; i < h.size(); i++) {
-      if (h[i] < 0) { havePrev = false; continue; }
-      float x = p.x + 12 + (sz.x - 24) * ((float)i / 119.f);
-      float y = p.y + sz.y - h[i] / mx * (sz.y - 20 * scale_) - 10 * scale_;
-      if (havePrev) dl->AddLine(prev, ImVec2(x, y), ImGui::ColorConvertFloat4ToU32(t.accent), 2.5f * scale_);
-      prev = ImVec2(x, y);
-      havePrev = true;
-    }
-  }
-  ImGui::Dummy(sz);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("ping_chart_hint", lang));
+  ImGui::PopStyleColor();
+  CardEnd();
   if (changed) {
-    lk.lock();
+    std::lock_guard<std::mutex> lk(cfg.m);
     cfg.pingGuard = on;
     cfg.pingThreshold = th;
     cfg.pingTarget = target;

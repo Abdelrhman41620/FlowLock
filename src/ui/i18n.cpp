@@ -177,6 +177,8 @@ const Entry kEntries[] = {
     {"total", "Total", "الإجمالي"},
     {"show_all", "Show system and security apps", "إظهار تطبيقات النظام والحماية"},
     {"no_data", "Waiting for traffic...", "بانتظار حركة الشبكة..."},
+    {"last30", "Last 30 seconds", "آخر 30 ثانية"},
+    {"ping_chart_hint", "Dashed line: the level this line holds when it is fine. Dotted: the rise that wakes the guard.", "الخط المتقطع: المستوى اللي الخط بيثبت عليه وقت ما يكون كويس. المنقّط: الارتفاع اللي بيصحّي الحارس."},
     {"eng_err", "The network engine could not start", "تعذّر تشغيل محرك الشبكة"},
     {"about_tag", "Free network manager for gamers", "مدير شبكة مجاني للاعبين"},
     {"about_by", "by VYRON", "من VYRON"},
