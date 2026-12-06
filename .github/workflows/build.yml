@@ -90,6 +90,14 @@ jobs:
           Write-Host "TEST stats-selftest exit=$($p.ExitCode)"
           Get-Content (Join-Path $env:APPDATA "FlowLock\stats-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST stats $_" }
           if ($p.ExitCode -ne 0) { throw "history and connection log self-test failed" }
+      - name: Settings round-trip (priorities, quotas with a top-up, filter ports survive a save and reload)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--config-roundtrip" -PassThru -Wait -RedirectStandardOutput "$env:TEMP\cfgrt.txt"
+          Get-Content "$env:TEMP\cfgrt.txt" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST config $_" }
+          Write-Host "TEST config-roundtrip exit=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "settings did not survive a save and reload" }
       - name: Pipe framing self-test (split reads, two in one read, absurd length)
         shell: pwsh
         timeout-minutes: 2

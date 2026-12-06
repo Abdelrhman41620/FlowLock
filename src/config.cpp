@@ -79,6 +79,7 @@ void Config::load() {
         d.action = std::clamp(q.value("action", 0), 0, 2);
         d.throttleBps = (uint64_t)std::max(1, q.value("throttleKB", 64)) * 1024ull;
         d.enabled = q.value("enabled", true);
+        d.extraBytes = (uint64_t)std::max<long long>(0, q.value("extraMB", 0LL)) * 1024ull * 1024ull;
         quotas.push_back(d);
       }
     }
@@ -96,6 +97,7 @@ void Config::load() {
           }
         }
         r.remotePort = (uint16_t)std::clamp(c.value("port", 0), 0, 65535);
+        r.localPort = (uint16_t)std::clamp(c.value("localPort", 0), 0, 65535);
         r.proto = (uint8_t)std::clamp(c.value("proto", 0), 0, 17);
         r.downBps = (uint64_t)std::max(0, c.value("downKB", 0)) * 1024ull;
         r.upBps = (uint64_t)std::max(0, c.value("upKB", 0)) * 1024ull;
@@ -161,7 +163,8 @@ void Config::save() {
       for (auto& d : quotas)
         qa.push_back({{"id", d.id}, {"app", d.app}, {"limitMB", (long long)(d.limitBytes / (1024ull * 1024ull))},
                       {"dir", d.dir}, {"period", d.period}, {"resetDay", d.resetDay}, {"resetHour", d.resetHour},
-                      {"action", d.action}, {"throttleKB", (int)(d.throttleBps / 1024ull)}, {"enabled", d.enabled}});
+                      {"action", d.action}, {"throttleKB", (int)(d.throttleBps / 1024ull)}, {"enabled", d.enabled},
+                      {"extraMB", (long long)(d.extraBytes / (1024ull * 1024ull))}});
       j["quotas"] = qa;
     }
     {
