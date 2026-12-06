@@ -1453,6 +1453,16 @@ void UiRuntime::drawApps() {
   }
 }
 
+// A long exe name must never run under the Remove button, in either direction:
+// Arabic draws the row from the right and a name that does not fit used to be
+// clipped from its start, which read as a different program.
+static std::string FitName(const std::string& name, float maxW) {
+  if (ImGui::CalcTextSize(name.c_str()).x <= maxW) return name;
+  std::string out = name;
+  while (!out.empty() && ImGui::CalcTextSize((out + "...").c_str()).x > maxW) out.pop_back();
+  return out + "...";
+}
+
 void UiRuntime::drawGame() {
   Config& cfg = *st_->cfg;
   std::unique_lock<std::mutex> lk(cfg.m);
@@ -1641,17 +1651,7 @@ void UiRuntime::drawGame() {
     ImGui::PopID();
   }
 
-  // A long exe name must never run under the Remove button, in either direction:
-// Arabic draws the row from the right and a name that does not fit used to be
-// clipped from its start, which read as a different program.
-static std::string FitName(const std::string& name, float maxW) {
-  if (ImGui::CalcTextSize(name.c_str()).x <= maxW) return name;
-  std::string out = name;
-  while (!out.empty() && ImGui::CalcTextSize((out + "...").c_str()).x > maxW) out.pop_back();
-  return out + "...";
-}
-
-CardEnd();
+  CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##gmgames", cardW, t, scale_);
   Txt(Tr("allow_list", lang));
