@@ -572,13 +572,23 @@ void UiRuntime::drawApps() {
                        ImGuiTableFlags_PadOuterX;
   if (!ImGui::BeginTable("apps", 7, fl)) return;
   ImGui::TableSetupScrollFreeze(0, 1);
-  ImGui::TableSetupColumn(Tr("app", lang), ImGuiTableColumnFlags_WidthStretch, 2.2f);
-  ImGui::TableSetupColumn(Tr("down", lang), ImGuiTableColumnFlags_WidthStretch, 1.5f);
-  ImGui::TableSetupColumn(Tr("up", lang), ImGuiTableColumnFlags_WidthStretch, 1.5f);
-  ImGui::TableSetupColumn(Tr("limit_down", lang), ImGuiTableColumnFlags_WidthStretch, 1.4f);
-  ImGui::TableSetupColumn(Tr("limit_up", lang), ImGuiTableColumnFlags_WidthStretch, 1.4f);
-  ImGui::TableSetupColumn(Tr("block", lang), ImGuiTableColumnFlags_WidthFixed, 80 * scale_);
-  ImGui::TableSetupColumn(Tr("status", lang), ImGuiTableColumnFlags_WidthStretch, 1.1f);
+  // Column order follows the reading direction: in Arabic the app name sits on
+  // the right and the status on the left, so the table is mirrored, not just
+  // its labels.
+  struct ColDef { const char* key; ImGuiTableColumnFlags flags; float w; };
+  const ColDef defs[7] = {{"app", ImGuiTableColumnFlags_WidthStretch, 2.2f},
+                          {"down", ImGuiTableColumnFlags_WidthStretch, 1.5f},
+                          {"up", ImGuiTableColumnFlags_WidthStretch, 1.5f},
+                          {"limit_down", ImGuiTableColumnFlags_WidthStretch, 1.4f},
+                          {"limit_up", ImGuiTableColumnFlags_WidthStretch, 1.4f},
+                          {"block", ImGuiTableColumnFlags_WidthFixed, 80 * scale_},
+                          {"status", ImGuiTableColumnFlags_WidthStretch, 1.1f}};
+  const bool rtl = lang == 1;
+  auto colAt = [&](int i) { return rtl ? (6 - i) : i; };
+  for (int i = 0; i < 7; i++) {
+    const ColDef& d = defs[colAt(i)];
+    ImGui::TableSetupColumn(Tr(d.key, lang), d.flags, d.w);
+  }
   ImGui::TableHeadersRow();
   for (auto& r : rows_) {
     Rule rule;
@@ -596,49 +606,72 @@ void UiRuntime::drawApps() {
       continue;
     ImGui::PushID(r.name.c_str());
     ImGui::TableNextRow();
-    ImGui::TableNextColumn();
-    ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : t.text);
-    ImGui::TextUnformatted(r.name.c_str());
-    ImGui::PopStyleColor();
-    ImGui::TableNextColumn();
-    SpeedCell(r.downBps, mx, t);
-    ImGui::TableNextColumn();
-    SpeedCell(r.upBps, mx, t);
     bool changed = false;
-    if (essential) {
-      // Essential rows are read-only even in Show all: blocking one of these
-      // breaks Windows networking or the antivirus.
+    for (int i = 0; i < 7; i++) {
       ImGui::TableNextColumn();
-      ImGui::TableNextColumn();
-      ImGui::TableNextColumn();
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted("-");
-      ImGui::PopStyleColor();
-      ImGui::TableNextColumn();
-      ImGui::AlignTextToFramePadding();
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      ImGui::TextUnformatted(Tr("st_system", lang));
-      ImGui::PopStyleColor();
-      ImGui::PopID();
-      continue;
+      switch (colAt(i)) {
+        case 0:
+          ImGui::AlignTextToFramePadding();
+          ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : t.text);
+          ImGui::TextUnformatted(r.name.c_str());
+          ImGui::PopStyleColor();
+          break;
+        case 1: SpeedCell(r.downBps, mx, t); break;
+        case 2: SpeedCell(r.upBps, mx, t); break;
+        case 3:
+          // Essential rows are read-only even in Show all: blocking one of
+          // these breaks Windows networking or the antivirus.
+          if (!essential) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputInt("##d", &rule.downKB, 0, 0)) changed = true;
+          }
+          break;
+        case 4:
+          if (!essential) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputInt("##u", &rule.upKB, 0, 0)) changed = true;
+          }
+          break;
+        case 5:
+          if (essential) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+            ImGui::TextUnformatted("-");
+            ImGui::PopStyleColor();
+          } else if (Toggle("##b", &rule.block, t)) {
+            changed = true;
+          }
+          break;
+        default:
+          ImGui::AlignTextToFramePadding();
+          if (essential) {
+            ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+            ImGui::TextUnformatted(Tr("st_system", lang));
+            ImGui::PopStyleColor();
+          } else if (r.blocked) {
+            ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+            ImGui::TextUnformatted(Tr("st_blocked", lang));
+            ImGui::PopStyleColor();
+          } else if (r.throttled) {
+            ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
+            ImGui::TextUnformatted(Tr("st_throttled", lang));
+            ImGui::PopStyleColor();
+          } else if (r.isGame) {
+            ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+            ImGui::TextUnformatted(Tr("st_game", lang));
+            ImGui::PopStyleColor();
+          } else if (r.allowed && st_->eng->engaged()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, t.good);
+            ImGui::TextUnformatted(Tr("st_allowed", lang));
+            ImGui::PopStyleColor();
+          } else {
+            ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+            ImGui::TextUnformatted(Tr("st_ok", lang));
+            ImGui::PopStyleColor();
+          }
+          break;
+      }
     }
-    ImGui::TableNextColumn();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::InputInt("##d", &rule.downKB, 0, 0)) changed = true;
-    ImGui::TableNextColumn();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::InputInt("##u", &rule.upKB, 0, 0)) changed = true;
-    ImGui::TableNextColumn();
-    if (Toggle("##b", &rule.block, t)) changed = true;
-    ImGui::TableNextColumn();
-    ImGui::AlignTextToFramePadding();
-    if (r.blocked) { ImGui::PushStyleColor(ImGuiCol_Text, t.danger); ImGui::TextUnformatted(Tr("st_blocked", lang)); ImGui::PopStyleColor(); }
-    else if (r.throttled) { ImGui::PushStyleColor(ImGuiCol_Text, t.accent2); ImGui::TextUnformatted(Tr("st_throttled", lang)); ImGui::PopStyleColor(); }
-    else if (r.isGame) { ImGui::PushStyleColor(ImGuiCol_Text, t.accent); ImGui::TextUnformatted(Tr("st_game", lang)); ImGui::PopStyleColor(); }
-    else if (r.allowed && st_->eng->engaged()) { ImGui::PushStyleColor(ImGuiCol_Text, t.good); ImGui::TextUnformatted(Tr("st_allowed", lang)); ImGui::PopStyleColor(); }
-    else { ImGui::PushStyleColor(ImGuiCol_Text, t.dim); ImGui::TextUnformatted(Tr("st_ok", lang)); ImGui::PopStyleColor(); }
     if (changed) {
       rule.downKB = std::clamp(rule.downKB, 0, 10000000);
       rule.upKB = std::clamp(rule.upKB, 0, 10000000);
