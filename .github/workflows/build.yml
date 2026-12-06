@@ -1065,7 +1065,8 @@ jobs:
           Copy-Item "$env:WINDIR\System32\curl.exe" $lim -Force
           # A quota as well, so the Quotas card is shot with a real bar and the
           # log is shot with a quota-blocked verdict, not just a limited one.
-          '{"rules":{"fl-blocked.exe":{"downKB":0,"upKB":0,"block":true},"fl-limited.exe":{"downKB":300,"upKB":0,"block":false}},"quotas":[{"id":"q1","app":"fl-limited.exe","limitMB":2,"dir":0,"period":2,"resetDay":1,"resetHour":0,"action":2,"throttleKB":64,"enabled":true}]}' | Set-Content (Join-Path $dir "config.json")
+          # A saved filter rule too, so the rule row (handle, spec, two rates, two switches) is shot in both languages instead of only the empty state.
+          '{"rules":{"fl-blocked.exe":{"downKB":0,"upKB":0,"block":true},"fl-limited.exe":{"downKB":300,"upKB":0,"block":false}},"quotas":[{"id":"q1","app":"fl-limited.exe","limitMB":2,"dir":0,"period":2,"resetDay":1,"resetHour":0,"action":2,"throttleKB":64,"enabled":true}],"connRules":[{"app":"fl-limited.exe","remote":"162.150.140.220/32","port":443,"localPort":0,"proto":6,"downKB":50,"upKB":0,"block":false,"enabled":true}]}' | Set-Content (Join-Path $dir "config.json")
           $app = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 6
           $url = "https://speed.cloudflare.com/__down?bytes=3000000"
@@ -1077,7 +1078,7 @@ jobs:
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
           $shots = @(@("limits-prio",9,0,0,""),@("limits-quota",9,0,0," --limits=1"),@("limits-filters",9,0,0," --limits=2"),
-                     @("limits-quota-ar",9,0,1," --limits=1"),@("limits-filters-ar",9,0,1," --limits=2"),
+                     @("limits-prio-ar",9,0,1,""),@("limits-quota-ar",9,0,1," --limits=1"),@("limits-filters-ar",9,0,1," --limits=2"),
                      @("history",10,0,0,""),@("history-ar",10,0,1,""),@("history-light",10,1,0,""))
           foreach ($t in $shots) {
             $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3])$($t[4])" -PassThru

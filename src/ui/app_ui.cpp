@@ -139,6 +139,132 @@ void ItemRight(float w) {
   if (maxX - w > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - w);
 }
 
+// Two pieces of text on one line: the first at the reading start, the second
+// beside it and optionally smaller. In Arabic the first sits against the right
+// edge and the second to its left, and if the pair cannot fit the second drops
+// to its own line instead of running under the card edge, which is what a plain
+// SameLine produced ("fl-limited.exe 2 MB of 2 MB" came out as "2 0").
+// Returns the left edge of the pair so a caller can tell whether a control
+// cluster still has room beside it.
+float TxtPairCol(const char* first, const ImVec4& cFirst, const char* second, const ImVec4& cSecond,
+                 float gap, float secondScale) {
+  const float maxX = ImGui::GetWindowContentRegionMax().x;
+  const float minX = ImGui::GetWindowContentRegionMin().x;
+  const float wFirst = ImGui::CalcTextSize(first).x;
+  ImGui::SetWindowFontScale(secondScale);
+  const float wSecond = ImGui::CalcTextSize(second).x;
+  ImGui::SetWindowFontScale(1.0f);
+  if (!gRtl) {
+    const float start = ImGui::GetCursorPosX();
+    ImGui::PushStyleColor(ImGuiCol_Text, cFirst);
+    ImGui::TextUnformatted(first);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, gap);
+    ImGui::PushStyleColor(ImGuiCol_Text, cSecond);
+    ImGui::SetWindowFontScale(secondScale);
+    ImGui::TextUnformatted(second);
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
+    return start;
+  }
+  const float xFirst = maxX - wFirst;
+  const float xSecond = xFirst - gap - wSecond;
+  if (xSecond < minX) {
+    ImGui::SetCursorPosX(xFirst);
+    ImGui::PushStyleColor(ImGuiCol_Text, cFirst);
+    ImGui::TextUnformatted(first);
+    ImGui::PopStyleColor();
+    ImGui::SetCursorPosX(maxX - wSecond);
+    ImGui::PushStyleColor(ImGuiCol_Text, cSecond);
+    ImGui::SetWindowFontScale(secondScale);
+    ImGui::TextUnformatted(second);
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
+    return xFirst;
+  }
+  ImGui::SetCursorPosX(xSecond);
+  ImGui::PushStyleColor(ImGuiCol_Text, cSecond);
+  ImGui::SetWindowFontScale(secondScale);
+  ImGui::TextUnformatted(second);
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::PopStyleColor();
+  ImGui::SameLine(xFirst);
+  ImGui::PushStyleColor(ImGuiCol_Text, cFirst);
+  ImGui::TextUnformatted(first);
+  ImGui::PopStyleColor();
+  return xSecond;
+}
+
+// A row of measured items laid out in the reading direction: English packs them
+// from the left, Arabic from the right edge, so the row mirrors instead of
+// running off the card. w holds each item's width, gaps the space after it.
+float RowW(const float* w, const float* gaps, int n) {
+  float t = 0.f;
+  for (int k = 0; k < n; k++) t += w[k];
+  for (int k = 0; k < n - 1; k++) t += gaps[k];
+  return t;
+}
+float RowX(const float* w, const float* gaps, int n, int i, bool rtl, float startX, float maxX) {
+  if (!rtl) {
+    float x = startX;
+    for (int k = 0; k < i; k++) x += w[k] + gaps[k];
+    return x;
+  }
+  float x = maxX;
+  for (int k = 0; k < i && k < n; k++) x -= w[k] + gaps[k];
+  return x - w[i];
+}
+// A labelled button's width, so a mirrored row can be measured before it is drawn.
+float BtnW(const char* label) {
+  return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
+}
+
+// ImGui puts a window's scrollbar on the right whatever the language. In Arabic
+// the reading direction puts it on the left, so these two tabs scroll inside a
+// child with no bar of its own and the bar is drawn on the reading side, where
+// a card that continues is obvious instead of hidden behind the text.
+void ScrollBegin(const char* id, bool rtl, float scale) {
+  if (rtl) {
+    const ImGuiStyle& s = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(s.WindowPadding.x + 10 * scale, s.WindowPadding.y));
+    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleVar();
+  } else {
+    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_None);
+  }
+}
+void ScrollEnd(bool rtl, float scale) {
+  if (rtl) {
+    const float maxY = ImGui::GetScrollMaxY();
+    if (maxY > 1.0f) {
+      const ImVec2 wp = ImGui::GetWindowPos();
+      const float h = ImGui::GetWindowSize().y;
+      const float barW = 8 * scale;
+      const float inset = 2 * scale;
+      const float trackH = std::max(20.f, h - inset * 2);
+      const float viewH = h;
+      const float thumbH = std::max(28 * scale, trackH * (viewH / (viewH + maxY)));
+      const float span = std::max(1.f, trackH - thumbH);
+      ImGui::SetCursorScreenPos(ImVec2(wp.x + inset, wp.y + inset));
+      ImGui::InvisibleButton("##rtlbar", ImVec2(barW, trackH));
+      const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+      if (ImGui::IsItemActive()) {
+        const float my = ImGui::GetIO().MousePos.y - (wp.y + inset) - thumbH * 0.5f;
+        ImGui::SetScrollY(std::clamp(my / span, 0.f, 1.f) * maxY);
+      }
+      const float frac = std::clamp(ImGui::GetScrollY() / maxY, 0.f, 1.f);
+      const float y = wp.y + inset + span * frac;
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      const ImU32 col = ImGui::ColorConvertFloat4ToU32(
+          hot ? ImGui::GetStyleColorVec4(ImGuiCol_ScrollbarGrabActive)
+              : ImGui::GetStyleColorVec4(ImGuiCol_ScrollbarGrab));
+      dl->AddRectFilled(ImVec2(wp.x + inset, y), ImVec2(wp.x + inset + barW, y + thumbH), col, barW * 0.5f);
+    }
+  }
+  ImGui::EndChild();
+}
+
 // A button that is the first thing on its line goes to the reading start, so in
 // Arabic it sits at the right edge instead of the far left.
 bool ButtonStart(const char* label) {
@@ -438,14 +564,16 @@ void CardEnd() {
 // font atlas is built.
 ImFont* gMono = nullptr;
 
-void SpeedCell(double bps, double scaleMax, const Theme& t) {
+void SpeedCell(double bps, double scaleMax, const Theme& t, bool stale) {
   // The mock shows throughput as a mono number and nothing else; the row is
   // 32px tall, so the old inline bar had nowhere honest to sit. The number is
   // set flush to the reading end of its cell so a column of them stacks on the
   // decimal point instead of floating under a left-aligned header.
   (void)scaleMax;
-  std::string s = Rate(bps);
-  ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.dim, t.text, 0.25f));
+  // A frozen number must never read as a live one: with the service gone the
+  // cell is a dash, not the last rate that reached this window.
+  std::string s = stale ? std::string("-") : Rate(bps);
+  ImGui::PushStyleColor(ImGuiCol_Text, stale ? Mix(t.dim, t.card, 0.45f) : Mix(t.dim, t.text, 0.25f));
   ImFont* mono = gMono;
   if (mono) ImGui::PushFont(mono);
   ImGui::SetWindowFontScale(12.5f / 14.f);
@@ -856,9 +984,14 @@ void UiRuntime::drawTopBar() {
   else msg = Tr("protected", lang);
   // Command bar: state and the two live counters group at the reading start,
   // one quiet action sits at the far end. In Arabic the whole order flips.
+  // With the service gone these counters are the last thing it said. A frozen
+  // number must never read as a live one, so the pills show a dash instead.
+  const bool staleSvc = st_->eng->remote() && !st_->eng->connected();
   char db[48], ub[48];
-  std::snprintf(db, sizeof db, "%s  %s", Tr("down", lang), Rate(st_->eng->totalDownBps()).c_str());
-  std::snprintf(ub, sizeof ub, "%s  %s", Tr("up", lang), Rate(st_->eng->totalUpBps()).c_str());
+  std::snprintf(db, sizeof db, "%s  %s", Tr("down", lang),
+                staleSvc ? "-" : Rate(st_->eng->totalDownBps()).c_str());
+  std::snprintf(ub, sizeof ub, "%s  %s", Tr("up", lang),
+                staleSvc ? "-" : Rate(st_->eng->totalUpBps()).c_str());
   const float s = ImGui::GetFontSize() / 14.f;
   const float availW = ImGui::GetContentRegionAvail().x;
   const float padX = ImGui::GetStyle().WindowPadding.x;
@@ -1347,8 +1480,8 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           ImGui::SetWindowFontScale(1.0f);
           break;
         }
-        case 1: SpeedCell(r.downBps, mx, t); break;
-        case 2: SpeedCell(r.upBps, mx, t); break;
+        case 1: SpeedCell(r.downBps, mx, t, st_->eng->remote() && !st_->eng->connected()); break;
+        case 2: SpeedCell(r.upBps, mx, t, st_->eng->remote() && !st_->eng->connected()); break;
         case 3:
           // Essential rows are read-only even in Show all: blocking one of
           // these breaks Windows networking or the antivirus.
@@ -2163,36 +2296,75 @@ void UiRuntime::drawLimits() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
+  const bool rtl = lang == 1;
+  // The tab scrolls in its own child so the bar can sit on the reading side.
+  ScrollBegin("##limscroll", rtl, scale_);
   const float cardW = ImGui::GetContentRegionAvail().x;
 
   // Three pills: three surfaces on one page would squeeze each of them into a
   // column too narrow to hold a rule.
   static const char* kPills[3] = {"lim_prio", "lim_quota", "lim_filter"};
-  for (int i = 0; i < 3; i++) {
-    if (i) ImGui::SameLine(0, 8 * scale_);
-    const bool sel = limitsPill_ == i;
-    ImGui::PushStyleColor(ImGuiCol_Button, sel ? t.accent : Mix(t.cardHi, t.dim, 0.16f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, sel ? t.accent : Mix(t.cardHi, t.dim, 0.28f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.accent);
-    ImGui::PushStyleColor(ImGuiCol_Text, sel ? ImVec4(1, 1, 1, 1) : t.text);
-    if (ImGui::Button(Tr(kPills[i], lang), ImVec2(0, 34 * scale_))) limitsPill_ = i;
-    ImGui::PopStyleColor(4);
+  // The three surfaces sit at the reading start and in reading order, so in
+  // Arabic they start at the right edge with Priorities rightmost, the way the
+  // rail and the command bar already behave.
+  {
+    const float pw[3] = {BtnW(Tr(kPills[0], lang)), BtnW(Tr(kPills[1], lang)),
+                         BtnW(Tr(kPills[2], lang))};
+    const float pg[3] = {8 * scale_, 8 * scale_, 0.f};
+    const float pmaxX = ImGui::GetWindowContentRegionMax().x;
+    const float ptotal = RowW(pw, pg, 3);
+    const bool prtl = gRtl;
+    const float pstart = prtl ? pmaxX - ptotal : ImGui::GetCursorPosX();
+    for (int k = 0; k < 3; k++) {
+      const int i = prtl ? 2 - k : k;
+      const float x = RowX(pw, pg, 3, i, prtl, pstart, pmaxX);
+      if (k == 0) ImGui::SetCursorPosX(x); else ImGui::SameLine(x);
+      const bool sel = limitsPill_ == i;
+      ImGui::PushStyleColor(ImGuiCol_Button, sel ? t.accent : Mix(t.cardHi, t.dim, 0.16f));
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, sel ? t.accent : Mix(t.cardHi, t.dim, 0.28f));
+      ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.accent);
+      ImGui::PushStyleColor(ImGuiCol_Text, sel ? ImVec4(1, 1, 1, 1) : t.text);
+      if (ImGui::Button(Tr(kPills[i], lang), ImVec2(0, 34 * scale_))) limitsPill_ = i;
+      ImGui::PopStyleColor(4);
+    }
   }
   ImGui::Dummy(ImVec2(0, 10 * scale_));
 
   if (limitsPill_ == 0) {
     CardBeginAuto("##prio", cardW, t, scale_);
     CardTitle(Tr("lim_prio", lang), nullptr, t, scale_);
-    if (ImGui::Button(Tr("lim_measure", lang))) eng->measureLineNow();
-    ImGui::SameLine(0, 10 * scale_);
     // The capacity belongs to the caption, not floating at the far edge: the
     // sentence has to carry its own number or it reads as a stray phrase.
     char line[128];
     std::snprintf(line, sizeof line, "%s: %.0f / %.0f KB/s", Tr("lim_line", lang), eng->lineDownBps() / 1024.0,
                   eng->lineUpBps() / 1024.0);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    Txt(line);
-    ImGui::PopStyleColor();
+    if (!gRtl) {
+      if (ImGui::Button(Tr("lim_measure", lang))) eng->measureLineNow();
+      ImGui::SameLine(0, 10 * scale_);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      Txt(line);
+      ImGui::PopStyleColor();
+    } else {
+      // Mirrored: the caption against the right edge, the button to its left.
+      const float maxX = ImGui::GetWindowContentRegionMax().x;
+      const float minX = ImGui::GetWindowContentRegionMin().x;
+      const float xTxt = maxX - ImGui::CalcTextSize(line).x;
+      const float xBtn = xTxt - 10 * scale_ - BtnW(Tr("lim_measure", lang));
+      if (xBtn > minX) {
+        ImGui::SetCursorPosX(xTxt);
+        ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+        ImGui::TextUnformatted(line);
+        ImGui::PopStyleColor();
+        ImGui::SameLine(xBtn);
+        if (ImGui::Button(Tr("lim_measure", lang))) eng->measureLineNow();
+      } else {
+        if (ImGui::Button(Tr("lim_measure", lang))) eng->measureLineNow();
+        ImGui::SameLine(0, 10 * scale_);
+        ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+        ImGui::TextUnformatted(line);
+        ImGui::PopStyleColor();
+      }
+    }
     RowSep(scale_);
     auto rows = eng->snapshot();
     std::sort(rows.begin(), rows.end(),
@@ -2212,16 +2384,20 @@ void UiRuntime::drawLimits() {
       }
       if (shown++) RowSep(scale_);
       ImGui::PushID(r.name.c_str());
-      Txt(r.name.c_str());
-      ImGui::SameLine(0, 10 * scale_);
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      ImGui::SetWindowFontScale(12.f / 14.f);
-      ImGui::TextUnformatted(Rate(r.downBps + r.upBps).c_str());
-      ImGui::SetWindowFontScale(1.0f);
-      ImGui::PopStyleColor();
+      // A frozen number must never read as a live one: with the service gone
+      // this is a dash, not the last rate it managed to send.
+      const std::string rateTxt =
+          (eng->remote() && !eng->connected()) ? std::string("-") : Rate(r.downBps + r.upBps);
       const float cw = 4 * 74 * scale_ + 12 * scale_;
       const float maxX = ImGui::GetWindowContentRegionMax().x;
-      if (maxX - cw > ImGui::GetCursorPosX() + 8) ImGui::SameLine(maxX - cw);
+      const float minX = ImGui::GetWindowContentRegionMin().x;
+      // The four level pills sit at the reading end of the row, which is the
+      // left edge in Arabic; the name and its rate stay against the right one.
+      const float pairLeft =
+          TxtPairCol(r.name.c_str(), t.text, rateTxt.c_str(), t.dim, 10 * scale_, 12.f / 14.f);
+      const bool room = gRtl ? (minX + cw + 8 * scale_ <= pairLeft)
+                             : (maxX - cw > ImGui::GetCursorPosX() + 8);
+      if (room) ImGui::SameLine(gRtl ? minX : maxX - cw);
       if (Seg4("lv", &lvl, t, scale_, labels)) {
         std::lock_guard<std::mutex> lk(cfg.m);
         cfg.prioOn = true;
@@ -2264,61 +2440,139 @@ void UiRuntime::drawLimits() {
         if (s.id == d.id) st = s;
       RowSep(scale_);
       ImGui::PushID((int)i);
-      Txt(d.app == "*" ? Tr("q_machine", lang) : d.app.c_str());
-      ImGui::SameLine(0, 10 * scale_);
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      ImGui::SetWindowFontScale(12.f / 14.f);
-      std::string ut = BytesText(st.used) + " " + Tr("q_of", lang) + " " + BytesText(st.limit);
-      ImGui::TextUnformatted(ut.c_str());
-      ImGui::SetWindowFontScale(1.0f);
-      ImGui::PopStyleColor();
+      // Name and usage on one line, mirrored in Arabic and never run past the
+      // card edge: it has to read whole in both directions.
+      const std::string ut = BytesText(st.used) + " " + Tr("q_of", lang) + " " + BytesText(st.limit);
+      TxtPairCol(d.app == "*" ? Tr("q_machine", lang) : d.app.c_str(), t.text, ut.c_str(), t.dim,
+                 10 * scale_, 12.f / 14.f);
       QuotaBar((double)st.used, (double)st.limit, t, ImGui::GetContentRegionAvail().x, 6 * scale_);
+      // The controls mirror with the reading direction, and the amount carries
+      // its unit: a bare "0" beside a "Top up" button is a field he has to guess.
+      const char* unit = Tr("q_mb", lang);
+      ImGui::SetWindowFontScale(12.f / 14.f);
+      const float wUnit = ImGui::CalcTextSize(unit).x;
+      ImGui::SetWindowFontScale(1.0f);
+      const float qw[5] = {140 * scale_, 90 * scale_, wUnit, BtnW(Tr("q_topup", lang)),
+                           BtnW(Tr("q_reset", lang))};
+      const float qg[5] = {8 * scale_, 4 * scale_, 6 * scale_, 6 * scale_, 0.f};
+      const float qmaxX = ImGui::GetWindowContentRegionMax().x;
+      const float qminX = ImGui::GetWindowContentRegionMin().x;
+      const float qtotal = RowW(qw, qg, 5);
+      const bool qfit = qtotal <= (qmaxX - qminX) + 0.5f;
+      const bool qrtl = gRtl && qfit;
+      const float qstart = qrtl ? qmaxX - qtotal : ImGui::GetCursorPosX();
       int action = d.action;
-      ImGui::SetNextItemWidth(140 * scale_);
-      if (ImGui::Combo("##act", &action, acts, 3)) {
-        std::lock_guard<std::mutex> lk(cfg.m);
-        for (auto& q : cfg.quotas)
-          if (q.id == d.id) q.action = action;
-        cfg.dirty = true;
-      }
-      ImGui::SameLine(0, 8 * scale_);
       int mb = 0;
-      ImGui::SetNextItemWidth(90 * scale_);
-      ImGui::InputInt("##top", &mb, 0, 0);
-      ImGui::SameLine(0, 6 * scale_);
-      if (ImGui::Button(Tr("q_topup", lang)) && mb > 0) {
-        std::lock_guard<std::mutex> lk(cfg.m);
-        for (auto& q : cfg.quotas)
-          if (q.id == d.id) q.extraBytes += (uint64_t)mb * 1024ull * 1024ull;
-        cfg.dirty = true;
+      bool started = false;
+      auto place = [&](float x) {
+        if (!started) { ImGui::SetCursorPosX(x); started = true; }
+        else ImGui::SameLine(x);
+      };
+      // The amount has to be read before the button that spends it: in Arabic
+      // the button is drawn first, so the field is submitted before the row.
+      if (qrtl) {
+        place(RowX(qw, qg, 5, 1, qrtl, qstart, qmaxX));
+        ImGui::SetNextItemWidth(90 * scale_);
+        ImGui::InputInt("##top", &mb, 0, 0);
       }
-      ImGui::SameLine(0, 6 * scale_);
-      if (ImGui::Button(Tr("q_reset", lang))) eng->resetQuota(d.id);
+      for (int k = 0; k < 5; k++) {
+        const int idx = qrtl ? 4 - k : k;
+        if (qrtl && idx == 1) continue;
+        const float x = RowX(qw, qg, 5, idx, qrtl, qstart, qmaxX);
+        place(x);
+        switch (idx) {
+          case 0:
+            ImGui::SetNextItemWidth(140 * scale_);
+            if (ImGui::Combo("##act", &action, acts, 3)) {
+              std::lock_guard<std::mutex> lk(cfg.m);
+              for (auto& q : cfg.quotas)
+                if (q.id == d.id) q.action = action;
+              cfg.dirty = true;
+            }
+            break;
+          case 1:
+            ImGui::SetNextItemWidth(90 * scale_);
+            ImGui::InputInt("##top", &mb, 0, 0);
+            break;
+          case 2:
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+            ImGui::SetWindowFontScale(12.f / 14.f);
+            ImGui::TextUnformatted(unit);
+            ImGui::SetWindowFontScale(1.0f);
+            ImGui::PopStyleColor();
+            break;
+          case 3:
+            if (ImGui::Button(Tr("q_topup", lang)) && mb > 0) {
+              std::lock_guard<std::mutex> lk(cfg.m);
+              for (auto& q : cfg.quotas)
+                if (q.id == d.id) q.extraBytes += (uint64_t)mb * 1024ull * 1024ull;
+              cfg.dirty = true;
+            }
+            break;
+          default:
+            if (ImGui::Button(Tr("q_reset", lang))) eng->resetQuota(d.id);
+            break;
+        }
+      }
       ImGui::PopID();
     }
     RowSep(scale_);
-    ImGui::SetNextItemWidth(220 * scale_);
-    ImGui::InputTextWithHint("##nqapp", Tr("q_new_app", lang), nqApp_, sizeof nqApp_);
-    ImGui::SameLine(0, 8 * scale_);
-    ImGui::SetNextItemWidth(110 * scale_);
-    ImGui::InputInt("##nqmb", &nqMB_, 0, 0);
-    ImGui::SameLine(0, 8 * scale_);
-    ImGui::SetNextItemWidth(140 * scale_);
-    ImGui::Combo("##nqact", &nqAction_, acts, 3);
-    ImGui::SameLine(0, 8 * scale_);
-    if (ImGui::Button(Tr("q_add", lang)) && nqApp_[0] && nqMB_ > 0) {
-      quota::Def d;
-      d.app = nqApp_[0] == '*' ? std::string("*") : LowerName(nqApp_);
-      d.limitBytes = (uint64_t)nqMB_ * 1024ull * 1024ull;
-      d.period = quota::Monthly;
-      d.resetDay = 1;
-      d.action = nqAction_;
-      d.throttleBps = 64ull * 1024;
-      d.id = "q" + d.app + std::to_string((long long)(ImGui::GetTime() * 1000.0));
-      std::lock_guard<std::mutex> lk(cfg.m);
-      cfg.quotas.push_back(d);
-      cfg.dirty = true;
-      nqApp_[0] = 0;
+    // Same mirroring as the row above, and the amount says its unit.
+    const char* aunit = Tr("q_mb", lang);
+    ImGui::SetWindowFontScale(12.f / 14.f);
+    const float awUnit = ImGui::CalcTextSize(aunit).x;
+    ImGui::SetWindowFontScale(1.0f);
+    const float aw[5] = {220 * scale_, 110 * scale_, awUnit, 140 * scale_, BtnW(Tr("q_add", lang))};
+    const float ag[5] = {8 * scale_, 8 * scale_, 4 * scale_, 8 * scale_, 0.f};
+    const float amaxX = ImGui::GetWindowContentRegionMax().x;
+    const float aminX = ImGui::GetWindowContentRegionMin().x;
+    const float atotal = RowW(aw, ag, 5);
+    const bool afit = atotal <= (amaxX - aminX) + 0.5f;
+    const bool artl = gRtl && afit;
+    const float astart = artl ? amaxX - atotal : ImGui::GetCursorPosX();
+    for (int k = 0; k < 5; k++) {
+      const int idx = artl ? 4 - k : k;
+      const float x = RowX(aw, ag, 5, idx, artl, astart, amaxX);
+      if (k == 0) ImGui::SetCursorPosX(x); else ImGui::SameLine(x);
+      switch (idx) {
+        case 0:
+          ImGui::SetNextItemWidth(220 * scale_);
+          ImGui::InputTextWithHint("##nqapp", Tr("q_new_app", lang), nqApp_, sizeof nqApp_);
+          break;
+        case 1:
+          ImGui::SetNextItemWidth(110 * scale_);
+          ImGui::InputInt("##nqmb", &nqMB_, 0, 0);
+          break;
+        case 2:
+          ImGui::AlignTextToFramePadding();
+          ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+          ImGui::SetWindowFontScale(12.f / 14.f);
+          ImGui::TextUnformatted(aunit);
+          ImGui::SetWindowFontScale(1.0f);
+          ImGui::PopStyleColor();
+          break;
+        case 3:
+          ImGui::SetNextItemWidth(140 * scale_);
+          ImGui::Combo("##nqact", &nqAction_, acts, 3);
+          break;
+        default:
+          if (ImGui::Button(Tr("q_add", lang)) && nqApp_[0] && nqMB_ > 0) {
+            quota::Def d;
+            d.app = nqApp_[0] == '*' ? std::string("*") : LowerName(nqApp_);
+            d.limitBytes = (uint64_t)nqMB_ * 1024ull * 1024ull;
+            d.period = quota::Monthly;
+            d.resetDay = 1;
+            d.action = nqAction_;
+            d.throttleBps = 64ull * 1024;
+            d.id = "q" + d.app + std::to_string((long long)(ImGui::GetTime() * 1000.0));
+            std::lock_guard<std::mutex> lk(cfg.m);
+            cfg.quotas.push_back(d);
+            cfg.dirty = true;
+            nqApp_[0] = 0;
+          }
+          break;
+      }
     }
     CardEnd();
   } else {
@@ -2343,25 +2597,10 @@ void UiRuntime::drawLimits() {
       connlimit::Rule r = rules[i];
       RowSep(scale_);
       ImGui::PushID((int)i);
-      ImGui::Button("::", ImVec2(28 * scale_, ImGui::GetFrameHeight() * 0.86f));
-      if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-        int from = (int)i;
-        ImGui::SetDragDropPayload("FLRULE", &from, sizeof from);
-        ImGui::TextUnformatted(r.app.empty() ? Tr("f_any", lang) : r.app.c_str());
-        ImGui::EndDragDropSource();
-      }
-      if (ImGui::BeginDragDropTarget()) {
-        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("FLRULE")) {
-          moveFrom = *(const int*)pl->Data;
-          moveTo = (int)i;
-        }
-        ImGui::EndDragDropTarget();
-      }
-      ImGui::SameLine(0, 8 * scale_);
-      Txt(r.app.empty() ? Tr("f_any", lang) : r.app.c_str());
-      ImGui::SameLine(0, 10 * scale_);
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      ImGui::SetWindowFontScale(12.f / 14.f);
+      // One rule, laid out in the reading direction: the handle that reorders it
+      // sits at the reading start, the two rates carry their unit, and the two
+      // switches and the delete sit at the reading end.
+      const char* nameTxt = r.app.empty() ? Tr("f_any", lang) : r.app.c_str();
       char spec[128];
       if (r.prefixBits) {
         std::snprintf(spec, sizeof spec, "%s/%d  %u  %u  %s", connlimit::ToText(r.remoteV4).c_str(), (int)r.prefixBits,
@@ -2370,24 +2609,84 @@ void UiRuntime::drawLimits() {
         std::snprintf(spec, sizeof spec, "%s  %u  %u  %s", Tr("f_any", lang), (unsigned)r.remotePort,
                       (unsigned)r.localPort, r.proto == 6 ? "TCP" : r.proto == 17 ? "UDP" : Tr("f_any", lang));
       }
-      ImGui::TextUnformatted(spec);
+      const float tw = ImGui::GetFrameHeight() * 0.78f * 1.85f;
+      const float wName = ImGui::CalcTextSize(nameTxt).x;
+      ImGui::SetWindowFontScale(12.f / 14.f);
+      const float wSpec = ImGui::CalcTextSize(spec).x;
+      const float wKB = ImGui::CalcTextSize("KB/s").x;
       ImGui::SetWindowFontScale(1.0f);
-      ImGui::PopStyleColor();
-      ImGui::SameLine(0, 10 * scale_);
+      const float rw[9] = {28 * scale_, wName, wSpec, 70 * scale_, wKB, 70 * scale_, tw, tw, 24 * scale_};
+      const float rg[9] = {8 * scale_, 10 * scale_, 10 * scale_, 4 * scale_, 4 * scale_, 6 * scale_,
+                           6 * scale_, 6 * scale_, 0.f};
+      const float rmaxX = ImGui::GetWindowContentRegionMax().x;
+      const float rminX = ImGui::GetWindowContentRegionMin().x;
+      const float rtotal = RowW(rw, rg, 9);
+      const bool rfit = rtotal <= (rmaxX - rminX) + 0.5f;
+      const bool rrtl = gRtl && rfit;
+      const float rstart = rrtl ? rmaxX - rtotal : ImGui::GetCursorPosX();
       int dk = (int)(r.downBps / 1024ull), uk = (int)(r.upBps / 1024ull);
       bool ch = false;
-      ImGui::SetNextItemWidth(70 * scale_);
-      if (ImGui::InputInt("##fd", &dk, 0, 0)) ch = true;
-      ImGui::SameLine(0, 4 * scale_);
-      ImGui::SetNextItemWidth(70 * scale_);
-      if (ImGui::InputInt("##fu", &uk, 0, 0)) ch = true;
-      ImGui::SameLine(0, 6 * scale_);
-      bool blk = r.block, en = r.enabled;
-      if (Toggle("##fb", &blk, t)) ch = true;
-      ImGui::SameLine(0, 6 * scale_);
-      if (Toggle("##fe", &en, t)) ch = true;
-      ImGui::SameLine(0, 6 * scale_);
-      bool del = ImGui::Button("x", ImVec2(24 * scale_, ImGui::GetFrameHeight() * 0.86f));
+      bool blk = r.block, en = r.enabled, del = false;
+      for (int k = 0; k < 9; k++) {
+        const int idx = rrtl ? 8 - k : k;
+        const float x = RowX(rw, rg, 9, idx, rrtl, rstart, rmaxX);
+        if (k == 0) ImGui::SetCursorPosX(x); else ImGui::SameLine(x);
+        switch (idx) {
+          case 0:
+            ImGui::Button("::", ImVec2(28 * scale_, ImGui::GetFrameHeight() * 0.86f));
+            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
+              int from = (int)i;
+              ImGui::SetDragDropPayload("FLRULE", &from, sizeof from);
+              ImGui::TextUnformatted(nameTxt);
+              ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginDragDropTarget()) {
+              if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("FLRULE")) {
+                moveFrom = *(const int*)pl->Data;
+                moveTo = (int)i;
+              }
+              ImGui::EndDragDropTarget();
+            }
+            break;
+          case 1:
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(nameTxt);
+            break;
+          case 2:
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+            ImGui::SetWindowFontScale(12.f / 14.f);
+            ImGui::TextUnformatted(spec);
+            ImGui::SetWindowFontScale(1.0f);
+            ImGui::PopStyleColor();
+            break;
+          case 3:
+            ImGui::SetNextItemWidth(70 * scale_);
+            if (ImGui::InputInt("##fd", &dk, 0, 0)) ch = true;
+            break;
+          case 4:
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+            ImGui::SetWindowFontScale(12.f / 14.f);
+            ImGui::TextUnformatted("KB/s");
+            ImGui::SetWindowFontScale(1.0f);
+            ImGui::PopStyleColor();
+            break;
+          case 5:
+            ImGui::SetNextItemWidth(70 * scale_);
+            if (ImGui::InputInt("##fu", &uk, 0, 0)) ch = true;
+            break;
+          case 6:
+            if (Toggle("##fb", &blk, t)) ch = true;
+            break;
+          case 7:
+            if (Toggle("##fe", &en, t)) ch = true;
+            break;
+          default:
+            if (ImGui::Button("x", ImVec2(24 * scale_, ImGui::GetFrameHeight() * 0.86f))) del = true;
+            break;
+        }
+      }
       if (ch) {
         std::lock_guard<std::mutex> lk(cfg.m);
         if (i < cfg.connRules.size()) {
@@ -2416,54 +2715,98 @@ void UiRuntime::drawLimits() {
     TxtWrap(Tr("f_fields", lang));
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleColor();
-    // One row, one reading order: the five fields that describe the connection,
-    // then its two limits, then the block switch, then Add.
-    ImGui::SetNextItemWidth(118 * scale_);
-    ImGui::InputTextWithHint("##nrapp", Tr("f_app", lang), nrApp_, sizeof nrApp_);
-    ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(118 * scale_);
-    ImGui::InputTextWithHint("##nraddr", "1.2.3.0/24", nrAddr_, sizeof nrAddr_);
-    ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(52 * scale_);
-    ImGui::InputInt("##nrport", &nrPort_, 0, 0);
-    ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(52 * scale_);
-    ImGui::InputInt("##nrlocal", &nrLocal_, 0, 0);
-    ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(46 * scale_);
-    ImGui::InputInt("##nrproto", &nrProto_, 0, 0);
-    ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(52 * scale_);
-    ImGui::InputInt("##nrdown", &nrDown_, 0, 0);
-    ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(52 * scale_);
-    ImGui::InputInt("##nrup", &nrUp_, 0, 0);
-    ImGui::SameLine(0, 8 * scale_);
-    Toggle("##nrblk", &nrBlock_, t);
-    ImGui::SameLine(0, 8 * scale_);
-    if (ImGui::Button(Tr("f_add", lang))) {
-      connlimit::Rule r;
-      r.app = LowerName(nrApp_);
-      uint32_t a = 0;
-      uint8_t bits = 0;
-      if (nrAddr_[0] && connlimit::ParseCidr(nrAddr_, a, bits)) {
-        r.remoteV4 = a;
-        r.prefixBits = bits;
+    // One row, one reading order, and a caption over every field: a bare 0 in a
+    // box says nothing about which of the five numbers it is. The row mirrors
+    // with the language, captions included.
+    static const char* const kCap[8] = {"f_app", "f_addr", "f_c_port", "f_c_local",
+                                        "f_c_proto", "f_c_down", "f_c_up", "f_block"};
+    const float fw[9] = {110 * scale_, 110 * scale_, 50 * scale_, 50 * scale_, 52 * scale_,
+                         50 * scale_, 50 * scale_, ImGui::GetFrameHeight() * 0.78f * 1.85f,
+                         BtnW(Tr("f_add", lang))};
+    const float fg[9] = {6 * scale_, 6 * scale_, 6 * scale_, 6 * scale_, 6 * scale_,
+                         6 * scale_, 6 * scale_, 8 * scale_, 0.f};
+    const float fmaxX = ImGui::GetWindowContentRegionMax().x;
+    const float fminX = ImGui::GetWindowContentRegionMin().x;
+    const float ftotal = RowW(fw, fg, 9);
+    const bool ffit = ftotal <= (fmaxX - fminX) + 0.5f;
+    const bool frtl = gRtl && ffit;
+    const float fstart = frtl ? fmaxX - ftotal : ImGui::GetCursorPosX();
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::SetWindowFontScale(11.f / 14.f);
+    for (int k = 0; k < 8; k++) {
+      const int idx = frtl ? 7 - k : k;
+      const char* cap = Tr(kCap[idx], lang);
+      const float cw2 = ImGui::CalcTextSize(cap).x;
+      float x = RowX(fw, fg, 9, idx, frtl, fstart, fmaxX);
+      if (frtl) x += fw[idx] - cw2;
+      if (k == 0) ImGui::SetCursorPosX(x); else ImGui::SameLine(x);
+      ImGui::TextUnformatted(cap);
+    }
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
+    for (int k = 0; k < 9; k++) {
+      const int idx = frtl ? 8 - k : k;
+      const float x = RowX(fw, fg, 9, idx, frtl, fstart, fmaxX);
+      if (k == 0) ImGui::SetCursorPosX(x); else ImGui::SameLine(x);
+      switch (idx) {
+        case 0:
+          ImGui::SetNextItemWidth(110 * scale_);
+          ImGui::InputTextWithHint("##nrapp", Tr("f_app", lang), nrApp_, sizeof nrApp_);
+          break;
+        case 1:
+          ImGui::SetNextItemWidth(110 * scale_);
+          ImGui::InputTextWithHint("##nraddr", "1.2.3.0/24", nrAddr_, sizeof nrAddr_);
+          break;
+        case 2:
+          ImGui::SetNextItemWidth(50 * scale_);
+          ImGui::InputInt("##nrport", &nrPort_, 0, 0);
+          break;
+        case 3:
+          ImGui::SetNextItemWidth(50 * scale_);
+          ImGui::InputInt("##nrlocal", &nrLocal_, 0, 0);
+          break;
+        case 4:
+          ImGui::SetNextItemWidth(52 * scale_);
+          ImGui::InputInt("##nrproto", &nrProto_, 0, 0);
+          break;
+        case 5:
+          ImGui::SetNextItemWidth(50 * scale_);
+          ImGui::InputInt("##nrdown", &nrDown_, 0, 0);
+          break;
+        case 6:
+          ImGui::SetNextItemWidth(50 * scale_);
+          ImGui::InputInt("##nrup", &nrUp_, 0, 0);
+          break;
+        case 7:
+          Toggle("##nrblk", &nrBlock_, t);
+          break;
+        default:
+          if (ImGui::Button(Tr("f_add", lang))) {
+            connlimit::Rule r;
+            r.app = LowerName(nrApp_);
+            uint32_t a = 0;
+            uint8_t bits = 0;
+            if (nrAddr_[0] && connlimit::ParseCidr(nrAddr_, a, bits)) {
+              r.remoteV4 = a;
+              r.prefixBits = bits;
+            }
+            r.remotePort = (uint16_t)std::clamp(nrPort_, 0, 65535);
+            r.localPort = (uint16_t)std::clamp(nrLocal_, 0, 65535);
+            r.proto = (uint8_t)std::clamp(nrProto_, 0, 17);
+            r.downBps = (uint64_t)std::max(0, nrDown_) * 1024ull;
+            r.upBps = (uint64_t)std::max(0, nrUp_) * 1024ull;
+            r.block = nrBlock_;
+            r.enabled = true;
+            std::lock_guard<std::mutex> lk(cfg.m);
+            // New rules go to the top: a broad rule above a new narrow one would
+            // silently swallow it, and that is exactly what reads as broken.
+            cfg.connRules.insert(cfg.connRules.begin(), r);
+            cfg.dirty = true;
+            nrApp_[0] = 0;
+            nrAddr_[0] = 0;
+          }
+          break;
       }
-      r.remotePort = (uint16_t)std::clamp(nrPort_, 0, 65535);
-      r.localPort = (uint16_t)std::clamp(nrLocal_, 0, 65535);
-      r.proto = (uint8_t)std::clamp(nrProto_, 0, 17);
-      r.downBps = (uint64_t)std::max(0, nrDown_) * 1024ull;
-      r.upBps = (uint64_t)std::max(0, nrUp_) * 1024ull;
-      r.block = nrBlock_;
-      r.enabled = true;
-      std::lock_guard<std::mutex> lk(cfg.m);
-      // New rules go to the top: a broad rule above a new narrow one would
-      // silently swallow it, and that is exactly what reads as broken.
-      cfg.connRules.insert(cfg.connRules.begin(), r);
-      cfg.dirty = true;
-      nrApp_[0] = 0;
-      nrAddr_[0] = 0;
     }
     RowSep(scale_);
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
@@ -2471,6 +2814,7 @@ void UiRuntime::drawLimits() {
     ImGui::PopStyleColor();
     CardEnd();
   }
+  ScrollEnd(rtl, scale_);
 }
 // --------------------------------------------------------------- History tab
 namespace {
@@ -2518,6 +2862,9 @@ void UiRuntime::drawHistory() {
   }
   const Theme& t = GetTheme(theme);
   const double now = ImGui::GetTime();
+  const bool rtl = lang == 1;
+  // The tab scrolls in its own child so the bar can sit on the reading side.
+  ScrollBegin("##histscroll", rtl, scale_);
   const float cardW = ImGui::GetContentRegionAvail().x;
 
   // ---- Long-term stats: one bar per day, and the days under it as a table.
@@ -2547,6 +2894,10 @@ void UiRuntime::drawHistory() {
   } else {
     std::string cur = histApps_[(size_t)histApp_];
     ImGui::SetNextItemWidth(240 * scale_);
+    // In Arabic the picker sits at the reading start with its button to the left.
+    const bool hRoom = gRtl && (ImGui::GetWindowContentRegionMax().x - 240 * scale_ >
+                                ImGui::GetWindowContentRegionMin().x);
+    if (hRoom) ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - 240 * scale_);
     if (ImGui::BeginCombo("##happ", cur.c_str())) {
       for (size_t i = 0; i < histApps_.size(); i++) {
         if (ImGui::Selectable(histApps_[i].c_str(), (int)i == histApp_)) {
@@ -2556,7 +2907,14 @@ void UiRuntime::drawHistory() {
       }
       ImGui::EndCombo();
     }
-    ImGui::SameLine(0, 10 * scale_);
+    if (hRoom) {
+      const float xBtn = ImGui::GetWindowContentRegionMax().x - 240 * scale_ - 10 * scale_ -
+                         BtnW(Tr("h_export", lang));
+      if (xBtn > ImGui::GetWindowContentRegionMin().x) ImGui::SameLine(xBtn);
+      else ImGui::SameLine(0, 10 * scale_);
+    } else {
+      ImGui::SameLine(0, 10 * scale_);
+    }
     if (ImGui::Button(Tr("h_export", lang))) {
       // The facade writes both files: locally when the window owns the engine,
       // through the service when the service does, since the window cannot read
@@ -2608,23 +2966,31 @@ void UiRuntime::drawHistory() {
     }
     RowSep(scale_);
     const float maxX = ImGui::GetWindowContentRegionMax().x;
+    // Three columns that mirror with the reading direction: the day is the
+    // first column, so in Arabic it sits against the right edge and the two
+    // totals step left from it, each against the same edge as its header.
+    const float colDay = gRtl ? maxX : 0.f;
+    const float colDown = gRtl ? maxX * 0.55f : maxX * 0.45f;
+    const float colUp = gRtl ? maxX * 0.38f : maxX * 0.62f;
+    auto cellAt = [&](const char* txt, float anchor, bool first) {
+      const float w = ImGui::CalcTextSize(txt).x;
+      const float x = gRtl ? anchor - w : anchor;
+      if (first) ImGui::SetCursorPosX(x); else ImGui::SameLine(x);
+      ImGui::TextUnformatted(txt);
+    };
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::SetWindowFontScale(12.f / 14.f);
-    ImGui::TextUnformatted(Tr("h_date", lang));
-    ImGui::SameLine(maxX * 0.45f);
-    ImGui::TextUnformatted(Tr("h_down", lang));
-    ImGui::SameLine(maxX * 0.62f);
-    ImGui::TextUnformatted(Tr("h_up", lang));
+    cellAt(Tr("h_date", lang), colDay, true);
+    cellAt(Tr("h_down", lang), colDown, false);
+    cellAt(Tr("h_up", lang), colUp, false);
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleColor();
     for (size_t i = histDays_.size(); i > 0; i--) {
       const stats::Day& d = histDays_[i - 1];
       RowSep(scale_);
-      Txt(stats::DayText(d.day).c_str());
-      ImGui::SameLine(maxX * 0.45f);
-      Txt(BytesText(d.down).c_str());
-      ImGui::SameLine(maxX * 0.62f);
-      Txt(BytesText(d.up).c_str());
+      cellAt(stats::DayText(d.day).c_str(), colDay, true);
+      cellAt(BytesText(d.down).c_str(), colDown, false);
+      cellAt(BytesText(d.up).c_str(), colUp, false);
     }
   }
   CardEnd();
@@ -2645,8 +3011,18 @@ void UiRuntime::drawHistory() {
   const char* fitems[7];
   for (int i = 0; i < 7; i++) fitems[i] = Tr(kFilters[i], lang);
   ImGui::SetNextItemWidth(180 * scale_);
+  const bool cRoom = gRtl && (ImGui::GetWindowContentRegionMax().x - 180 * scale_ >
+                              ImGui::GetWindowContentRegionMin().x);
+  if (cRoom) ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - 180 * scale_);
   ImGui::Combo("##cfilter", &connFilter_, fitems, 7);
-  ImGui::SameLine(0, 10 * scale_);
+  if (cRoom) {
+    const float xBtn = ImGui::GetWindowContentRegionMax().x - 180 * scale_ - 10 * scale_ -
+                       BtnW(Tr("h_export_conn", lang));
+    if (xBtn > ImGui::GetWindowContentRegionMin().x) ImGui::SameLine(xBtn);
+    else ImGui::SameLine(0, 10 * scale_);
+  } else {
+    ImGui::SameLine(0, 10 * scale_);
+  }
   if (ImGui::Button(Tr("h_export_conn", lang))) {
     std::string err;
     exportOk_ = eng->exportTo(ExportDir(), err);
@@ -2678,35 +3054,67 @@ void UiRuntime::drawHistory() {
       localtime_s(&tmv, &tt);
       std::snprintf(when, sizeof when, "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
     }
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::SetWindowFontScale(12.f / 14.f);
-    ImGui::TextUnformatted(when);
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::PopStyleColor();
-    ImGui::SameLine(0, 8 * scale_);
-    Txt(e.app.empty() ? "-" : e.app.c_str());
-    ImGui::SameLine(0, 8 * scale_);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::SetWindowFontScale(12.f / 14.f);
+    // Five pieces on one line, in reading order: the time at the reading start,
+    // then the app, where it went, what was decided and by which rule. In
+    // Arabic the same row runs right to left.
+    const char* appTxt = e.app.empty() ? "-" : e.app.c_str();
     std::string rem = e.remote.empty() ? std::string("-") : e.remote;
     if (e.remotePort) rem += ":" + std::to_string(e.remotePort);
-    ImGui::TextUnformatted(rem.c_str());
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::PopStyleColor();
-    ImGui::SameLine(0, 8 * scale_);
-    ImGui::PushStyleColor(ImGuiCol_Text, VerdictColor(e.verdict, t));
+    const std::string verdictTxt = VerdictText(e.verdict, lang);
+    const char* ruleTxt = e.rule.empty() ? "-" : e.rule.c_str();
     ImGui::SetWindowFontScale(12.f / 14.f);
-    ImGui::TextUnformatted(VerdictText(e.verdict, lang).c_str());
+    float lw[5] = {ImGui::CalcTextSize(when).x, 0.f, ImGui::CalcTextSize(rem.c_str()).x,
+                   ImGui::CalcTextSize(verdictTxt.c_str()).x, ImGui::CalcTextSize(ruleTxt).x};
     ImGui::SetWindowFontScale(1.0f);
-    ImGui::PopStyleColor();
-    ImGui::SameLine(0, 8 * scale_);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::SetWindowFontScale(12.f / 14.f);
-    ImGui::TextUnformatted(e.rule.empty() ? "-" : e.rule.c_str());
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::PopStyleColor();
+    lw[1] = ImGui::CalcTextSize(appTxt).x;
+    const float lg[5] = {8 * scale_, 8 * scale_, 8 * scale_, 8 * scale_, 0.f};
+    const float lmaxX = ImGui::GetWindowContentRegionMax().x;
+    const float lminX = ImGui::GetWindowContentRegionMin().x;
+    const float ltotal = RowW(lw, lg, 5);
+    const bool lfit = ltotal <= (lmaxX - lminX) + 0.5f;
+    const bool lrtl = gRtl && lfit;
+    const float lstart = lrtl ? lmaxX - ltotal : ImGui::GetCursorPosX();
+    for (int k = 0; k < 5; k++) {
+      const int idx = lrtl ? 4 - k : k;
+      const float x = RowX(lw, lg, 5, idx, lrtl, lstart, lmaxX);
+      if (k == 0) ImGui::SetCursorPosX(x); else ImGui::SameLine(x);
+      switch (idx) {
+        case 0:
+          ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+          ImGui::SetWindowFontScale(12.f / 14.f);
+          ImGui::TextUnformatted(when);
+          ImGui::SetWindowFontScale(1.0f);
+          ImGui::PopStyleColor();
+          break;
+        case 1:
+          ImGui::TextUnformatted(appTxt);
+          break;
+        case 2:
+          ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+          ImGui::SetWindowFontScale(12.f / 14.f);
+          ImGui::TextUnformatted(rem.c_str());
+          ImGui::SetWindowFontScale(1.0f);
+          ImGui::PopStyleColor();
+          break;
+        case 3:
+          ImGui::PushStyleColor(ImGuiCol_Text, VerdictColor(e.verdict, t));
+          ImGui::SetWindowFontScale(12.f / 14.f);
+          ImGui::TextUnformatted(verdictTxt.c_str());
+          ImGui::SetWindowFontScale(1.0f);
+          ImGui::PopStyleColor();
+          break;
+        default:
+          ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+          ImGui::SetWindowFontScale(12.f / 14.f);
+          ImGui::TextUnformatted(ruleTxt);
+          ImGui::SetWindowFontScale(1.0f);
+          ImGui::PopStyleColor();
+          break;
+      }
+    }
   }
   CardEnd();
+  ScrollEnd(rtl, scale_);
 }
 
 void UiRuntime::drawAbout() {
