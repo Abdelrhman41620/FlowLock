@@ -224,6 +224,7 @@ const Entry kEntries[] = {
     {"st_throttled", "Throttled", "مُقيَّد"},
     {"st_game", "Game", "لعبة"},
     {"st_allowed", "Allowed", "مسموح"},
+    {"svc_lost", "Service stopped", "الخدمة وقفت"},
     {"protected", "Ready", "جاهز"},
     {"game_on", "Game mode ON", "وضع الألعاب شغال"},
     {"game_detected", "Game detected - press to enter game mode", "فيه لعبة شغالة - اضغط لدخول وضع الألعاب"},

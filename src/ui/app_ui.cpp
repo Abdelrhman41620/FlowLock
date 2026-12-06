@@ -841,6 +841,13 @@ void UiRuntime::drawTopBar() {
   ImVec4 col = Mix(t.card, t.good, 0.25f);
   if (st_->driverOff) { msg = Tr("drv_off", lang); col = Mix(t.card, t.accent2, 0.3f); }
   else if (st_->lightMode && st_->engineOk) { msg = Tr("light_on", lang); col = Mix(t.card, t.accent2, 0.3f); }
+  else if (st_->eng->remote() && !st_->eng->connected()) {
+    // The service owns the engine and the pipe is gone: what is on screen is the
+    // last thing it said, so say that instead of showing a green Ready over
+    // numbers that stopped moving.
+    msg = Tr("svc_lost", lang);
+    col = Mix(t.card, t.danger, 0.35f);
+  }
   else if (!st_->engineOk) { msg = Tr("engine_off", lang); col = Mix(t.card, t.danger, 0.35f); }
   else if (st_->eng->panic()) { msg = Tr("panic_on", lang); col = Mix(t.card, t.danger, 0.35f); }
   else if (st_->eng->engaged()) { msg = Tr("game_on", lang); col = Mix(t.card, t.good, 0.35f); }
