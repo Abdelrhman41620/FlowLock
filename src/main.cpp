@@ -17,6 +17,7 @@
 #include "core/vpngate.h"
 #include "core/netguard.h"
 #include "core/tunnel.h"
+#include "core/tunnelmask.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/voicefix.h"
@@ -305,6 +306,32 @@ static int RunDoctorHeadless(int seconds) {
   std::ofstream f(DataDir() / L"doctor-result.json", std::ios::trunc);
   f << DoctorJson(s);
   return 0;
+}
+
+// CI check of the tunnel mask: the relay's own packets are recognised, apps' are not.
+static int SelfTestTunnelMask() {
+  std::ofstream f(DataDir() / L"tunnelmask-selftest.txt", std::ios::trunc);
+  int fails = 0;
+  auto check = [&](const char* name, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
+  };
+  const uint32_t relay = (203u << 24) | (0u << 16) | (113u << 8) | 7u;
+  const uint32_t lan = (192u << 24) | (168u << 16) | (1u << 8) | 20u;
+  const uint32_t site = (1u << 24) | (1u << 16) | (1u << 8) | 1u;
+  tunnelmask::Clear();
+  check("no-tunnel-nothing-masked", !tunnelmask::IsOuter(lan, relay), "relay unset");
+  check("parse-good", tunnelmask::ParseV4("203.0.113.7") == relay, "203.0.113.7");
+  check("parse-rejects-name", tunnelmask::ParseV4("public-vpn-136") == 0, "host label");
+  check("parse-rejects-range", tunnelmask::ParseV4("300.1.1.1") == 0, "300.1.1.1");
+  check("parse-rejects-short", tunnelmask::ParseV4("1.2.3") == 0, "1.2.3");
+  tunnelmask::Set("203.0.113.7");
+  check("to-relay-masked", tunnelmask::IsOuter(lan, relay), "outbound copy");
+  check("from-relay-masked", tunnelmask::IsOuter(relay, lan), "inbound copy");
+  check("app-traffic-not-masked", !tunnelmask::IsOuter(lan, site) && !tunnelmask::IsOuter(site, lan), "lan<->site");
+  tunnelmask::Clear();
+  check("cleared-after-stop", !tunnelmask::IsOuter(lan, relay), "relay cleared");
+  return fails ? 1 : 0;
 }
 
 // CI check of Ping Guard's decisions: synthetic probes in, expected state out.
@@ -666,6 +693,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   {
     std::wstring c0 = cmdLine ? cmdLine : L"";
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
+    if (c0.find(L"--tunnelmask-selftest") != std::wstring::npos) return SelfTestTunnelMask();
     if (c0.find(L"--ping-selftest") != std::wstring::npos) return SelfTestPingGuard();
     size_t dp = c0.find(L"--doctor-run=");
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
