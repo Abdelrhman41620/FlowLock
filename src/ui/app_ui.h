@@ -46,7 +46,7 @@ class UiRuntime {
   void drawTopBar();
   void drawRail(float w, float h);
   void drawApps();
-  void drawAppsTable(const Theme& t, int lang, bool showAll, float w, float h);
+  void drawAppsTable(const Theme& t, int lang, bool showAll, float w, float h, float rowH);
   void drawPingHero(const Theme& t, int lang, float w, float h, int threshold);
   void drawPingChart(const Theme& t, float w, float h, float threshold);
   void drawGame();

@@ -81,6 +81,11 @@ bool Toggle(const char* id, bool* v, const Theme& t) {
   ImVec4 off = ImGui::IsItemHovered() ? Mix(t.cardHi, t.dim, 0.35f) : Mix(t.cardHi, t.dim, 0.22f);
   ImVec4 bg = Mix(off, t.accent, a);
   dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(bg), h * 0.5f);
+  // An OFF toggle with no edge read as an empty control. A 1px rim in the
+  // theme's own line colour gives the track a shape; ON drops the rim.
+  if (a < 0.5f)
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(Mix(t.cardHi, t.dim, 0.55f)),
+                h * 0.5f, 0, 1.0f);
   float cx = p.x + h * 0.5f + a * (w - h);
   // A bright thumb on an OFF toggle reads as ON: gray when off, light when on.
   ImVec4 thumb = Mix(ImVec4(0.55f, 0.58f, 0.56f, 1.0f), ImVec4(0.94f, 0.96f, 0.94f, 1.0f), a);
@@ -273,18 +278,29 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
                 IM_COL32(255, 255, 255, 30), 1.0f);
   ImGui::SetWindowFontScale(13.5f / 14.f);
   ImVec2 ts = ImGui::CalcTextSize(label);
-  // "Voice Fix in Valorant" is a long name for a 180px rail. Shrink that one
-  // label until it clears the dot rather than letting it run underneath it.
-  const float room = w - 29 * scale - 21 * scale;
+  // The dot belongs to its label, not to the far edge of the row. At 180px
+  // wide the old placement left about 140px of empty rail between the name and
+  // its own dot, so the rail read as two unrelated columns. Dot first, 10px of
+  // air, then the name, measured from the other edge in Arabic.
+  const float pad = 14 * scale, dotR = 3.0f * scale, gapDot = 10 * scale;
+  const float room = w - 2 * pad - 2 * dotR - gapDot;
   if (ts.x > room && room > 1) {
     ImGui::SetWindowFontScale((13.5f / 14.f) * room / ts.x);
     ts = ImGui::CalcTextSize(label);
   }
-  float tx = rtl ? (p.x + w - 29 * scale - ts.x) : (p.x + 29 * scale);
+  const float cx = rtl ? (p.x + w - pad - dotR) : (p.x + pad + dotR);
+  const float tx = rtl ? (cx - gapDot - dotR - ts.x) : (cx + gapDot + dotR);
   dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(sel ? t.text : t.dim), label);
-  float cx = rtl ? (p.x + 15 * scale) : (p.x + w - 15 * scale);
-  dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), 3.0f * scale,
+  dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), dotR,
                       ImGui::ColorConvertFloat4ToU32(sel ? t.accent : Mix(t.dim, t.card, 0.45f)));
+  // The selected row carries a short accent bar on the reading-start edge, so
+  // selection reads at a glance without a hairline across the whole row.
+  if (sel) {
+    const float barX = rtl ? (p.x + w - 7 * scale) : (p.x + 4 * scale);
+    dl->AddRectFilled(ImVec2(barX, p.y + (h - 18 * scale) * 0.5f),
+                      ImVec2(barX + 3 * scale, p.y + (h + 18 * scale) * 0.5f),
+                      ImGui::ColorConvertFloat4ToU32(t.accent), 2 * scale);
+  }
   ImGui::SetWindowFontScale(1.0f);
   return hit;
 }
@@ -386,13 +402,20 @@ ImFont* gMono = nullptr;
 
 void SpeedCell(double bps, double scaleMax, const Theme& t) {
   // The mock shows throughput as a mono number and nothing else; the row is
-  // 32px tall, so the old inline bar had nowhere honest to sit.
+  // 32px tall, so the old inline bar had nowhere honest to sit. The number is
+  // set flush to the reading end of its cell so a column of them stacks on the
+  // decimal point instead of floating under a left-aligned header.
   (void)scaleMax;
   std::string s = Rate(bps);
   ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.dim, t.text, 0.25f));
   ImFont* mono = gMono;
   if (mono) ImGui::PushFont(mono);
   ImGui::SetWindowFontScale(12.5f / 14.f);
+  {
+    const float tw = ImGui::CalcTextSize(s.c_str()).x;
+    const float room = ImGui::GetContentRegionAvail().x;
+    if (room > tw) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (gRtl ? 0.0f : room - tw));
+  }
   Txt(s.c_str());
   ImGui::SetWindowFontScale(1.0f);
   if (mono) ImGui::PopFont();
@@ -823,33 +846,47 @@ void UiRuntime::drawTopBar() {
 void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold) {
   std::vector<float> hist = st_->eng->pingHistory();
   if (w < 10 * scale_ || h < 10 * scale_) return;
+  // A plot with nothing in it is not a plot. The old code drew the trigger
+  // dashes and a red tick per lost probe even with no samples at all, which is
+  // what read as a broken graphic rather than "nothing measured yet".
+  bool anyValid = false;
+  for (float v : hist)
+    if (v > 0) { anyValid = true; break; }
+  if (!anyValid) return;
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  // The mock's chart: sage line over a sage wash that fades to nothing, a
-  // sand band over the stretch where the guard was working, a dim dashed
-  // baseline and a sand dashed trigger line.
   const ImVec4 line = Mix(t.accent, ImVec4(1, 1, 1, 1), 0.35f);
   const ImU32 lineC = ImGui::ColorConvertFloat4ToU32(line);
   const ImU32 topFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.26f));
   const ImU32 midFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.11f));
-  const ImU32 baseFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.0f));
   const ImU32 dimc = ImGui::ColorConvertFloat4ToU32(ImVec4(t.dim.x, t.dim.y, t.dim.z, 0.5f));
   const ImU32 sand = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.55f));
   const ImU32 band = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.07f));
-  const ImU32 bad = ImGui::ColorConvertFloat4ToU32(ImVec4(t.danger.x, t.danger.y, t.danger.z, 0.85f));
+  // A lost probe is an event on the timeline, not a hole in the geometry: a
+  // translucent crimson column and a crimson stretch of line where the reading
+  // was held across the gap.
+  const ImU32 lossBand = ImGui::ColorConvertFloat4ToU32(ImVec4(t.danger.x, t.danger.y, t.danger.z, 0.10f));
+  const ImU32 lossLine = ImGui::ColorConvertFloat4ToU32(ImVec4(t.danger.x, t.danger.y, t.danger.z, 0.60f));
+  const ImU32 lossDot = ImGui::ColorConvertFloat4ToU32(ImVec4(t.danger.x, t.danger.y, t.danger.z, 0.85f));
   const float base = (float)st_->eng->pingBaseline();
   const float trigger = base + threshold;
-  float mx = 60.f;
+  // The y axis has to hold the trigger line and the real jitter without letting
+  // one 900ms timeout squash a 30ms line into a flat 2px strip.
+  std::vector<float> vals;
+  vals.reserve(hist.size());
   for (float v : hist)
-    if (v > 0) mx = std::max(mx, v);
-  mx = std::max(mx, base + threshold * 2.5f);
+    if (v > 0) vals.push_back(v);
+  std::sort(vals.begin(), vals.end());
+  const float p95 = vals[(size_t)std::min<size_t>(vals.size() - 1, (size_t)((float)vals.size() * 0.95f))];
+  float mx = std::max(std::max(60.f, trigger * 1.45f), p95 * 1.25f);
+  mx = std::ceil(mx / 10.f) * 10.f;
   const float top = 4 * scale_, bot = h - 4 * scale_;
-  auto yOf = [&](float v) { return p.y + bot - (v / mx) * (bot - top); };
+  auto yOf = [&](float v) { return p.y + bot - (std::min(v, mx) / mx) * (bot - top); };
   auto xOf = [&](size_t i) {
     return p.x + (hist.size() > 1 ? (w * (float)i / (float)(hist.size() - 1)) : 0.f);
   };
-  // Slow-window band: the stretches the reading sat above the trigger, which
-  // is when the guard was clamping the background apps.
+  // Slow-window band: the stretches the reading sat above the trigger, which is
+  // when the guard was clamping the background apps.
   {
     size_t runStart = 0;
     bool inRun = false;
@@ -863,36 +900,42 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
       }
     }
   }
-  // Area under the line, segment by segment so a lost probe leaves a gap
-  // instead of a line drawn straight across the hole. The wash fades in two
-  // steps because ImDrawList fills flat, not with a gradient.
-  for (size_t i = 1; i < hist.size(); i++) {
-    if (hist[i - 1] < 0 || hist[i] < 0) continue;
-    ImVec2 a(xOf(i - 1), yOf(hist[i - 1])), b(xOf(i), yOf(hist[i]));
-    float midY = (a.y + b.y) * 0.5f;
-    dl->AddQuadFilled(ImVec2(a.x, p.y + bot), ImVec2(b.x, p.y + bot), ImVec2(b.x, midY), ImVec2(a.x, midY),
-                      midFill);
-    dl->AddQuadFilled(ImVec2(a.x, midY), ImVec2(b.x, midY), b, a, topFill);
-    (void)baseFill;
+  // The line is continuous across a lost probe, in crimson, so the eye reads
+  // one instrument that missed a beat instead of several disconnected pieces.
+  float lastValid = -1;
+  for (size_t i = 0; i < hist.size(); i++) {
+    const float x = xOf(i);
+    if (hist[i] <= 0) {
+      dl->AddRectFilled(ImVec2(x - 2 * scale_, p.y), ImVec2(x + 2 * scale_, p.y + h), lossBand);
+      if (lastValid > 0) dl->AddCircleFilled(ImVec2(x, yOf(lastValid)), 1.6f * scale_, lossDot);
+    } else {
+      lastValid = hist[i];
+    }
+    if (i == 0) continue;
+    const float prev = hist[i - 1] > 0 ? hist[i - 1] : lastValid;
+    const float cur = hist[i] > 0 ? hist[i] : lastValid;
+    if (prev <= 0 || cur <= 0) continue;
+    const bool lost = hist[i] <= 0 || hist[i - 1] <= 0;
+    const ImVec2 a(xOf(i - 1), yOf(prev)), b(x, yOf(cur));
+    if (!lost) {
+      const float midY = (a.y + b.y) * 0.5f;
+      dl->AddQuadFilled(ImVec2(a.x, p.y + bot), ImVec2(b.x, p.y + bot), ImVec2(b.x, midY), ImVec2(a.x, midY),
+                        midFill);
+      dl->AddQuadFilled(ImVec2(a.x, midY), ImVec2(b.x, midY), b, a, topFill);
+    }
+    dl->AddLine(a, b, lost ? lossLine : lineC, 1.6f * scale_);
   }
   auto dash = [&](float y, ImU32 c, float on, float off) {
     if (y < p.y || y > p.y + h) return;
     for (float x = p.x; x < p.x + w; x += on + off)
       dl->AddLine(ImVec2(x, y), ImVec2(std::min(x + on, p.x + w), y), c, 1.0f);
   };
-  if (base > 0) dash(yOf(base), dimc, 5 * scale_, 6 * scale_);
-  dash(yOf(trigger), sand, 2 * scale_, 5 * scale_);
-  for (size_t i = 0; i < hist.size(); i++) {
-    if (hist[i] < 0) {
-      // A lost probe is a tick on the floor, not a point on the line.
-      dl->AddRectFilled(ImVec2(xOf(i) - 1 * scale_, p.y + bot - 6 * scale_),
-                        ImVec2(xOf(i) + 1 * scale_, p.y + bot), bad);
-      continue;
-    }
-    if (i && hist[i - 1] >= 0)
-      dl->AddLine(ImVec2(xOf(i - 1), yOf(hist[i - 1])), ImVec2(xOf(i), yOf(hist[i])), lineC,
-                  1.6f * scale_);
-  }
+  float yBase = yOf(base), yTrig = yOf(trigger);
+  // Two dashed reference lines a few pixels apart read as a printing error, so
+  // they keep at least 24px between them whatever the threshold is set to.
+  if (base > 0 && yBase - yTrig < 24 * scale_) yTrig = yBase - 24 * scale_;
+  if (base > 0) dash(yBase, dimc, 5 * scale_, 6 * scale_);
+  dash(yTrig, sand, 2 * scale_, 5 * scale_);
   ImGui::Dummy(ImVec2(w, h));
 }
 
@@ -948,10 +991,20 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   ImGui::Dummy(ImVec2(0, 6 * scale_));
   ImGui::SetWindowFontScale(11.5f / 14.f);
   {
+    std::vector<float> hh = st_->eng->pingHistory();
+    const bool measured = !hh.empty();
     char b1[32], b2[32], b3[32];
-    std::snprintf(b1, sizeof b1, "%.0f", st_->eng->pingBaseline());
-    std::snprintf(b2, sizeof b2, "%.1f%%", st_->eng->pingLossPct());
-    std::snprintf(b3, sizeof b3, "%.0f ms", st_->eng->pingJitterMs());
+    if (measured) {
+      std::snprintf(b1, sizeof b1, "%.0f", st_->eng->pingBaseline());
+      std::snprintf(b2, sizeof b2, "%.1f%%", st_->eng->pingLossPct());
+      std::snprintf(b3, sizeof b3, "%.0f ms", st_->eng->pingJitterMs());
+    } else {
+      // Nothing has been probed yet. "Normal 0 / Lost 100.0% / Jitter 0 ms" is
+      // not a measurement, it is a missing one, and it read as a broken panel.
+      std::snprintf(b1, sizeof b1, "%s", "--");
+      std::snprintf(b2, sizeof b2, "%s", "--");
+      std::snprintf(b3, sizeof b3, "%s", "--");
+    }
     struct KV { const char* label; const char* value; ImVec4 col; };
     KV kvs[3] = {{Tr("ping_base", lang), b1, kvVal},
                  {Tr("doc_col_loss", lang), b2, kvVal},
@@ -1002,9 +1055,14 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   ImGui::SetWindowFontScale(12.f / 14.f);
   const float stateH = ImGui::CalcTextSize(line, nullptr, false, ImGui::GetContentRegionAvail().x).y +
                        14 * scale_ + 1.0f;
-  const float chartH = std::max(60 * scale_, ImGui::GetContentRegionAvail().y - stateH - 4 * scale_);
+  const float chartH =
+      std::clamp(ImGui::GetContentRegionAvail().y - stateH - 4 * scale_, 90 * scale_, 200 * scale_);
   drawPingChart(t, ImGui::GetContentRegionAvail().x, chartH, (float)threshold);
   {
+    // The sentence stays pinned to the bottom of the card whatever height the
+    // card took, so the pane never ends in a gap under its own text.
+    const float rest = ImGui::GetContentRegionAvail().y - stateH;
+    if (rest > 0) ImGui::Dummy(ImVec2(0, rest));
     ImVec2 cp = ImGui::GetCursorScreenPos();
     float cw = ImGui::GetContentRegionAvail().x;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1019,7 +1077,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   CardEnd();
 }
 
-void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, float h) {
+void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, float h, float rowH) {
   Config& cfg = *st_->cfg;
   CardBegin("##appscard", ImVec2(w, h), t, scale_);
   if (st_->lightMode && st_->engineOk) {
@@ -1070,6 +1128,20 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   }
   double mx = 100 * 1024;
   for (auto& r : rows_) mx = std::max(mx, std::max(r.downBps, r.upBps));
+  // Counted before the table is opened: a table given an explicit height has
+  // to know how many rows it is about to receive.
+  int shownCount = 0;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    for (auto& r : rows_) {
+      bool essential = IsEssentialName(r.name);
+      bool hasRule = cfg.rules.find(r.name) != cfg.rules.end();
+      if (essential && !showAll && !r.isGame && r.name != "discord.exe" && !hasRule && !r.blocked &&
+          !r.throttled)
+        continue;
+      shownCount++;
+    }
+  }
   ImGuiTableFlags fl = ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
                        ImGuiTableFlags_PadOuterX | ImGuiTableFlags_BordersInnerH;
   // 32px rows separated by a 4.5% hairline, not alternating fills.
@@ -1081,7 +1153,8 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // A scrolling table hosts its own child window; left opaque it paints the
   // card colour back over the wash, so the rows sit in a darker well.
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-  if (!ImGui::BeginTable("apps", 6, fl, ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
+  const float tableH = std::min((float)shownCount * rowH + 24 * scale_, ImGui::GetContentRegionAvail().y);
+  if (!ImGui::BeginTable("apps", 6, fl, ImVec2(ImGui::GetContentRegionAvail().x, tableH))) {
     ImGui::PopStyleColor(5);
     ImGui::PopStyleVar();
     CardEnd();
@@ -1095,12 +1168,16 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // Six columns, not seven: the mock puts an app's state in a tag beside its
   // name, so a whole status column was eating width the name and the two
   // limits need on a narrow card. Every control is still here.
+  // The five numeric/control columns are fixed so they stay a tight, scannable
+  // cluster at the reading end of the row; the app name takes everything left
+  // over, which is what keeps a 715px-wide card from spreading six columns
+  // across it.
   const ColDef defs[6] = {{"app", ImGuiTableColumnFlags_WidthStretch, 2.4f},
-                          {"down", ImGuiTableColumnFlags_WidthStretch, 1.3f},
-                          {"up", ImGuiTableColumnFlags_WidthStretch, 1.3f},
-                          {"limit_down", ImGuiTableColumnFlags_WidthStretch, 1.2f},
-                          {"limit_up", ImGuiTableColumnFlags_WidthStretch, 1.2f},
-                          {"block", ImGuiTableColumnFlags_WidthFixed, 58 * scale_}};
+                          {"down", ImGuiTableColumnFlags_WidthFixed, 84 * scale_},
+                          {"up", ImGuiTableColumnFlags_WidthFixed, 84 * scale_},
+                          {"limit_down", ImGuiTableColumnFlags_WidthFixed, 78 * scale_},
+                          {"limit_up", ImGuiTableColumnFlags_WidthFixed, 78 * scale_},
+                          {"block", ImGuiTableColumnFlags_WidthFixed, 52 * scale_}};
   const bool rtl = lang == 1;
   auto colAt = [&](int i) { return rtl ? (5 - i) : i; };
   for (int i = 0; i < 6; i++) {
@@ -1127,7 +1204,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     if (essential && !showAll && !r.isGame && r.name != "discord.exe" && !hasRule && !r.blocked && !r.throttled)
       continue;
     ImGui::PushID(r.name.c_str());
-    ImGui::TableNextRow();
+    ImGui::TableNextRow(ImGuiTableRowFlags_None, rowH);
     bool changed = false;
     for (int i = 0; i < 6; i++) {
       ImGui::TableNextColumn();
@@ -1241,8 +1318,16 @@ void UiRuntime::drawApps() {
   }
   const Theme& t = GetTheme(theme);
   const float gap = 14 * scale_;
-  const float availW = ImGui::GetContentRegionAvail().x;
+  float availW = ImGui::GetContentRegionAvail().x;
   const float availH = ImGui::GetContentRegionAvail().y;
+  // On a 1580px window a two-column dashboard stretched edge to edge puts the
+  // app name and its numbers a foot apart. The band keeps a readable width and
+  // centres itself in whatever is left.
+  const float maxBand = 1280 * scale_;
+  if (availW > maxBand) {
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availW - maxBand) * 0.5f);
+    availW = maxBand;
+  }
   if (!st_->engineOk) {
     CardBegin("##appserr", ImVec2(availW, availH), t, scale_);
     ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
@@ -1259,14 +1344,40 @@ void UiRuntime::drawApps() {
   // gets exactly its share of what is left after the gutter.
   const float pingW = std::max(240 * scale_, std::min(460 * scale_, (availW - gap) / 2.45f));
   const float tableW = availW - pingW - gap;
+  // The mock only filled its frame because it carried twelve rows into a fixed
+  // 680px window. On a real machine four rows inside a full-height card is
+  // 400px of dead air inside a border, which is what read as scattered. The
+  // card now takes the height its own contents need, up to the window, and
+  // both cards in the row share that height so the pair still reads as one
+  // band. Rows stretch a little to close the gap, and never past 56px.
+  int shown = 0;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    for (auto& r : rows_) {
+      bool essential = IsEssentialName(r.name);
+      bool hasRule = cfg.rules.find(r.name) != cfg.rules.end();
+      if (essential && !showAll && !r.isGame && r.name != "discord.exe" && !hasRule && !r.blocked &&
+          !r.throttled)
+        continue;
+      shown++;
+    }
+  }
+  const float padY = 36 * scale_, titleBlock = 30 * scale_, theadH = 24 * scale_;
+  const float tableNat = padY + titleBlock + theadH + shown * 42 * scale_;
+  // What the reading card needs before the plot is allowed to grow: heading,
+  // the counter, the three figures, the one state sentence, and a 150px plot.
+  const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 150 * scale_ + 40 * scale_;
+  const float cardH = std::clamp(std::max(tableNat, pingNat), 300 * scale_, std::max(300 * scale_, availH));
+  float rowH = 42 * scale_;
+  if (shown > 0) rowH = std::clamp((cardH - padY - titleBlock - theadH) / (float)shown, 40 * scale_, 56 * scale_);
   if (lang == 1) {
-    drawPingHero(t, lang, pingW, availH, threshold);
+    drawPingHero(t, lang, pingW, cardH, threshold);
     ImGui::SameLine(0, gap);
-    drawAppsTable(t, lang, showAll, tableW, availH);
+    drawAppsTable(t, lang, showAll, tableW, cardH, rowH);
   } else {
-    drawAppsTable(t, lang, showAll, tableW, availH);
+    drawAppsTable(t, lang, showAll, tableW, cardH, rowH);
     ImGui::SameLine(0, gap);
-    drawPingHero(t, lang, pingW, availH, threshold);
+    drawPingHero(t, lang, pingW, cardH, threshold);
   }
 }
 
