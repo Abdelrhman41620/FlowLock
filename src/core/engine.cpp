@@ -768,14 +768,13 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
   auto p = getProc(pid);
   if (p->blocked) return;  // dropped
   if (ip) {
-    // Remember where this connection goes, for the connection log. Never waits:
-    // if the lock is busy the packet goes on and the next one records it.
-    std::unique_lock<std::mutex> lk(flowRemoteMu_, std::try_to_lock);
-    if (lk.owns_lock()) {
-      uint64_t fk = ((uint64_t)proto << 32) | ((uint64_t)lport << 16) | rport;
-      flowRemote_[fk] = WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr);
-      if (flowRemote_.size() > 8192) flowRemote_.clear();
-    }
+    // Remember where this connection goes, for the connection log. No lock and
+    // no allocation here: one atomic store into a fixed slot.
+    uint64_t fk = ((uint64_t)proto << 32) | ((uint64_t)lport << 16) | rport;
+    size_t slot = (size_t)((fk * 11400714819323198485ull) >> 52) & (kRemoteSlots - 1);
+    remoteAddrs_[slot].store(WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr),
+                             std::memory_order_relaxed);
+    remoteKeys_[slot].store(fk, std::memory_order_release);
   }
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
   {
@@ -814,14 +813,16 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
       k.remotePort = rport;
       k.localPort = lport;
       k.proto = proto;
-      const connlimit::Rule* r = connlimit::Match(pol->conn, p->name, k);
-      if (r) {
-        if (r->block) return;
-        uint64_t cap = outbound ? r->upBps : r->downBps;
+      int ri = connlimit::MatchIndex(pol->conn, p->name, k);
+      if (ri >= 0) {
+        const connlimit::Rule& r = pol->conn[(size_t)ri];
+        if (r.block) return;
+        uint64_t cap = outbound ? r.upBps : r.downBps;
         if (cap > 0) {
           double nowS = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
           std::lock_guard<std::mutex> cl(connMu_);
-          if (connBuckets_.over(k, cap, len, outbound, nowS)) return;
+          // One budget per rule, shared by every connection it catches.
+          if (connBuckets_.over((uint32_t)ri, cap, len, outbound, nowS)) return;
         }
       }
     }
@@ -1035,11 +1036,6 @@ void Engine::logDecisions(const std::vector<std::shared_ptr<Proc>>& list, const 
     flows = flows_;
   }
   if (flows.empty()) return;
-  std::unordered_map<uint64_t, uint32_t> remotes;
-  {
-    std::lock_guard<std::mutex> lk(flowRemoteMu_);
-    remotes = flowRemote_;
-  }
   std::vector<stats::Entry> fresh;
   for (auto& f : flows) {
     auto pit = byPid.find(f.second);
@@ -1082,8 +1078,9 @@ void Engine::logDecisions(const std::vector<std::shared_ptr<Proc>>& list, const 
                std::chrono::system_clock::now().time_since_epoch())
                .count();
     e.app = p.name;
-    auto rit = remotes.find(f.first);
-    if (rit != remotes.end()) e.remote = connlimit::ToText(rit->second);
+    size_t slot = (size_t)((f.first * 11400714819323198485ull) >> 52) & (kRemoteSlots - 1);
+    if (remoteKeys_[slot].load(std::memory_order_acquire) == f.first)
+      e.remote = connlimit::ToText(remoteAddrs_[slot].load(std::memory_order_relaxed));
     e.remotePort = (uint16_t)(f.first & 0xffff);
     e.proto = (uint8_t)(f.first >> 32);
     e.verdict = v;
@@ -1116,9 +1113,19 @@ void Engine::flushStats() {
       if (in) existing.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
     existing += logText;
-    existing = stats::TrimLog(existing, 20000);
-    std::ofstream out(path, std::ios::trunc);
-    if (out) out << existing;
+    size_t lines = 0;
+    for (char ch : existing)
+      if (ch == '\n') lines++;
+    if (lines > 20000) {
+      // Only rewrite the file when it has actually outgrown its cap: appending
+      // is one small write, rewriting the whole file is not.
+      existing = stats::TrimLog(existing, 20000);
+      std::ofstream out(path, std::ios::trunc);
+      if (out) out << existing;
+    } else {
+      std::ofstream out(path, std::ios::app);
+      if (out) out << logText;
+    }
   }
 }
 
