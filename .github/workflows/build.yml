@@ -63,6 +63,14 @@ jobs:
           foreach ($k in @("router","cloudflare","google")) { $x = $j.$k; Write-Host "TEST doctor $k addr=$($x.addr) sent=$($x.sent) lost=$($x.lost) avg=$($x.avgMs)" }
           $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
           Write-Host "TEST doctor driver-service-present-after-run = $($null -ne $drv)"
+      - name: Per-connection limits self-test (matching order, rate, one bucket per connection)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--conn-selftest" -PassThru -Wait
+          Write-Host "TEST conn-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\conn-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST conn $_" }
+          if ($p.ExitCode -ne 0) { throw "per-connection self-test failed" }
       - name: Quota logic self-test (fake clock, resets, actions, persistence)
         shell: pwsh
         timeout-minutes: 2

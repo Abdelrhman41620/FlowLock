@@ -15,6 +15,7 @@
 #include "core/pingguard.h"
 #include "core/priority.h"
 #include "core/quota.h"
+#include "core/connlimit.h"
 
 class LightRules;
 
@@ -100,6 +101,8 @@ class Engine {
   std::vector<quota::Status> quotaStatus();
   std::vector<quota::Event> takeQuotaEvents();
   void resetQuota(const std::string& id);
+  // Per-connection limits: how many connections are being tracked right now.
+  size_t connTracked();
   // The intercept handle is the only thing that can add latency: packets wait
   // for the app while it is open. It exists only while there is narrowing to
   // enforce. At idle the app keeps a passive tap instead, which copies packets
@@ -154,6 +157,7 @@ class Engine {
     std::unordered_set<std::string> games;
     std::unordered_set<std::string> allow;
     std::unordered_map<std::string, int> prio;
+    std::vector<connlimit::Rule> conn;
     bool prioOn = false;
     bool gameMode = true, pingGuard = false, strictCut = true, engaged = false;
     std::string engagedGame;
@@ -221,6 +225,9 @@ class Engine {
     std::atomic<uint64_t> spent{0};
   };
   MachineBudget mqb_[3];
+  connlimit::Buckets connBuckets_;
+  std::mutex connMu_;
+  std::chrono::steady_clock::time_point lastConnPrune_{};
   quota::Tracker quota_;
   std::mutex quotaMu_;
   std::vector<quota::Event> quotaEvents_;

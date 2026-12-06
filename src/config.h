@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/quota.h"
+#include "core/connlimit.h"
 
 #define FLOWLOCK_VERSION "1.4"
 #if __has_include("flowlock_build.h")
@@ -50,6 +51,7 @@ struct Config {
   int autoDownKB = 0;                      // what the app learned or measured (KB/s), kept between runs
   int autoUpKB = 0;
   std::vector<quota::Def> quotas;          // data quotas (stage 3)
+  std::vector<connlimit::Rule> connRules;  // per-connection limits (stage 4)
   std::string pingTarget = "1.1.1.1";
   int pingThreshold = 15;                  // ms above baseline
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting

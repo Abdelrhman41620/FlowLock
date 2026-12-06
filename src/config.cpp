@@ -77,6 +77,21 @@ void Config::load() {
         quotas.push_back(d);
       }
     }
+    if (j.contains("connRules") && j["connRules"].is_array()) {
+      connRules.clear();
+      for (auto& c : j["connRules"]) {
+        connlimit::Rule r;
+        r.app = Lower(c.value("app", std::string()));
+        r.remoteV4 = connlimit::ParseV4(c.value("remote", std::string()));
+        r.remotePort = (uint16_t)std::clamp(c.value("port", 0), 0, 65535);
+        r.proto = (uint8_t)std::clamp(c.value("proto", 0), 0, 17);
+        r.downBps = (uint64_t)std::max(0, c.value("downKB", 0)) * 1024ull;
+        r.upBps = (uint64_t)std::max(0, c.value("upKB", 0)) * 1024ull;
+        r.block = c.value("block", false);
+        r.enabled = c.value("enabled", true);
+        connRules.push_back(r);
+      }
+    }
     pingTarget = j.value("pingTarget", pingTarget);
     pingThreshold = j.value("pingThreshold", pingThreshold);
     bgLimitKB = j.value("bgLimitKB", bgLimitKB);
@@ -136,6 +151,14 @@ void Config::save() {
                       {"dir", d.dir}, {"period", d.period}, {"resetDay", d.resetDay}, {"resetHour", d.resetHour},
                       {"action", d.action}, {"throttleKB", (int)(d.throttleBps / 1024ull)}, {"enabled", d.enabled}});
       j["quotas"] = qa;
+    }
+    {
+      json ca = json::array();
+      for (auto& r : connRules)
+        ca.push_back({{"app", r.app}, {"remote", connlimit::ToText(r.remoteV4)}, {"port", r.remotePort},
+                      {"proto", r.proto}, {"downKB", (int)(r.downBps / 1024ull)}, {"upKB", (int)(r.upBps / 1024ull)},
+                      {"block", r.block}, {"enabled", r.enabled}});
+      j["connRules"] = ca;
     }
     j["pingTarget"] = pingTarget;
     j["pingThreshold"] = pingThreshold;
