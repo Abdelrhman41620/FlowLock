@@ -1143,17 +1143,17 @@ void UiRuntime::drawVpn() {
   ImGui::BeginChild("##vpnwhat", ImVec2(0, 0),
                     ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
   ImGui::TextWrapped("%s", Tr("vpn_desc", lang));
-  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::Dummy(ImVec2(0, 2));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr("vpn_how", lang));
-  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::Dummy(ImVec2(0, 2));
   ImGui::TextWrapped("%s", Tr("vpn_limits", lang));
   ImGui::PopStyleColor();
   ImGui::EndChild();
   ImGui::PopStyleVar();
   ImGui::PopStyleColor();
 
-  ImGui::Dummy(ImVec2(0, 16));
+  ImGui::Dummy(ImVec2(0, 10));
 
   // Exit picker. One entry today (VPN India); more exits are added to
   // vpn::Locations() and show up here without touching this code.
@@ -1184,7 +1184,7 @@ void UiRuntime::drawVpn() {
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor(2);
 
-  ImGui::Dummy(ImVec2(0, 14));
+  ImGui::Dummy(ImVec2(0, 10));
 
   // In a CI preview the demo state stands in for a configured provider, so the
   // screenshot shows the real faces of the tab.
@@ -1195,13 +1195,17 @@ void UiRuntime::drawVpn() {
   // A disabled Start is the honest face of "no provider yet": the button can
   // only connect once there is an account and a tunnel to connect to.
   const bool canPress = configured && !connecting;
-  if (!canPress) ImGui::BeginDisabled();
-  ImGui::PushStyleColor(ImGuiCol_Button, connected ? Mix(t.card, t.danger, 0.8f) : Mix(t.card, t.accent, 0.85f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, connected ? Mix(t.card, t.danger, 0.95f) : t.accent);
-  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.07f, 0.08f, 0.10f, 1.0f));
+  // A dimmed ImGui button loses its label. A muted fill with readable text
+  // says "not yet" without hiding what the button will do.
+  ImGui::PushStyleColor(ImGuiCol_Button, !canPress ? Mix(t.card, t.accent, 0.22f)
+                                     : connected ? Mix(t.card, t.danger, 0.8f)
+                                                 : Mix(t.card, t.accent, 0.85f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, !canPress ? Mix(t.card, t.accent, 0.22f)
+                                                : connected ? Mix(t.card, t.danger, 0.95f) : t.accent);
+  ImGui::PushStyleColor(ImGuiCol_Text, canPress ? ImVec4(0.07f, 0.08f, 0.10f, 1.0f) : t.dim);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10 * scale_);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30 * scale_, 11 * scale_));
-  if (ImGui::Button(Lbl(btnKey, lang, "vpnbtn").c_str())) {
+  if (ImGui::Button(Lbl(btnKey, lang, "vpnbtn").c_str()) && canPress) {
     if (connected) {
       vpn::Stop();
     } else {
@@ -1210,9 +1214,8 @@ void UiRuntime::drawVpn() {
   }
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor(3);
-  if (!canPress) ImGui::EndDisabled();
 
-  ImGui::Dummy(ImVec2(0, 14));
+  ImGui::Dummy(ImVec2(0, 10));
   const char* stKey = "vpn_noprovider";
   ImVec4 stCol = Mix(t.card, t.dim, 0.3f);
   if (state == vpn::State::Ready) { stKey = "vpn_ready"; stCol = Mix(t.card, t.accent, 0.3f); }
@@ -1221,7 +1224,7 @@ void UiRuntime::drawVpn() {
   else if (state == vpn::State::Error) { stKey = "vpn_error"; stCol = Mix(t.card, t.danger, 0.35f); }
   Pill(Tr(stKey, lang), stCol, t.text);
 
-  ImGui::Dummy(ImVec2(0, 12));
+  ImGui::Dummy(ImVec2(0, 8));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr(configured ? "vpn_note_ready" : vpn::ProblemKey(), lang));
   const char* ek = vpn::ErrorKey();
@@ -1231,15 +1234,16 @@ void UiRuntime::drawVpn() {
     ImGui::TextWrapped("%s", Tr(ek, lang));
     ImGui::PopStyleColor();
   }
+  ImGui::PopStyleColor();
   if (!configured) {
     // Where the file goes, and a button to open that folder: the .conf comes
     // from his provider, FlowLock never fetches or stores the account.
-    ImGui::Dummy(ImVec2(0, 8));
-    ImGui::TextUnformatted(vpn::ConfPathText("india").c_str());
-  }
-  ImGui::PopStyleColor();
-  if (!configured) {
     ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(vpn::ConfPathText("india").c_str());
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 12 * scale_);
     if (ImGui::Button(Lbl("vpn_open_folder", lang, "vpnfolder").c_str())) vpn::OpenConfFolder("india");
   }
 }
