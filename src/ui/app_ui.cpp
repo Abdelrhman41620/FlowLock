@@ -1299,7 +1299,15 @@ void UiRuntime::drawGame() {
   ImGui::PopStyleColor();
 
   ImGui::Dummy(ImVec2(0, 6));
-  if (gRtl && !det.empty()) {
+  if (gRtl && det.empty()) {
+    // Mirrored: the answer sits at the far end and the label against the right.
+    ImGui::AlignTextToFramePadding();
+    Txt(st_->eng->launcherRunning() ? Tr("launcher", lang) : Tr("no_game", lang));
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtEnd(Tr("detected", lang));
+    ImGui::PopStyleColor();
+  } else if (gRtl) {
     // Mirrored: the button sits at the far end, the name beside it, the label
     // against the right edge.
     if (engaged) {
@@ -1742,10 +1750,16 @@ void UiRuntime::drawSettings() {
   }
   ImGui::Dummy(ImVec2(0, 6));
   Txt(Tr("language", lang));
+  const std::string arDisp = ShapeArabicUtf8("العربية");
+  std::string arName = arDisp + "###arbtn2";
+  if (gRtl) {
+    // The pair starts at the reading edge, so both buttons move right together.
+    const float pad2 = ImGui::GetStyle().FramePadding.x * 2;
+    ItemRight(ImGui::CalcTextSize("English").x + pad2 + ImGui::GetStyle().ItemSpacing.x +
+              ImGui::CalcTextSize(arDisp.c_str()).x + pad2);
+  }
   if (ImGui::Button("English")) { lang = 0; changed = true; }
   ImGui::SameLine();
-  std::string arLbl = std::string(Tr("language", 1)) + "###arbtn";
-  std::string arName = ShapeArabicUtf8("العربية") + "###arbtn2";
   if (ImGui::Button(arName.c_str())) { lang = 1; changed = true; }
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
@@ -1970,8 +1984,12 @@ void UiRuntime::drawVpn() {
   // flag and its relay count. Flags are drawn, not emoji: Windows shows the two
   // letters for a flag emoji and ImGui's font has no flag glyphs at all.
   ImGui::AlignTextToFramePadding();
-  Txt(Tr("vpn_location", lang));
-  ImGui::SameLine(0, 14 * scale_);
+  // In Arabic the field sits at the far end and the label against the right
+  // edge, so the label is drawn after the field instead of before it.
+  if (!gRtl) {
+    Txt(Tr("vpn_location", lang));
+    ImGui::SameLine(0, 14 * scale_);
+  }
 
   const relays::Snapshot rs = relays::Current();
   const std::string selCode = relays::SelectedCode();
@@ -2020,6 +2038,10 @@ void UiRuntime::drawVpn() {
   if (ImGui::IsItemClicked() || st_->vpnList != 0) {
     st_->vpnList = 0;
     ImGui::OpenPopup("##vpnlocpop");
+  }
+  if (gRtl) {
+    ImGui::SameLine(0, 14 * scale_);
+    TxtEnd(Tr("vpn_location", lang));
   }
   // The list drops down from the field and stops at the window edge, scrolling
   // instead of running off it.
@@ -2102,7 +2124,7 @@ void UiRuntime::drawVpn() {
     }
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8 * scale_);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(16 * scale_, 7 * scale_));
-    if (ImGui::Button(Lbl("vpn_retry", lang, "vpnretry").c_str())) relays::RefreshAsync();
+    if (ButtonStart(Lbl("vpn_retry", lang, "vpnretry").c_str())) relays::RefreshAsync();
     ImGui::PopStyleVar(2);
   } else if (fetchHost.rfind("http://", 0) == 0) {
     ImGui::Dummy(ImVec2(0, 6));
@@ -2132,7 +2154,7 @@ void UiRuntime::drawVpn() {
   ImGui::PushStyleColor(ImGuiCol_Text, canPress ? ImVec4(0.07f, 0.08f, 0.10f, 1.0f) : t.dim);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10 * scale_);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30 * scale_, 11 * scale_));
-  if (ImGui::Button(Lbl(btnKey, lang, "vpnbtn").c_str()) && canPress) {
+  if (ButtonStart(Lbl(btnKey, lang, "vpnbtn").c_str()) && canPress) {
     if (connected) {
       vpn::Stop();
     } else {
