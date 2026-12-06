@@ -22,6 +22,25 @@
 
 static const char* kPlainFilter = "!loopback and (tcp or udp)";
 
+namespace {
+// The driver refuses an open for a moment after it has been replaced or its
+// service restarted (error 1072, "marked for deletion"), and briefly after a
+// hard reset (31). Giving up on the first refusal leaves the machine unshaped
+// without telling anyone, so wait a moment and ask again.
+HANDLE OpenWithRetry(const char* filter, WINDIVERT_LAYER layer, INT16 prio, UINT64 flags, DWORD& last) {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  for (int attempt = 0; attempt < 5; attempt++) {
+    h = WinDivertOpen(filter, layer, prio, flags);
+    if (h != INVALID_HANDLE_VALUE) return h;
+    last = GetLastError();
+    if (last != 1072 && last != 31) return h;
+    Sleep(200);
+  }
+  return h;
+}
+}  // namespace
+
+
 #ifndef PROCESS_POWER_THROTTLING_EXECUTION_SPEED
 #define PROCESS_POWER_THROTTLING_EXECUTION_SPEED 0x1
 typedef struct _PROCESS_POWER_THROTTLING_STATE {
@@ -458,24 +477,6 @@ void Engine::lightLoop() {
     lightRules_->close();
   }
 }
-
-namespace {
-// The driver refuses an open for a moment after it has been replaced or its
-// service restarted (error 1072, "marked for deletion"), and briefly after a
-// hard reset (31). Giving up on the first refusal leaves the machine unshaped
-// without telling anyone, so wait a moment and ask again.
-HANDLE OpenWithRetry(const char* filter, WINDIVERT_LAYER layer, INT16 prio, UINT64 flags, DWORD& last) {
-  HANDLE h = INVALID_HANDLE_VALUE;
-  for (int attempt = 0; attempt < 5; attempt++) {
-    h = WinDivertOpen(filter, layer, prio, flags);
-    if (h != INVALID_HANDLE_VALUE) return h;
-    last = GetLastError();
-    if (last != 1072 && last != 31) return h;
-    Sleep(200);
-  }
-  return h;
-}
-}  // namespace
 
 void Engine::flowLoop() {
   WINDIVERT_ADDRESS addr;
