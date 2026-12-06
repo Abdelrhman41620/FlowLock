@@ -1163,7 +1163,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // card colour back over the wash, so the rows sit in a darker well.
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-  const float tableH = std::min((float)shownCount * rowH + 24 * scale_, ImGui::GetContentRegionAvail().y);
+  const float tableH = std::min((float)shownCount * rowH + 24 * scale_, ImGui::GetContentRegionAvail().y - 1 * scale_);
   if (!ImGui::BeginTable("apps", 6, fl, ImVec2(ImGui::GetContentRegionAvail().x, tableH))) {
     ImGui::PopStyleColor(6);
     ImGui::PopStyleVar();
@@ -1372,14 +1372,17 @@ void UiRuntime::drawApps() {
       shown++;
     }
   }
-  // The mock's own rule, kept exactly: the two cards fill the frame, and the
-  // rows share the table's height between them (flex:1 in the mock). What made
-  // 1.4 look scattered was rows pinned at the top of a full-height card, not
-  // the height itself. Rows keep a 40px floor so a long list stays readable.
+  // The mock filled its frame because it carried twelve rows into it. On a
+  // machine with three, filling the frame the same way gives 150px rows with
+  // the text stranded at the top, which is worse than the gap it removes. So
+  // the cards take the height their contents need, both of them share that
+  // height, and the rows stretch only inside a 40-72px band.
   const float padY = 36 * scale_, titleBlock = 30 * scale_, theadH = 24 * scale_;
-  const float cardH = availH;
+  const float tableNat = padY + titleBlock + theadH + shown * 42 * scale_;
+  const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 90 * scale_ + 40 * scale_;
+  const float cardH = std::clamp(std::max(tableNat, pingNat), 300 * scale_, std::max(300 * scale_, availH));
   float rowH = 42 * scale_;
-  if (shown > 0) rowH = std::max(40 * scale_, (cardH - padY - titleBlock - theadH) / (float)shown);
+  if (shown > 0) rowH = std::clamp((cardH - padY - titleBlock - theadH) / (float)shown, 40 * scale_, 72 * scale_);
   if (lang == 1) {
     drawPingHero(t, lang, pingW, cardH, threshold);
     ImGui::SameLine(0, gap);
