@@ -31,6 +31,8 @@ bool IsDesktopDrawer(const std::string& n) {
       "wmplayer.exe", "obs64.exe", "obs32.exe", "teams.exe", "ms-teams.exe", "zoom.exe", "code.exe",
       "devenv.exe", "photoshop.exe", "premiere pro.exe", "netflix.exe", "spotifywebhelper.exe",
       "systemsettings.exe", "applicationframehost.exe", "lockapp.exe", "taskmgr.exe",
+      "resolve.exe", "blender.exe", "sldworks.exe", "mstsc.exe", "riotclientservices.exe", "riotclientux.exe",
+      "epicgameslauncher.exe", "battle.net.exe", "steamwebhelper.exe", "unrealeditor.exe", "unity.exe", "vmware.exe", "vmware-vmx.exe",
   };
   for (const char* x : kNo)
     if (n == x) return true;
@@ -923,7 +925,7 @@ void Engine::controlLoop() {
       for (auto& g : cfg_.games) pol->games.insert(g);
       for (auto& a : cfg_.allow) pol->allow.insert(a);
       pol->gameMode = cfg_.gameMode;
-      pol->strictCut = cfg_.strictCut;
+      pol->strictCut = cfg_.strictCut && !autoEngaged_;
       {
         std::lock_guard<std::mutex> dl(detMu_);
         pol->engagedGame = engagedGame_;
@@ -1020,7 +1022,7 @@ void Engine::controlLoop() {
         if (mon && GetWindowRect(fg, &wr) && GetMonitorInfoW(mon, &mi)) {
           const double wa = (double)(wr.right - wr.left) * (wr.bottom - wr.top);
           const double ma = (double)(mi.rcMonitor.right - mi.rcMonitor.left) * (mi.rcMonitor.bottom - mi.rcMonitor.top);
-          coversScreen = ma > 0 && wa >= 0.9 * ma;
+          coversScreen = ma > 0 && wa >= 0.7 * ma;
         }
       }
       if (coversScreen && it != pidName.end() && !IsDesktopDrawer(it->second)) {
@@ -1046,7 +1048,7 @@ void Engine::controlLoop() {
         std::lock_guard<std::mutex> dl(detMu_);
         eg = engagedGame_;
       }
-      if (!eg.empty() && !running.count(eg)) engaged_ = false;
+      if (!eg.empty() && !running.count(eg)) { engaged_ = false; autoEngaged_ = false; }
     }
     bool pingActive = pingActive_;
 
@@ -1334,7 +1336,8 @@ std::string Engine::engagedGame() const {
   return engagedGame_;
 }
 
-void Engine::engage(const std::string& game) {
+void Engine::engage(const std::string& game, bool autoMode) {
+  autoEngaged_ = autoMode;
   {
     std::lock_guard<std::mutex> lk(detMu_);
     engagedGame_ = game.empty() ? detected_ : game;
@@ -1344,6 +1347,7 @@ void Engine::engage(const std::string& game) {
 
 void Engine::disengage() {
   engaged_ = false;
+  autoEngaged_ = false;
   std::lock_guard<std::mutex> lk(detMu_);
   engagedGame_.clear();
 }

@@ -21,6 +21,9 @@ struct Snapshot {
   const char* fpsSource = "";  // "etw" when measured, "" when not
 };
 
+// Stops the background thread that reads temperature and GPU load.
+void StopSensors();
+
 // Cheap: call once a second from the UI thread.
 Snapshot Read(uint32_t gamePid);
 

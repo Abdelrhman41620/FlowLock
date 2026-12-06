@@ -128,7 +128,7 @@ Color Pal(int i) {
 std::vector<Reading> Readings(int mask) {
   const Color capCol(255, 0xCB, 0xD5, 0xE1);
   std::vector<Reading> r;
-  if (mask & 1) r.push_back({L"FPS", g_snap.fps >= 0 ? Num(g_snap.fps, L"") : L"--", L"", Pal(0)});
+  if (mask & 1) r.push_back({L"FPS", g_snap.fps > 0.5 ? Num(g_snap.fps, L"") : L"--", L"", Pal(0)});
   if ((mask & 2) && g_snap.cpuTempC > 0) {
     Color c = Pal(1);
     if (g_snap.cpuTempC > 88) c = Color(255, 0xF4, 0x3F, 0x5E);
@@ -163,7 +163,7 @@ void Render(int layout, int corner, int mask) {
   Graphics mg(&scratch);
   mg.SetTextRenderingHint(TextRenderingHintAntiAlias);
   const float numPx = (float)S(14), capPx = (float)S(14), unitPx = (float)S(14);
-  const float gapCap = (float)S(4), gapRow = (float)S(14);
+  const float gapCap = (float)S(7), gapRow = (float)S(18);
   std::vector<Reading> rs = Readings(mask);
   if (rs.empty()) return;
   const int n = (int)rs.size();
@@ -250,6 +250,13 @@ void Render(int layout, int corner, int mask) {
   }
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+  {
+    // The monitor the game is on, not always the primary one.
+    HMONITOR mon = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (mon && GetMonitorInfoW(mon, &mi)) wa = mi.rcWork;
+  }
   const int inX = S(10), inY = S(6);
   POINT dst{(corner == 1 || corner == 3) ? wa.right - inX - w : wa.left + inX,
             (corner == 2 || corner == 3) ? wa.bottom - inY - h : wa.top + inY};
@@ -326,6 +333,7 @@ void EnsureWindow(HINSTANCE inst) {
 void OsdShutdown() {
   if (g_osd) { DestroyWindow(g_osd); g_osd = nullptr; }
   sensors::StopFrameTiming();
+  sensors::StopSensors();
   g_timingStarted = false;
   HFONT* fs[4] = {&g_hero, &g_val, &g_lab, &g_name};
   for (HFONT* f : fs) { if (*f) { DeleteObject(*f); *f = nullptr; } }
@@ -352,6 +360,9 @@ void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
   if (engaged && !eng.engagedGame().empty()) det = eng.engagedGame();
   if ((det.empty() || !inGame) && !forced) {
     if (g_osd) ShowWindow(g_osd, SW_HIDE);
+    // Nothing to show: stop the frame-event session and the sensor thread too.
+    if (g_timingStarted) { sensors::StopFrameTiming(); g_timingStarted = false; }
+    sensors::StopSensors();
     return;
   }
   EnsureWindow(inst);

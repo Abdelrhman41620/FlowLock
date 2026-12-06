@@ -213,7 +213,7 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             std::string d = g_eng->detectedGame();
             if (!d.empty() && g_eng->detectedForeground()) {
               lastTry = nowTick;
-              g_eng->engage(d);
+              g_eng->engage(d, true);
             }
           }
         }

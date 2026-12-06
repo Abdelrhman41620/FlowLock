@@ -23,7 +23,7 @@ bool g_engaged = false;
 DWORD g_engagedAt = 0;
 int g_theme = 0;
 
-const int kW = 420, kH = 52;
+const int kW = 460, kH = 52;
 
 int S(int v) { return (int)((double)v * g_dpi / 96.0 + 0.5); }
 
@@ -121,7 +121,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       SelectObject(dc, g_f2);
       SetTextColor(dc, Edge(t.dim, 1.0));
       std::wstring sub = Widen(g_game);
-      if (g_engaged) sub = Widen(std::string(Tr("gm_only", g_lang)) + " " + g_game);
+      if (g_engaged) {
+        // Say what is really happening: a user-pressed game mode follows the cut/slow
+        // setting, an automatic one only ever slows.
+        bool cut = g_cfg->strictCut && !g_eng->autoEngaged();
+        sub = Widen(std::string(Tr(cut ? "gm_cut" : "gm_slow", g_lang)) + " " + g_game);
+      }
       DrawTextW(dc, sub.c_str(), -1, &l2, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 
       // Right side: a quiet Exit while engaged, nothing while it is only

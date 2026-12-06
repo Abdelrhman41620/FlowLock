@@ -64,8 +64,11 @@ class Engine {
 
   // Game mode is entered by the user (the button or Ctrl+Alt+G), never on its own.
   bool engaged() const { return engaged_; }
+  bool autoEngaged() const { return autoEngaged_; }
   std::string engagedGame() const;
-  void engage(const std::string& game);
+  // autoMode: engaged by the smart detector, not by the user. It only ever slows
+  // background apps (never a full cut), so a wrong guess cannot cost him the internet.
+  void engage(const std::string& game, bool autoMode = false);
   void disengage();
 
   bool gameActive() const { return engaged_; }  // kept for older call sites
@@ -181,6 +184,7 @@ class Engine {
   std::atomic<bool> running_{false};
   std::atomic<bool> panic_{false};
   std::atomic<bool> engaged_{false};
+  std::atomic<bool> autoEngaged_{false};
   std::atomic<bool> pingActive_{false};
   std::atomic<double> pingMs_{0}, pingBase_{0};
   std::atomic<double> pingLoss_{0}, pingJitter_{0};

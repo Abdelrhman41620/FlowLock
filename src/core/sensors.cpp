@@ -104,18 +104,10 @@ double ReadThermalZone() {
   return cached;
 }
 
-double GameWorkingSetMb(uint32_t pid) {
-  if (!pid) return -1;
-  HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid);
-  if (!p) return -1;
-  PROCESS_MEMORY_COUNTERS_EX pmc{};
-  pmc.cb = sizeof(pmc);
-  double mb = -1;
-  if (GetProcessMemoryInfo(p, (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc)))
-    mb = (double)pmc.WorkingSetSize / (1024.0 * 1024.0);
-  CloseHandle(p);
-  return mb;
-}
+// Deliberately does not open the game process at all. Reading its memory would need
+// a handle with PROCESS_VM_READ on the game, which is the one thing an overlay on a
+// protected game should never ask for. The overlay shows whole-machine RAM instead.
+double GameWorkingSetMb(uint32_t) { return -1; }
 
 // ---- Frame timing: ETW on the display stack's own provider ---------------
 // This is how PresentMon measures frames, and it is read-only: we subscribe to
@@ -215,26 +207,48 @@ double ReadGpuPct() {
   std::vector<char> buf(bytes);
   auto* arr = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
   if (PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &bytes, &items, arr) != ERROR_SUCCESS) return last;
-  double sum[4] = {0, 0, 0, 0};
+  // Group by adapter (luid) and engine type so a hybrid laptop's integrated GPU
+  // is never added to the discrete one. The busiest group is reported.
+  std::unordered_map<std::wstring, double> groups;
   bool any = false;
   for (DWORD i = 0; i < items; i++) {
     if (arr[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && arr[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA) continue;
     std::wstring n = arr[i].szName ? arr[i].szName : L"";
-    int k = n.find(L"engtype_3D") != std::wstring::npos ? 0
-          : n.find(L"engtype_Compute") != std::wstring::npos ? 1
-          : n.find(L"engtype_VideoDecode") != std::wstring::npos ? 2
-          : n.find(L"engtype_Copy") != std::wstring::npos ? 3 : -1;
-    if (k < 0) continue;
-    sum[k] += arr[i].FmtValue.doubleValue;
+    size_t lp = n.find(L"luid_");
+    size_t ep = n.find(L"_eng_");
+    size_t tp = n.find(L"engtype_");
+    if (lp == std::wstring::npos || tp == std::wstring::npos) continue;
+    std::wstring luid = n.substr(lp, ep != std::wstring::npos && ep > lp ? ep - lp : 0);
+    std::wstring type = n.substr(tp);
+    if (type != L"engtype_3D" && type != L"engtype_Compute" && type != L"engtype_VideoDecode" && type != L"engtype_Copy") continue;
+    groups[luid + L"|" + type] += arr[i].FmtValue.doubleValue;
     any = true;
   }
   if (!any) return last;
-  double m = std::max(std::max(sum[0], sum[1]), std::max(sum[2], sum[3]));
-  last = m > 100 ? 100 : m;
+  double m = 0;
+  for (auto& kv : groups) m = std::max(m, kv.second);
+  last = m > 100 ? 100 : (m < 0 ? 0 : m);
   return last;
 }
 
+// Temperature (WMI) and GPU (PDH) take milliseconds and can stall, so they run on
+// their own thread once a second; Read() only picks up the latest numbers.
+std::atomic<double> g_temp{-1}, g_gpu{-1};
+std::atomic<bool> g_slowRun{false};
+std::thread g_slow;
+void SlowLoop() {
+  while (g_slowRun.load()) {
+    g_temp = ReadThermalZone();
+    g_gpu = ReadGpuPct();
+    for (int i = 0; i < 10 && g_slowRun.load(); i++) Sleep(100);
+  }
+}
+
 }  // namespace
+
+void StopSensors() {
+  if (g_slowRun.exchange(false) && g_slow.joinable()) g_slow.join();
+}
 
 Snapshot Read(uint32_t gamePid) {
   Snapshot s;
@@ -247,8 +261,12 @@ Snapshot Read(uint32_t gamePid) {
     s.ramUsedMb = (double)(ms.ullTotalPhys - ms.ullAvailPhys) / (1024.0 * 1024.0);
   }
   s.gameRamMb = GameWorkingSetMb(gamePid);
-  s.cpuTempC = ReadThermalZone();
-  s.gpuPct = ReadGpuPct();
+  if (!g_slowRun.exchange(true)) {
+    if (g_slow.joinable()) g_slow.join();
+    g_slow = std::thread(SlowLoop);
+  }
+  s.cpuTempC = g_temp.load();
+  s.gpuPct = g_gpu.load();
   static long long prevFrames = 0;
   static ULONGLONG prevTick = 0;
   long long frames = g_frameCount.load(std::memory_order_relaxed);
