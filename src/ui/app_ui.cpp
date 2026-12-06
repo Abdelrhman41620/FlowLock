@@ -219,50 +219,39 @@ float BtnW(const char* label) {
   return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
 }
 
-// ImGui puts a window's scrollbar on the right whatever the language. In Arabic
-// the reading direction puts it on the left, so these two tabs scroll inside a
-// child with no bar of its own and the bar is drawn on the reading side, where
-// a card that continues is obvious instead of hidden behind the text.
-void ScrollBegin(const char* id, bool rtl, float scale) {
-  if (rtl) {
-    const ImGuiStyle& s = ImGui::GetStyle();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
-                        ImVec2(s.WindowPadding.x + 10 * scale, s.WindowPadding.y));
-    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar();
-  } else {
-    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_None);
+// ImGui only ever draws a window's scrollbar on the right. In Arabic the reading
+// direction puts it on the left, so the page scrolls with no bar of its own and
+// this draws it on the reading side, where a card that continues is obvious
+// instead of hidden behind the text.
+void DrawReadingScrollbar(float scale) {
+  const float maxY = ImGui::GetScrollMaxY();
+  // The bar belongs to a page that actually continues. The content height is
+  // taken from the cursor as well, so the bar appears on the first frame the
+  // page overflows rather than a frame late.
+  const float contentH = ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y;
+  const float viewH = ImGui::GetWindowSize().y;
+  const float over = std::max(maxY, contentH - viewH);
+  if (over <= 1.0f) return;
+  const ImVec2 wp = ImGui::GetWindowPos();
+  const float barW = 8 * scale;
+  const float inset = 2 * scale;
+  const float trackH = std::max(20.f, viewH - inset * 2);
+  const float thumbH = std::max(28 * scale, trackH * (viewH / (viewH + over)));
+  const float span = std::max(1.f, trackH - thumbH);
+  ImGui::SetCursorScreenPos(ImVec2(wp.x + inset, wp.y + inset));
+  ImGui::InvisibleButton("##rtlbar", ImVec2(barW, trackH));
+  const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+  if (ImGui::IsItemActive() && maxY > 1.0f) {
+    const float my = ImGui::GetIO().MousePos.y - (wp.y + inset) - thumbH * 0.5f;
+    ImGui::SetScrollY(std::clamp(my / span, 0.f, 1.f) * maxY);
   }
-}
-void ScrollEnd(bool rtl, float scale) {
-  if (rtl) {
-    const float maxY = ImGui::GetScrollMaxY();
-    if (maxY > 1.0f) {
-      const ImVec2 wp = ImGui::GetWindowPos();
-      const float h = ImGui::GetWindowSize().y;
-      const float barW = 8 * scale;
-      const float inset = 2 * scale;
-      const float trackH = std::max(20.f, h - inset * 2);
-      const float viewH = h;
-      const float thumbH = std::max(28 * scale, trackH * (viewH / (viewH + maxY)));
-      const float span = std::max(1.f, trackH - thumbH);
-      ImGui::SetCursorScreenPos(ImVec2(wp.x + inset, wp.y + inset));
-      ImGui::InvisibleButton("##rtlbar", ImVec2(barW, trackH));
-      const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
-      if (ImGui::IsItemActive()) {
-        const float my = ImGui::GetIO().MousePos.y - (wp.y + inset) - thumbH * 0.5f;
-        ImGui::SetScrollY(std::clamp(my / span, 0.f, 1.f) * maxY);
-      }
-      const float frac = std::clamp(ImGui::GetScrollY() / maxY, 0.f, 1.f);
-      const float y = wp.y + inset + span * frac;
-      ImDrawList* dl = ImGui::GetWindowDrawList();
-      const ImU32 col = ImGui::ColorConvertFloat4ToU32(
-          hot ? ImGui::GetStyleColorVec4(ImGuiCol_ScrollbarGrabActive)
-              : ImGui::GetStyleColorVec4(ImGuiCol_ScrollbarGrab));
-      dl->AddRectFilled(ImVec2(wp.x + inset, y), ImVec2(wp.x + inset + barW, y + thumbH), col, barW * 0.5f);
-    }
-  }
-  ImGui::EndChild();
+  const float frac = std::clamp(ImGui::GetScrollY() / over, 0.f, 1.f);
+  const float y = wp.y + inset + span * frac;
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImU32 col = ImGui::ColorConvertFloat4ToU32(
+      hot ? ImGui::GetStyleColorVec4(ImGuiCol_ScrollbarGrabActive)
+          : ImGui::GetStyleColorVec4(ImGuiCol_ScrollbarGrab));
+  dl->AddRectFilled(ImVec2(wp.x + inset, y), ImVec2(wp.x + inset + barW, y + thumbH), col, barW * 0.5f);
 }
 
 // A button that is the first thing on its line goes to the reading start, so in
@@ -876,11 +865,12 @@ void UiRuntime::draw() {
   }
   // The content area itself is not a surface: every panel composes its own
   // cards, which is what makes the screens read as bento instead of one sheet.
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, rtl ? ImVec2(12 * scale_, 0) : ImVec2(0, 0));
   // A tab whose cards need more room than the window has must show that it
   // continues: a thin, quiet scrollbar instead of a card sliced off at the
-  // window edge with nothing to say there is more.
-  ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 8 * scale_);
+  // window edge with nothing to say there is more. In Arabic that bar is drawn
+  // on the reading side, so ImGui's own right-hand bar is turned off.
+  ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, rtl ? 0.0f : 8 * scale_);
   ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 4 * scale_);
   ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(1, 1, 1, 0.10f));
@@ -910,6 +900,7 @@ void UiRuntime::draw() {
   // A little air under the last card so a scrolled tab does not end flush
   // against the window edge.
   ImGui::Dummy(ImVec2(0, 16 * scale_));
+  if (rtl) DrawReadingScrollbar(scale_);
   ImGui::EndChild();
   ImGui::PopStyleColor(4);
   ImGui::PopStyleColor(1);
@@ -2253,8 +2244,11 @@ bool Seg4(const char* id, int* v, const Theme& t, float scale, const char* const
   bool changed = false;
   ImGui::PushID(id);
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4 * scale, 4 * scale));
-  for (int i = 0; i < 4; i++) {
-    if (i) ImGui::SameLine();
+  for (int k = 0; k < 4; k++) {
+    // Reading order, not left-to-right: in Arabic Critical is the rightmost of
+    // the four, the way the row already runs.
+    const int i = gRtl ? 3 - k : k;
+    if (k) ImGui::SameLine();
     const bool sel = *v == i;
     ImGui::PushStyleColor(ImGuiCol_Button, sel ? t.accent : Mix(t.cardHi, t.dim, 0.18f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, sel ? t.accent : Mix(t.cardHi, t.dim, 0.30f));
@@ -2296,9 +2290,6 @@ void UiRuntime::drawLimits() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
-  const bool rtl = lang == 1;
-  // The tab scrolls in its own child so the bar can sit on the reading side.
-  ScrollBegin("##limscroll", rtl, scale_);
   const float cardW = ImGui::GetContentRegionAvail().x;
 
   // Three pills: three surfaces on one page would squeeze each of them into a
@@ -2814,7 +2805,6 @@ void UiRuntime::drawLimits() {
     ImGui::PopStyleColor();
     CardEnd();
   }
-  ScrollEnd(rtl, scale_);
 }
 // --------------------------------------------------------------- History tab
 namespace {
@@ -2862,9 +2852,6 @@ void UiRuntime::drawHistory() {
   }
   const Theme& t = GetTheme(theme);
   const double now = ImGui::GetTime();
-  const bool rtl = lang == 1;
-  // The tab scrolls in its own child so the bar can sit on the reading side.
-  ScrollBegin("##histscroll", rtl, scale_);
   const float cardW = ImGui::GetContentRegionAvail().x;
 
   // ---- Long-term stats: one bar per day, and the days under it as a table.
@@ -3114,7 +3101,6 @@ void UiRuntime::drawHistory() {
     }
   }
   CardEnd();
-  ScrollEnd(rtl, scale_);
 }
 
 void UiRuntime::drawAbout() {
