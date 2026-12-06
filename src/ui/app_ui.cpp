@@ -573,19 +573,36 @@ void UiRuntime::drawTopBar() {
   const float pillW = ImGui::CalcTextSize(msg).x + 28 * s;
   const float dW = ImGui::CalcTextSize(db).x + 28 * s;
   const float uW = ImGui::CalcTextSize(ub).x + 28 * s;
-  const float wmX = rtl ? (availW - wmW) : 0.0f;
-  const float stX = rtl ? (wmX - 20 * s - pillW) : (wmW + 20 * s);
-  const float dnX = rtl ? 0.0f : (availW - uW - 8 * s - dW);
-  const float upX = rtl ? (dW + 8 * s) : (availW - uW);
-  // left-to-right draw order follows the mirrored positions
+  // The mock groups every pill at the reading start of the bar and leaves one
+  // element at the far end, so the state, download and upload sit together.
+  const float gapP = 8 * s;
+  float stX, dnX, upX, wmX;
+  if (rtl) {
+    stX = availW - pillW;
+    dnX = stX - gapP - dW;
+    upX = dnX - gapP - uW;
+    wmX = 0.0f;
+  } else {
+    stX = 0.0f;
+    dnX = stX + pillW + gapP;
+    upX = dnX + dW + gapP;
+    wmX = availW - wmW;
+  }
   enum Slot { kWord, kState, kDown, kUp };
   Slot order[4];
   float pos[4];
   int n = 0;
-  if (rtl) { order[n] = kDown; pos[n++] = dnX; order[n] = kUp; pos[n++] = upX;
-             order[n] = kState; pos[n++] = stX; order[n] = kWord; pos[n++] = wmX; }
-  else { order[n] = kWord; pos[n++] = wmX; order[n] = kState; pos[n++] = stX;
-         order[n] = kDown; pos[n++] = dnX; order[n] = kUp; pos[n++] = upX; }
+  order[n] = kState; pos[n++] = stX;
+  order[n] = kDown; pos[n++] = dnX;
+  order[n] = kUp; pos[n++] = upX;
+  order[n] = kWord; pos[n++] = wmX;
+  // Draw left to right whatever the language: SameLine wants ascending x.
+  for (int i = 0; i < n; i++)
+    for (int j = i + 1; j < n; j++)
+      if (pos[j] < pos[i]) {
+        float tp = pos[i]; pos[i] = pos[j]; pos[j] = tp;
+        Slot ts = order[i]; order[i] = order[j]; order[j] = ts;
+      }
   for (int i = 0; i < n; i++) {
     float x = pos[i];
     if (i == 0) ImGui::SetCursorPos(ImVec2(padX + x, rowY));
