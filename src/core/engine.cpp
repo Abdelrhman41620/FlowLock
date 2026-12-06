@@ -1018,10 +1018,10 @@ void Engine::updateStats(const std::vector<std::pair<std::string, std::pair<uint
   GetLocalTime(&st);
   int64_t day = stats::DayNumber(st.wYear, st.wMonth, st.wDay);
   std::lock_guard<std::mutex> lk(statsMu_);
-  for (auto& d : deltas) hist_.add(d.first, day, d.second.first, d.second.second);
+  for (auto& d : deltas) statsHist_.add(d.first, day, d.second.first, d.second.second);
   if (day != lastStatsDay_) {
     lastStatsDay_ = day;
-    hist_.prune(day, 90);  // weeks of history, not a lifetime of it
+    statsHist_.prune(day, 90);  // weeks of history, not a lifetime of it
   }
 }
 
@@ -1097,7 +1097,7 @@ void Engine::flushStats() {
   std::string histText, logText;
   {
     std::lock_guard<std::mutex> lk(statsMu_);
-    histText = hist_.save();
+    histText = statsHist_.save();
     logText.swap(connLogBuf_);
   }
   std::error_code ec;
@@ -1139,17 +1139,17 @@ std::string Engine::connLogPath() {
 
 std::vector<stats::Day> Engine::appHistory(const std::string& app) {
   std::lock_guard<std::mutex> lk(statsMu_);
-  return hist_.app(app);
+  return statsHist_.app(app);
 }
 
 std::vector<std::string> Engine::historyApps() {
   std::lock_guard<std::mutex> lk(statsMu_);
-  return hist_.apps();
+  return statsHist_.apps();
 }
 
 std::string Engine::exportHistoryCsv() {
   std::lock_guard<std::mutex> lk(statsMu_);
-  return hist_.csv();
+  return statsHist_.csv();
 }
 
 std::vector<stats::Entry> Engine::recentConnections(size_t max) {
@@ -1206,7 +1206,7 @@ void Engine::updateQuotas(const std::vector<std::shared_ptr<Proc>>& list, const 
     if (f) {
       std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
       std::lock_guard<std::mutex> lk(statsMu_);
-      hist_.load(text);
+      statsHist_.load(text);
     }
   }
   quota::LocalTime lt;
