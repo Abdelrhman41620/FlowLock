@@ -224,9 +224,21 @@ std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok) 
       return json{{"ok", false}, {"error", err}}.dump();
     out["dir"] = dir;
   } else if (c == ipc::cmd::kGetConfig) {
-    std::ifstream f(FlowLockDataDir() / L"config.json");
-    out["config"] = f ? std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>())
-                      : std::string("{}");
+    // The live config, written out if it has never been written: a service on a
+    // fresh machine has defaults in memory and no file yet, and answering "{}"
+    // would tell the window the app has no settings at all.
+    auto path = FlowLockDataDir() / L"config.json";
+    if (!std::filesystem::exists(path)) cfg.save();
+    std::ifstream f(path);
+    std::string text = f ? std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>())
+                         : std::string();
+    if (text.empty()) {
+      cfg.save();
+      std::ifstream f2(path);
+      text = f2 ? std::string((std::istreambuf_iterator<char>(f2)), std::istreambuf_iterator<char>())
+                : std::string("{}");
+    }
+    out["config"] = text;
   } else if (c == ipc::cmd::kSetConfig) {
     const std::string text = args.value("config", std::string());
     json parsed = json::parse(text, nullptr, false);
@@ -364,6 +376,9 @@ void WINAPI ServiceMain(DWORD, wchar_t**) {
 
   static Config cfg;
   cfg.load();
+  // Write the defaults out on a first run, so the window and every later start
+  // read the same file the engine is actually using.
+  if (!std::filesystem::exists(FlowLockDataDir() / L"config.json")) cfg.save();
   static Engine engine(cfg);
   std::string err;
   // Order: config, then the pipe, then the driver handle. A window that
