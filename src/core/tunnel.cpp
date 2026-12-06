@@ -120,7 +120,7 @@ bool Up(const vpngate::Relay& relay, std::string& errKey) {
   wcscpy_s(params.szUserName, L"vpn");
   wcscpy_s(params.szPassword, L"vpn");
   HRASCONN conn = nullptr;
-  const DWORD code = RasDialW(nullptr, nullptr, &params, 0, nullptr, nullptr, &conn);
+  const DWORD code = RasDialW(nullptr, nullptr, &params, 0, nullptr, &conn);
   wchar_t why[512] = {0};
   if (code != 0) RasGetErrorStringW(code, why, 511);
   g_detail = "server=" + relay.ip + " proto=" + relay.proto + " | " + g_setupDetail +
