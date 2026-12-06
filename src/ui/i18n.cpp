@@ -137,6 +137,7 @@ const Entry kEntries[] = {
     {"h_down", "Down", "تنزيل"},
     {"h_up", "Up", "رفع"},
     {"h_export_done", "Saved to", "اتحفظ في"},
+    {"h_export_failed", "Could not write the file", "مقدرتش أكتب الملف"},
     {"h_export_conn", "Export log", "تصدير السجل"},
     {"h_v_allowed", "Allowed", "مسموح"},
     {"h_v_blocked", "Blocked", "محجوب"},

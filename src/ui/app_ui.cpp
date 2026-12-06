@@ -2148,7 +2148,7 @@ void QuotaBar(double used, double limit, const Theme& t, float w, float h) {
 }  // namespace
 void UiRuntime::drawLimits() {
   Config& cfg = *st_->cfg;
-  Engine* eng = st_->eng;
+  Backend* eng = st_->eng;
   int lang, theme;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
@@ -2502,7 +2502,7 @@ ImVec4 VerdictColor(stats::Verdict v, const Theme& t) {
 
 void UiRuntime::drawHistory() {
   Config& cfg = *st_->cfg;
-  Engine* eng = st_->eng;
+  Backend* eng = st_->eng;
   int lang, theme;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
@@ -2551,13 +2551,18 @@ void UiRuntime::drawHistory() {
     }
     ImGui::SameLine(0, 10 * scale_);
     if (ImGui::Button(Tr("h_export", lang))) {
-      std::string dir = ExportDir();
-      std::ofstream out(std::filesystem::path(dir) / "flowlock-history.csv", std::ios::trunc);
-      if (out) out << eng->exportHistoryCsv();
+      // The facade writes both files: locally when the window owns the engine,
+      // through the service when the service does, since the window cannot read
+      // the service's data itself.
+      std::string err;
+      exportOk_ = eng->exportTo(ExportDir(), err);
+      exportErr_ = err;
       ImGui::OpenPopup("##hexp");
     }
     if (ImGui::BeginPopup("##hexp")) {
-      ImGui::TextUnformatted((std::string(Tr("h_export_done", lang)) + "\n" + ExportDir()).c_str());
+      const std::string msg = exportOk_ ? (std::string(Tr("h_export_done", lang)) + "\n" + ExportDir())
+                                        : (std::string(Tr("h_export_failed", lang)) + "\n" + exportErr_);
+      ImGui::TextUnformatted(msg.c_str());
       ImGui::EndPopup();
     }
     RowSep(scale_);
@@ -2636,26 +2641,15 @@ void UiRuntime::drawHistory() {
   ImGui::Combo("##cfilter", &connFilter_, fitems, 7);
   ImGui::SameLine(0, 10 * scale_);
   if (ImGui::Button(Tr("h_export_conn", lang))) {
-    std::string dir = ExportDir();
-    std::ofstream out(std::filesystem::path(dir) / "flowlock-connections.csv", std::ios::trunc);
-    if (out) {
-      out << "\xEF\xBB\xBF" << "time,app,remote,remote_port,protocol,verdict,rule\n";
-      for (auto& e : connRows_) {
-        struct tm tmv {};
-        time_t tt = (time_t)e.ts;
-        localtime_s(&tmv, &tt);
-        char when[32];
-        std::snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d:%02d", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-                      tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
-        out << when << "," << stats::CsvCell(e.app) << "," << stats::CsvCell(e.remote) << "," << e.remotePort << ","
-            << (e.proto == 6 ? "tcp" : e.proto == 17 ? "udp" : "other") << "," << stats::VerdictName(e.verdict) << ","
-            << stats::CsvCell(e.rule) << "\n";
-      }
-    }
+    std::string err;
+    exportOk_ = eng->exportTo(ExportDir(), err);
+    exportErr_ = err;
     ImGui::OpenPopup("##cexp");
   }
   if (ImGui::BeginPopup("##cexp")) {
-    ImGui::TextUnformatted((std::string(Tr("h_export_done", lang)) + "\n" + ExportDir()).c_str());
+    const std::string msg = exportOk_ ? (std::string(Tr("h_export_done", lang)) + "\n" + ExportDir())
+                                      : (std::string(Tr("h_export_failed", lang)) + "\n" + exportErr_);
+    ImGui::TextUnformatted(msg.c_str());
     ImGui::EndPopup();
   }
   RowSep(scale_);

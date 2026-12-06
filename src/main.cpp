@@ -27,6 +27,7 @@
 #include "core/ipc.h"
 #include "core/ipc_selftest.h"
 #include "service.h"
+#include "backend.h"
 #include "core/linebw.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
@@ -45,7 +46,7 @@ constexpr int HOTKEY_GAME = 2;
 enum { ID_OPEN = 100, ID_PANIC, ID_QUIT, ID_GAME };
 
 Config g_cfg;
-Engine* g_eng = nullptr;
+Backend* g_back = nullptr;
 AppState g_state;
 UiRuntime g_ui;
 HINSTANCE g_inst;
@@ -65,7 +66,7 @@ void Notify(const wchar_t* title, const wchar_t* text) {
 // A quota reached 80% or its limit: say so once, in the app's language. Plain
 // logical-order text: the tray balloon does its own right-to-left shaping.
 void ShowQuotaEvents() {
-  for (const auto& e : g_eng->takeQuotaEvents()) {
+  for (const auto& e : g_back->takeQuotaEvents()) {
     int lang;
     {
       std::lock_guard<std::mutex> lk(g_cfg.m);
@@ -116,8 +117,8 @@ void HideUi() {
 }
 
 void TogglePanic() {
-  bool on = !g_eng->panic();
-  g_eng->setPanic(on);
+  bool on = !g_back->panic();
+  g_back->setPanic(on);
   int lang;
   {
     std::lock_guard<std::mutex> lk(g_cfg.m);
@@ -128,7 +129,7 @@ void TogglePanic() {
 
 // A small machine-readable state file, so what the app thinks can be checked from
 // outside (tests, support, a screenshot run) without reading the interface.
-void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
+void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   static DWORD last = 0;
   DWORD now = GetTickCount();
   if (last && now - last < 900) return;
@@ -145,6 +146,10 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["version"] = FLOWLOCK_VERSION;
   j["build"] = FLOWLOCK_BUILD;
   j["engineOk"] = engineOk;
+  // Which side owns the engine, and whether the window can still reach it. A
+  // test outside the app can then tell a client from a second engine.
+  j["serviceMode"] = eng.remote();
+  j["serviceConnected"] = eng.connected();
   j["interceptOn"] = eng.interceptOn();
   j["sniffOn"] = eng.sniffOn();
   j["detectedGame"] = eng.detectedGame();
@@ -200,23 +205,23 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
 }
 
 void ToggleGameMode() {
-  if (!g_eng) return;
+  if (!g_back) return;
   int lang;
   {
     std::lock_guard<std::mutex> lk(g_cfg.m);
     lang = g_cfg.lang;
   }
-  if (g_eng->engaged()) {
-    g_eng->disengage();
+  if (g_back->engaged()) {
+    g_back->disengage();
     Notify(L"FlowLock", Widen(Tr("game_off", lang)).c_str());
     return;
   }
-  std::string det = g_eng->detectedGame();
+  std::string det = g_back->detectedGame();
   if (det.empty()) {
     Notify(L"FlowLock", Widen(Tr("no_game_notify", lang)).c_str());
     return;
   }
-  g_eng->engage(det);
+  g_back->engage(det);
   Notify(L"FlowLock", Widen(Tr("game_on", lang)).c_str());
 }
 
@@ -228,8 +233,8 @@ void TrayMenu() {
     lang = g_cfg.lang;
   }
   AppendMenuW(m, MF_STRING, ID_OPEN, Widen(Tr("open", lang)).c_str());
-  AppendMenuW(m, MF_STRING | (g_eng->engaged() ? MF_CHECKED : 0), ID_GAME, L"Game mode (Ctrl+Alt+G)");
-  AppendMenuW(m, MF_STRING | (g_eng->panic() ? MF_CHECKED : 0), ID_PANIC, L"Panic Mute (Ctrl+Alt+M)");
+  AppendMenuW(m, MF_STRING | (g_back->engaged() ? MF_CHECKED : 0), ID_GAME, L"Game mode (Ctrl+Alt+G)");
+  AppendMenuW(m, MF_STRING | (g_back->panic() ? MF_CHECKED : 0), ID_PANIC, L"Panic Mute (Ctrl+Alt+M)");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, ID_QUIT, L"Quit");
   POINT pt;
@@ -258,15 +263,15 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       return 0;
     case WM_TIMER:
       if (w == TIMER_TICK) {
-        OsdTick(g_inst, g_cfg, *g_eng);
-        OverlayTick(g_inst, g_cfg, *g_eng);
-        if (g_eng) WriteStatus(g_cfg, *g_eng, true);
-        if (g_eng) ShowQuotaEvents();
-        if (g_cfg.dirty) g_cfg.save();
+        OsdTick(g_inst, g_cfg, *g_back);
+        OverlayTick(g_inst, g_cfg, *g_back);
+        if (g_back) WriteStatus(g_cfg, *g_back, true);
+        if (g_back) ShowQuotaEvents();
+        if (g_cfg.dirty && g_back) g_back->saveConfig(g_cfg);
       }
       return 0;
     case WM_ENDSESSION:
-      if (w) { g_cfg.save(); }
+      if (w && g_back) g_back->saveConfig(g_cfg);
       return 0;
   }
   return DefWindowProcW(h, m, w, l);
@@ -975,15 +980,11 @@ static int SelfTestVpn() {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_inst = inst;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-  // The service is the one shaping traffic when it is installed and running.
-  // A second engine in the window would fight it over the same packets.
-  if (cmdLine && std::wstring(cmdLine).find(L"--") == std::wstring::npos && svc::ServiceRunning()) {
-    MessageBoxW(nullptr,
-                L"FlowLock's service is running and is the one enforcing your rules.\n"
-                L"This build's window cannot connect to it yet.",
-                L"FlowLock", MB_OK | MB_ICONINFORMATION);
-    return 0;
-  }
+  // The service is the one shaping traffic when it is installed and running, so
+  // the window becomes its client instead of starting a second engine over the
+  // same packets. A run with a "--" switch is a test and keeps its own engine.
+  const bool remoteMode =
+      svc::ServiceRunning() && !(cmdLine && std::wstring(cmdLine).find(L"--") != std::wstring::npos);
   {
     std::wstring c0 = cmdLine ? cmdLine : L"";
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
@@ -1087,9 +1088,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
   }
   Engine engine(g_cfg);
-  g_eng = &engine;
+  Backend back(remoteMode ? nullptr : &engine);
+  g_back = &back;
   g_state.cfg = &g_cfg;
-  g_state.eng = &engine;
+  g_state.eng = &back;
+  // Remote: the settings are the service's, read through the pipe, so the window
+  // and the service can never disagree about what is being enforced.
+  if (remoteMode) back.loadConfig(g_cfg);
   g_state.driverOff = g_cfg.noDriver;
   g_state.lightMode = g_cfg.lightMode && !g_cfg.noDriver;
   // Anything a previous run left behind (a crash, a killed process) is cleared
@@ -1102,13 +1107,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       stale.close();
     }
   }
-  if (g_state.driverOff)
+  if (remoteMode) {
+    g_state.engineOk = true;  // the service is the engine; the window only asks
+  } else if (g_state.driverOff) {
     g_state.engineOk = false;
-  else if (g_state.lightMode)
+  } else if (g_state.lightMode) {
     g_state.engineOk = engine.startLight(g_state.engineErr);
-  else
+  } else {
     g_state.engineOk = engine.start(g_state.engineErr);
-  if (!engageArg.empty()) engine.engage(engageArg);
+  }
+  if (!engageArg.empty()) back.engage(engageArg);
   // Test hook: pin the guard's decision so a measurement can compare the same
   // traffic with and without the clamp. Not reachable from the interface.
   if (std::wstring(cmdLine ? cmdLine : L"").find(L"--ping-force") != std::wstring::npos)

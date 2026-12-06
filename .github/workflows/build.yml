@@ -1148,6 +1148,54 @@ jobs:
             $u = Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait
             Write-Host "TEST service uninstall-exit=$($u.ExitCode)"
           }
+      - name: Window as a service client (it shows the service's numbers, and says so when the service goes)
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $exe = "dist/FlowLock/FlowLock.exe"
+          $status = Join-Path $env:APPDATA "FlowLock\status.json"
+          try {
+            $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
+            if ($i.ExitCode -ne 0) { throw "service install failed" }
+            Start-Service FlowLockSvc
+            $s = Get-Service FlowLockSvc
+            $deadline = (Get-Date).AddSeconds(45)
+            do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
+            if ($s.Status -ne "Running") { throw "the service did not reach Running" }
+            Remove-Item $status -Force -ErrorAction SilentlyContinue
+            # No switches at all: the window has to find the service by itself.
+            $w = Start-Process -FilePath $exe -PassThru
+            Start-Sleep -Seconds 12
+            Write-Host "TEST client window-alive=$(-not $w.HasExited)"
+            if ($w.HasExited) { throw "the window exited instead of connecting to the service" }
+            $st = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+            if (-not $st) { throw "the window did not write a status file" }
+            Write-Host "TEST client serviceMode=$($st.serviceMode) connected=$($st.serviceConnected) engineOk=$($st.engineOk) down=$($st.downBps) up=$($st.upBps) apps=$(@($st.apps).Count) quotas=$(@($st.quotas).Count)"
+            if (-not $st.serviceMode) { throw "the window did not switch to service mode" }
+            if (-not $st.serviceConnected) { throw "the window could not talk to the service over the pipe" }
+            if (@($st.apps).Count -lt 1) { throw "the window got no app list from the service" }
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("dist/shots/service-client.png")
+            # The service goes away under the open window: it must say so rather
+            # than keep drawing the last numbers as if they were live.
+            Stop-Service FlowLockSvc
+            Start-Sleep -Seconds 5
+            $st2 = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+            Write-Host "TEST client after-service-stop connected=$($st2.serviceConnected) mode=$($st2.serviceMode) alive=$(-not $w.HasExited)"
+            if ($st2.serviceConnected) { throw "the window still claims a connection after the service stopped" }
+            if ($w.HasExited) { throw "the window died when the service stopped" }
+            $bmp2 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+            $g2.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp2.Save("dist/shots/service-client-stopped.png")
+            Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue
+          } finally {
+            Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
+          }
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
         continue-on-error: true

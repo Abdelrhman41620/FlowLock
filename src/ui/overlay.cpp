@@ -8,7 +8,7 @@
 
 namespace {
 HWND g_w = nullptr;
-Engine* g_eng = nullptr;
+Backend* g_eng = nullptr;
 Config* g_cfg = nullptr;
 HINSTANCE g_inst = nullptr;
 HFONT g_font1 = nullptr, g_font2 = nullptr;
@@ -171,7 +171,7 @@ void OverlayShutdown() {
   if (g_font2) { DeleteObject(g_font2); g_font2 = nullptr; }
 }
 
-void OverlayTick(HINSTANCE inst, Config& cfg, Engine& eng) {
+void OverlayTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   g_inst = inst;
   g_eng = &eng;
   g_cfg = &cfg;

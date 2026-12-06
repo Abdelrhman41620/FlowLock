@@ -3,14 +3,14 @@
 #include <vector>
 #include <windows.h>
 #include "config.h"
-#include "core/engine.h"
+#include "backend.h"
 #include "core/stats.h"
 #include "core/doctor.h"
 #include "ui/theme.h"
 
 struct AppState {
   Config* cfg = nullptr;
-  Engine* eng = nullptr;
+  Backend* eng = nullptr;
   bool engineOk = false;
   std::string engineErr;
   int startTab = 0;
@@ -80,6 +80,9 @@ class UiRuntime {
   int nrPort_ = 0, nrLocal_ = 0, nrProto_ = 0, nrDown_ = 0, nrUp_ = 0;
   bool nrBlock_ = false;
   int dragRule_ = -1;
+  // What the last export said: the folder it wrote to, or why it could not.
+  bool exportOk_ = true;
+  std::string exportErr_;
   void createRtv();
 
   HWND hwnd_ = nullptr;

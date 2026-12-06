@@ -62,4 +62,9 @@ struct Config {
 
   void load();
   void save();
+  // The same parse and the same JSON, from and to text. The window asks the
+  // service for its settings instead of reading its own copy, and sends a
+  // change back the same way, so one file decides what both sides run.
+  void loadText(const std::string& text);
+  std::string saveText();
 };

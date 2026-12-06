@@ -75,6 +75,30 @@ json StatusJson(Engine& eng, Config& cfg) {
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
   j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
   j["connTracked"] = (long long)eng.connTracked();
+  // Everything the window draws, so one poll answers every gauge on screen and
+  // the window never has to guess what the service is doing.
+  j["prioClamping"] = eng.prioClamping();
+  j["pingMs"] = eng.pingMs();
+  j["pingNormalMs"] = eng.pingBaseline();
+  j["pingLossPct"] = eng.pingLossPct();
+  j["pingJitterMs"] = eng.pingJitterMs();
+  j["pingGuardState"] = eng.pingState();
+  j["pingGuardActive"] = eng.pingGuardActive();
+  j["pingHistory"] = eng.pingHistory();
+  j["detectedGame"] = eng.detectedGame();
+  j["detectedForeground"] = eng.detectedForeground();
+  j["launcher"] = eng.launcherRunning();
+  j["interceptOn"] = eng.interceptOn();
+  j["sniffOn"] = eng.sniffOn();
+  j["blockedApps"] = eng.blockedApps();
+  j["throttledApps"] = eng.throttledApps();
+  j["blockedNames"] = eng.blockedNames();
+  j["lightMode"] = eng.light();
+  j["lightBlocked"] = eng.lightBlocked();
+  j["lightThrottled"] = eng.lightThrottled();
+  j["lightError"] = eng.lightError();
+  j["lightWant"] = eng.lightWantList();
+  j["running"] = eng.running();
   j["pid"] = (int)GetCurrentProcessId();
   json apps = json::array();
   for (const auto& r : eng.snapshot()) {
@@ -92,6 +116,10 @@ json StatusJson(Engine& eng, Config& cfg) {
                   {"app", q.app},
                   {"usedMB", q.used / (1024ull * 1024ull)},
                   {"limitMB", q.limit / (1024ull * 1024ull)},
+                  // Exact bytes as well: a bar drawn from whole megabytes sits
+                  // at zero for the first megabyte of a 5 MB quota.
+                  {"usedBytes", q.used},
+                  {"limitBytes", q.limit},
                   {"reached", q.reached},
                   {"action", q.action}});
   j["quotas"] = qs;
@@ -184,6 +212,22 @@ std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok) 
     out["quotas"] = json::array();
     for (const auto& q : eng.quotaStatus())
       out["quotas"].push_back({{"id", q.id}, {"usedMB", q.used / (1024ull * 1024ull)}});
+  } else if (c == ipc::cmd::kEvents) {
+    // Quota warnings belong to whoever shows them. The service hands them over
+    // and forgets them, so a window that was closed during the crossing still
+    // gets told the moment it opens.
+    json evs = json::array();
+    for (const auto& e : eng.takeQuotaEvents())
+      evs.push_back({{"id", e.id},
+                     {"app", e.app},
+                     {"warn", e.kind == quota::EventKind::Warn},
+                     {"pct", e.pct},
+                     {"usedMB", e.used / (1024ull * 1024ull)},
+                     {"limitMB", e.limit / (1024ull * 1024ull)},
+                     {"action", e.action}});
+    out["events"] = evs;
+  } else if (c == ipc::cmd::kLineMeasure) {
+    out["started"] = eng.measureLineNow();
   } else if (c == ipc::cmd::kQuotaReset) {
     eng.resetQuota(args.value("id", std::string()));
   } else if (c == ipc::cmd::kHistory) {

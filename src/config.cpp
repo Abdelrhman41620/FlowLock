@@ -30,6 +30,15 @@ static std::filesystem::path ConfigPath() {
 std::filesystem::path FlowLockDataDir() { return ConfigPath().parent_path(); }
 
 void Config::load() {
+  std::string text;
+  {
+    std::ifstream f(ConfigPath());
+    if (f) text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  }
+  loadText(text);
+}
+
+void Config::loadText(const std::string& text) {
   std::lock_guard<std::mutex> lk(m);
   games = {"valorant-win64-shipping.exe", "valorant.exe", "cs2.exe", "dota2.exe",
            "fortniteclient-win64-shipping.exe", "overwatch.exe", "r5apex.exe", "leagueoflegends.exe",
@@ -39,10 +48,8 @@ void Config::load() {
            "thefinals.exe", "bf2042.exe", "bf6.exe", "fc25.exe", "eafc25.exe", "minecraft.windows.exe",
            "gta5.exe", "gtav.exe", "warframe.x64.exe", "apex_legends.exe"};
   allow = {"discord.exe", "discordcanary.exe", "discordptb.exe"};
-  std::ifstream f(ConfigPath());
-  if (!f) return;
   try {
-    json j = json::parse(f, nullptr, true, true);
+    json j = json::parse(text, nullptr, true, true);
     theme = j.value("theme", theme);
     lang = j.value("lang", lang);
     gameMode = j.value("gameMode", gameMode);
@@ -133,7 +140,7 @@ void Config::load() {
   }
 }
 
-void Config::save() {
+std::string Config::saveText() {
   json j;
   {
     std::lock_guard<std::mutex> lk(m);
@@ -191,7 +198,12 @@ void Config::save() {
     }
     j["rules"] = r;
   }
+  return j.dump(2);
+}
+
+void Config::save() {
+  const std::string text = saveText();
   std::ofstream f(ConfigPath(), std::ios::trunc);
-  if (f) f << j.dump(2);
+  if (f) f << text;
   dirty = false;
 }

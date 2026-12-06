@@ -51,6 +51,8 @@ inline constexpr const char* kQuotaReset = "quota.reset";
 inline constexpr const char* kHistory = "history";
 inline constexpr const char* kConnections = "connections";
 inline constexpr const char* kExport = "export";
+inline constexpr const char* kEvents = "events";
+inline constexpr const char* kLineMeasure = "line.measure";
 }  // namespace cmd
 
 }  // namespace ipc

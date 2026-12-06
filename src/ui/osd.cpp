@@ -53,7 +53,7 @@ void OsdShutdown() {
   if (g_font) { DeleteObject(g_font); g_font = nullptr; }
 }
 
-void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
+void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   bool on;
   int theme;
   int lang;
