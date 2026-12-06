@@ -112,6 +112,8 @@ const Entry kEntries[] = {
     {"vpn_relays", "relays", "سيرفرات"},
     {"vpn_via", "Through", "عن طريق"},
     {"vpn_retry", "Try again", "جرّب تاني"},
+    {"vpn_https", "VPN list: HTTPS only", "لستة الـ VPN: HTTPS بس"},
+    {"vpn_https_hint", "On: the list is only fetched over HTTPS. If the main VPNGate site is blocked, the tab says so and offers Try again instead of using a plain-HTTP mirror.", "لو مفعّل: اللستة بتتجاب بـ HTTPS بس. ولو موقع VPNGate الأساسي محجوب، التاب بيقولك ويبقى فيه جرّب تاني بدل ما يستخدم سيرفر بديل بـ HTTP من غير تشفير."},
     {"vpn_why", "Last try:", "آخر محاولة:"},
     {"vpn_mirror", "The list came from a mirror over plain HTTP, so it could have been altered on the way.", "اللستة جاية من سيرفر بديل بـ HTTP من غير تشفير، فممكن يكون اتغيّر في الطريق."},
     {"vpn_nolist", "The relay list is not here yet.", "قائمة السيرفرات لسه مش موجودة."},

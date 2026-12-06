@@ -48,6 +48,40 @@ bool IsIpv4(const std::string& s) {
   return parts == 4;
 }
 
+// Public means: not loopback, not RFC1918, not link-local, not CGNAT, not
+// multicast or reserved. A relay list that says 127.0.0.1 or 192.168.1.1 is
+// either broken or trying to make this app touch something on his own machine.
+bool IsPublicIpv4Impl(const std::string& ip) {
+  int part[4] = {0, 0, 0, 0};
+  int n = 0;
+  size_t i = 0;
+  while (i < ip.size() && n < 4) {
+    int v = 0, d = 0;
+    while (i < ip.size() && isdigit((unsigned char)ip[i])) {
+      v = v * 10 + (ip[i] - '0');
+      d++;
+      i++;
+    }
+    if (d == 0) return false;
+    part[n++] = v;
+    if (i < ip.size()) {
+      if (ip[i] != '.') return false;
+      i++;
+    }
+  }
+  if (n != 4) return false;
+  const int a = part[0], b = part[1];
+  if (a == 0 || a == 10 || a == 127) return false;
+  if (a == 169 && b == 254) return false;
+  if (a == 172 && b >= 16 && b <= 31) return false;
+  if (a == 192 && b == 168) return false;
+  if (a == 100 && b >= 64 && b <= 127) return false;
+  if (a == 192 && b == 0 && part[2] == 0) return false;
+  if (a == 198 && (b == 18 || b == 19)) return false;
+  if (a >= 224) return false;  // multicast and reserved
+  return true;
+}
+
 void SplitComma(const std::string& line, std::vector<std::string>& out) {
   out.clear();
   size_t start = 0;
@@ -149,6 +183,8 @@ void ReadProtoPort(const std::string& cfg, Relay& relay) {
 }  // namespace
 
 const char* Endpoint() { return "https://www.vpngate.net/api/iphone/"; }
+
+bool IsPublicIpv4(const std::string& ip) { return IsPublicIpv4Impl(ip); }
 
 // Where else the same CSV can be had. The main site is HTTPS; the mirrors are
 // plain HTTP on non-standard ports, as the sites page publishes them, so they
@@ -261,14 +297,21 @@ bool FetchOne(const std::string& url, bool direct, std::string& body, Attempt& a
   return done(ok);
 }
 
-bool Fetch(std::string& body, FetchInfo& info, const std::string& prefer) {
+bool Fetch(std::string& body, FetchInfo& info, const std::string& prefer, bool httpsOnly) {
   info = FetchInfo();
   std::vector<const Source*> order;
   for (const auto& src : Sources()) {
+    if (httpsOnly && src.plainHttp) continue;
     if (prefer == src.url) order.insert(order.begin(), &src);
   }
-  for (const auto& src : Sources())
+  for (const auto& src : Sources()) {
+    if (httpsOnly && src.plainHttp) continue;
     if (prefer != src.url) order.push_back(&src);
+  }
+  if (order.empty()) {
+    info.summary = "no HTTPS address to try (the mirrors are plain HTTP)";
+    return false;
+  }
   for (const Source* src : order) {
     for (int pass = 0; pass < 2; pass++) {
       const bool direct = pass == 1;
@@ -357,7 +400,9 @@ bool Parse(const std::string& body, std::vector<Relay>& out) {
     Relay r;
     r.host = Trim(tok[0]);
     r.ip = Trim(tok[1]);
-    if (r.host.empty() || !IsIpv4(r.ip)) continue;
+    // Only a public address is dialled. A list that names loopback, the LAN,
+    // link-local or CGNAT space is refused here rather than at connect time.
+    if (r.host.empty() || !IsIpv4(r.ip) || !IsPublicIpv4Impl(r.ip)) continue;
     r.score = atoi(Trim(tok[2]).c_str());
     r.ping = atoi(Trim(tok[3]).c_str());
     r.speed = atoi(Trim(tok[4]).c_str());

@@ -55,6 +55,9 @@ Source: "..\dist\FlowLock\WinDivert.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\FlowLock\WinDivert64.sys"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\dist\FlowLock\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\FlowLock\README.md"; DestDir: "{app}"; Flags: ignoreversion
+; The relay list the build fetched, so a first run on a blocked line still has
+; countries to choose from. It is loaded as stale and refreshed on first use.
+Source: "..\dist\FlowLock\relays-seed.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

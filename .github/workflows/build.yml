@@ -274,6 +274,28 @@ jobs:
             }
             if ($best) { Write-Host "TOUR crash-symbol rva=0x$($off.ToString('x')) nearest=$($best.sym)+0x$(($off - $best.rva).ToString('x'))" }
           }
+      - name: Fetch the relay seed for the installer
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          # The list that ships inside the setup. Without it a first run on a line
+          # where vpngate.net is blocked has nothing to show at all.
+          $urls = @("https://www.vpngate.net/api/iphone/",
+                    "http://119.201.132.108:24987/api/iphone/",
+                    "http://153.226.56.61:6330/api/iphone/",
+                    "http://182.171.9.34:10860/api/iphone/",
+                    "http://223.204.196.223:14727/api/iphone/")
+          $got = $null
+          foreach ($u in $urls) {
+            try {
+              $body = (Invoke-WebRequest -UseBasicParsing -Uri $u -TimeoutSec 40).Content
+              if ($body -match '#HostName') { $got = $body; Write-Host "TEST seed from $u bytes=$($body.Length)"; break }
+            } catch { Write-Host "TEST seed failed $u $($_.Exception.Message)" }
+          }
+          if (-not $got) { Write-Host "TEST seed none"; exit 0 }
+          Set-Content -Path "dist/FlowLock/relays-seed.txt" -Value $got -Encoding utf8
+          Write-Host "TEST seed written bytes=$((Get-Item 'dist/FlowLock/relays-seed.txt').Length)"
+
       - name: Build installer (Inno Setup)
         shell: pwsh
         timeout-minutes: 10
@@ -530,7 +552,7 @@ jobs:
           $target = "C:\Program Files\FlowLock"
           $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:TEMP\fl-install.log" -PassThru -Wait
           Write-Host "TEST install exit=$($p.ExitCode)"
-          foreach ($f in @("FlowLock.exe","WinDivert.dll","WinDivert64.sys")) {
+          foreach ($f in @("FlowLock.exe","WinDivert.dll","WinDivert64.sys","relays-seed.txt")) {
             Write-Host "TEST installed $f = $(Test-Path (Join-Path $target $f))"
           }
           $start = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlowLock\FlowLock.lnk"

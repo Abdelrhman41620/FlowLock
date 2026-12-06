@@ -44,6 +44,7 @@ void Config::load() {
     autostart = j.value("autostart", autostart);
     noDriver = j.value("noDriver", noDriver);
     lightMode = j.value("lightMode", lightMode);
+    vpnHttpsOnly = j.value("vpnHttpsOnly", vpnHttpsOnly);
     pingTarget = j.value("pingTarget", pingTarget);
     pingThreshold = j.value("pingThreshold", pingThreshold);
     bgLimitKB = j.value("bgLimitKB", bgLimitKB);
@@ -84,6 +85,7 @@ void Config::save() {
     j["autostart"] = autostart;
     j["noDriver"] = noDriver;
     j["lightMode"] = lightMode;
+    j["vpnHttpsOnly"] = vpnHttpsOnly;
     j["pingTarget"] = pingTarget;
     j["pingThreshold"] = pingThreshold;
     j["bgLimitKB"] = bgLimitKB;

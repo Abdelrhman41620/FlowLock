@@ -66,7 +66,10 @@ struct FetchInfo {
   std::string summary;            // one plain sentence about the last failure
 };
 // Tries the remembered host first, then the rest. `prefer` may be empty.
-bool Fetch(std::string& body, FetchInfo& info, const std::string& prefer);
+// `httpsOnly` drops every plain-HTTP mirror: the user's choice, and it means a
+// fetch either arrives over TLS or does not happen at all.
+bool Fetch(std::string& body, FetchInfo& info, const std::string& prefer,
+           bool httpsOnly = false);
 // One URL, no fallback: used by the self-test to prove failures are reported.
 bool FetchOne(const std::string& url, bool direct, std::string& body, Attempt& attempt);
 
@@ -95,6 +98,11 @@ bool DecodeConfig(const std::string& b64, std::string& out);
 // Best relay in a country: measured relays first (lowest ping), then fastest.
 // Null when the country has none.
 const Relay* Best(const std::vector<Relay>& relays, const std::string& code);
+
+// True for an address the app is willing to dial: a public IPv4 address. The
+// list is data from the network, so it is not allowed to point the app at
+// loopback, the LAN, link-local, CGNAT or multicast space.
+bool IsPublicIpv4(const std::string& ip);
 
 // A real TCP connect to the relay's host and port: the honest check that the
 // relay is reachable from this machine, before anything is committed.

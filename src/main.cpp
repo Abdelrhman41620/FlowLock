@@ -506,6 +506,25 @@ static int SelfTestVpn() {
           "best relay has the lowest measured ping, proto and port read from its config");
     check("relay-header", !vpngate::Parse("<html>not vpngate</html>", list),
           "a response without the #HostName header is refused");
+    // A list from the network must not be able to point the app at his own
+    // machine or his LAN.
+    {
+      std::vector<vpngate::Relay> priv;
+      const std::string row =
+          "private-vpn,127.0.0.1,1,10,1000,JP,Japan,1,1,1,1,,,x,"
+          "Y2xpZW50CmRldiB0dW4KcHJvdG8gdGNwCnJlbW90ZSAxMjcuMC4wLjEgNDQzCmNhIGNhLmNydApjZXJ0IGNlcnQuY3J0CmtleSBrZXkua2V5Cg==";
+      const std::string body = "*vpn_servers\n#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort\n" + row + "\n";
+      const bool parsed = vpngate::Parse(body, priv);
+      check("relay-private-refused", !parsed && priv.empty(),
+            parsed ? ("kept " + std::to_string(priv.size()) + " private rows")
+                   : "loopback row refused, nothing to dial");
+      check("relay-public-check", vpngate::IsPublicIpv4("219.100.37.1") &&
+                                      !vpngate::IsPublicIpv4("192.168.1.1") &&
+                                      !vpngate::IsPublicIpv4("10.0.0.1") &&
+                                      !vpngate::IsPublicIpv4("100.64.0.1") &&
+                                      !vpngate::IsPublicIpv4("169.254.1.1"),
+            "public addresses pass, LAN, loopback, CGNAT and link-local do not");
+    }
     relays::DebugSet(countries, true, true);
     check("relay-stale", relays::Current().stale && relays::Current().have,
           "last good list kept and marked stale after a failed refresh");
@@ -590,6 +609,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   bool startInTray = std::wstring(cmdLine ? cmdLine : L"").find(L"--tray") != std::wstring::npos;
 
   g_cfg.load();
+  relays::SetHttpsOnly(g_cfg.vpnHttpsOnly);
   std::string engageArg;  // --engage=<exe>: tests force game mode on for a name
   {
     // optional preview switches used by the CI screenshot tour

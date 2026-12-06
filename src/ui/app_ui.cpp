@@ -950,6 +950,7 @@ void UiRuntime::drawSettings() {
   bool osd = cfg.osd;
   bool noDrv = cfg.noDriver;
   bool lightOn = cfg.lightMode;
+  bool httpsOnly = cfg.vpnHttpsOnly;
   lk.unlock();
   const Theme& t = GetTheme(theme);
   bool changed = false;
@@ -997,6 +998,16 @@ void UiRuntime::drawSettings() {
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr("nodrv_hint", lang));
   ImGui::PopStyleColor();
+  if (Toggle("##vpnhttps", &httpsOnly, t)) {
+    changed = true;
+    relays::SetHttpsOnly(httpsOnly);
+  }
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("vpn_https", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("vpn_https_hint", lang));
+  ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 10));
   bool panic = st_->eng->panic();
   if (Toggle("##panic", &panic, t)) st_->eng->setPanic(panic);
@@ -1016,6 +1027,7 @@ void UiRuntime::drawSettings() {
     cfg.osd = osd;
     cfg.noDriver = noDrv;
     cfg.lightMode = lightOn;
+    cfg.vpnHttpsOnly = httpsOnly;
     cfg.dirty = true;
   }
 }

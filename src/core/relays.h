@@ -56,6 +56,10 @@ std::vector<vpngate::Relay> Relays();
 bool PickRelay(const std::string& code, vpngate::Relay& out);
 
 // CI and the self-test only.
+// The user's choice: never fall back to a plain-HTTP mirror.
+void SetHttpsOnly(bool on);
+bool HttpsOnly();
+
 void UseDemoList();
 void DebugSet(const std::vector<Country>& list, bool have, bool stale);
 

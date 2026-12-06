@@ -26,6 +26,7 @@ std::atomic<bool> g_busy{false};
 uint64_t g_lastTryMs = 0;
 std::string g_host;        // the address that answered last time, guarded by g_m
 std::string g_lastError;   // the plain sentence about the last failed fetch
+bool g_httpsOnly = false;
 uint64_t g_lastTryUnix = 0;
 
 const uint64_t kRefreshMs = 30ull * 60ull * 1000ull;  // 30 minutes
@@ -41,6 +42,18 @@ std::wstring CacheW() { return DirW() + L"\\relays-cache.txt"; }
 std::wstring SelW() { return DirW() + L"\\country.txt"; }
 std::wstring HostW() { return DirW() + L"\\host.txt"; }
 std::wstring LogW() { return DirW() + L"\\fetch-log.txt"; }
+
+// The list that shipped with the installer. A first run on a line where the
+// site is blocked would otherwise have nothing to show at all.
+std::wstring SeedW() {
+  wchar_t exe[MAX_PATH] = {0};
+  const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return std::wstring();
+  std::wstring path(exe, n);
+  const size_t slash = path.find_last_of(L'\\');
+  if (slash == std::wstring::npos) return std::wstring();
+  return path.substr(0, slash) + L"\\relays-seed.txt";
+}
 
 bool ReadText(const std::wstring& path, std::string& out) {
   HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
@@ -128,7 +141,13 @@ void Load() {
     g_host = host;
   }
   std::string text;
-  if (!ReadText(CacheW(), text)) return;
+  if (!ReadText(CacheW(), text)) {
+    // No cache yet: the list that came with the installer is better than an
+    // empty tab, and it is marked stale so it is never presented as current.
+    std::string seed;
+    if (ReadText(SeedW(), seed)) Apply(seed, 0, true);
+    return;
+  }
   uint64_t at = 0;
   if (text.rfind("fetched=", 0) == 0) {
     const size_t nl = text.find('\n');
@@ -170,7 +189,12 @@ bool RefreshNow() {
     prefer = g_host;
   }
   vpngate::FetchInfo info;
-  const bool got = vpngate::Fetch(body, info, prefer);
+  bool httpsOnly = false;
+  {
+    std::lock_guard<std::mutex> lk(g_m);
+    httpsOnly = g_httpsOnly;
+  }
+  const bool got = vpngate::Fetch(body, info, prefer, httpsOnly);
   std::string why;
   if (!got) {
     why = info.summary.empty() ? "the list could not be fetched" : info.summary;
@@ -282,6 +306,16 @@ uint64_t LastTryUnix() {
   Load();
   std::lock_guard<std::mutex> lk(g_m);
   return g_lastTryUnix;
+}
+
+void SetHttpsOnly(bool on) {
+  std::lock_guard<std::mutex> lk(g_m);
+  g_httpsOnly = on;
+}
+
+bool HttpsOnly() {
+  std::lock_guard<std::mutex> lk(g_m);
+  return g_httpsOnly;
 }
 
 int TotalRelays() {
