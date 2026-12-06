@@ -241,7 +241,7 @@ bool Backend::prioClamping() const {
 }
 bool Backend::measureLineNow() {
   if (eng_) return eng_->measureLineNow();
-  std::lock_guard<std::mutex> lk(mu_);
+  // No lock across the pipe: the answer is not cached, so nothing needs one.
   std::string reply;
   if (!call(ipc::cmd::kLineMeasure, "", reply)) return false;
   json r = json::parse(reply, nullptr, false);
@@ -267,9 +267,10 @@ void Backend::setPanic(bool on) {
     return;
   }
   json args = {{"on", on}};
-  std::lock_guard<std::mutex> lk(mu_);
   std::string reply;
-  if (call(ipc::cmd::kPanic, args.dump(), reply)) r_.panic = on;
+  if (!call(ipc::cmd::kPanic, args.dump(), reply)) return;
+  std::lock_guard<std::mutex> lk(mu_);
+  r_.panic = on;
 }
 bool Backend::engaged() const {
   if (eng_) return eng_->engaged();
@@ -314,12 +315,11 @@ void Backend::disengage() {
     eng_->disengage();
     return;
   }
-  std::lock_guard<std::mutex> lk(mu_);
   std::string reply;
-  if (call(ipc::cmd::kGameDisengage, "", reply)) {
-    r_.engaged = false;
-    r_.engagedGame.clear();
-  }
+  if (!call(ipc::cmd::kGameDisengage, "", reply)) return;
+  std::lock_guard<std::mutex> lk(mu_);
+  r_.engaged = false;
+  r_.engagedGame.clear();
 }
 bool Backend::pingGuardActive() const {
   if (eng_) return eng_->pingGuardActive();
@@ -421,12 +421,18 @@ std::vector<quota::Status> Backend::quotaStatus() {
 
 std::vector<quota::Event> Backend::takeQuotaEvents() {
   if (eng_) return eng_->takeQuotaEvents();
-  std::lock_guard<std::mutex> lk(mu_);
-  const double now = nowSec();
-  // The window asks every frame; the service is asked twice a second at most,
-  // and what comes back waits here until it has been shown.
-  if (eventsAt_ < 0 || now - eventsAt_ > 0.5) {
-    eventsAt_ = now;
+  bool stale = false;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    const double now = nowSec();
+    // The window asks every frame; the service is asked twice a second at most,
+    // and what comes back waits here until it has been shown.
+    if (eventsAt_ < 0 || now - eventsAt_ > 0.5) {
+      eventsAt_ = now;
+      stale = true;
+    }
+  }
+  if (stale) {
     std::string reply;
     if (call(ipc::cmd::kEvents, "", reply)) {
       json r = json::parse(reply, nullptr, false);
@@ -440,11 +446,13 @@ std::vector<quota::Event> Backend::takeQuotaEvents() {
           ev.used = (uint64_t)e.value("usedMB", (long long)0) * 1024ull * 1024ull;
           ev.limit = (uint64_t)e.value("limitMB", (long long)0) * 1024ull * 1024ull;
           ev.action = e.value("action", 0);
+          std::lock_guard<std::mutex> lk(mu_);
           events_.push_back(ev);
         }
       }
     }
   }
+  std::lock_guard<std::mutex> lk(mu_);
   std::vector<quota::Event> out;
   out.swap(events_);
   return out;
