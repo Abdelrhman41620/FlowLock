@@ -971,7 +971,7 @@ jobs:
           $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
-      - name: Quota test (real traffic: an app is blocked once it passes its quota)
+      - name: "Quota test (real traffic: an app is blocked once it passes its quota)"
         shell: pwsh
         timeout-minutes: 5
         continue-on-error: true
