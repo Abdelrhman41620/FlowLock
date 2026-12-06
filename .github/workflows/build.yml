@@ -78,6 +78,30 @@ jobs:
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--quota-selftest" -PassThru -Wait
           Write-Host "TEST quota-selftest exit=$($p.ExitCode)"
           Get-Content (Join-Path $env:APPDATA "FlowLock\quota-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST quota $_" }
+      - name: History and connection log self-test (days, prune, save/load, CSV, log cap)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--stats-selftest" -PassThru -Wait
+          Write-Host "TEST stats-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\stats-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST stats $_" }
+          if ($p.ExitCode -ne 0) { throw "history and connection log self-test failed" }
+      - name: Export writes both CSV files
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $d = Join-Path $env:TEMP "fl-stats-export"
+          if (Test-Path $d) { Remove-Item $d -Recurse -Force }
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--export-stats=$d" -PassThru -Wait
+          Write-Host "TEST export-stats exit=$($p.ExitCode)"
+          $h = Join-Path $d "flowlock-history.csv"
+          $c = Join-Path $d "flowlock-connections.csv"
+          Write-Host "TEST export history-csv=$([bool](Test-Path $h)) connections-csv=$([bool](Test-Path $c))"
+          if ($p.ExitCode -ne 0) { throw "export failed" }
+          if (-not (Test-Path $h)) { throw "history csv missing" }
+          if (-not (Test-Path $c)) { throw "connections csv missing" }
+          Write-Host "TEST export history-header=$(Get-Content $h -TotalCount 1)"
+          Write-Host "TEST export connections-header=$(Get-Content $c -TotalCount 1)"
           if ($p.ExitCode -ne 0) { throw "quota self-test failed" }
       - name: Priority scheduler self-test (synthetic traffic, no driver)
         shell: pwsh

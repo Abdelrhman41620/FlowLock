@@ -278,7 +278,10 @@ void Engine::stop() {
     if (t.joinable()) t.join();
   threads_.clear();
   if (measureThread_.joinable()) measureThread_.join();
-  if (was) saveQuotaUsage();
+  if (was) {
+    saveQuotaUsage();
+    flushStats();
+  }
   if (netThread_.joinable()) netThread_.join();
   if (sniffThread_.joinable()) sniffThread_.join();
   // The light-mode thread removes its own firewall rules and QoS policies before
@@ -764,6 +767,16 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
   }
   auto p = getProc(pid);
   if (p->blocked) return;  // dropped
+  if (ip) {
+    // Remember where this connection goes, for the connection log. Never waits:
+    // if the lock is busy the packet goes on and the next one records it.
+    std::unique_lock<std::mutex> lk(flowRemoteMu_, std::try_to_lock);
+    if (lk.owns_lock()) {
+      uint64_t fk = ((uint64_t)proto << 32) | ((uint64_t)lport << 16) | rport;
+      flowRemote_[fk] = WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr);
+      if (flowRemote_.size() > 8192) flowRemote_.clear();
+    }
+  }
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
   {
     bool lan = ip && IsLanV4(WinDivertHelperNtohl(ip->SrcAddr)) && IsLanV4(WinDivertHelperNtohl(ip->DstAddr));
@@ -998,6 +1011,154 @@ void Engine::resetQuota(const std::string& id) {
   quota_.reset(id);
 }
 
+void Engine::updateStats(const std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>>& deltas) {
+  if (deltas.empty()) return;
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  int64_t day = stats::DayNumber(st.wYear, st.wMonth, st.wDay);
+  std::lock_guard<std::mutex> lk(statsMu_);
+  for (auto& d : deltas) hist_.add(d.first, day, d.second.first, d.second.second);
+  if (day != lastStatsDay_) {
+    lastStatsDay_ = day;
+    hist_.prune(day, 90);  // weeks of history, not a lifetime of it
+  }
+}
+
+// One line per connection decision, written only when a connection is first
+// seen or when what happens to it changes, so the log stays readable.
+void Engine::logDecisions(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol) {
+  std::unordered_map<uint32_t, std::shared_ptr<Proc>> byPid;
+  for (auto& p : list) byPid[p->pid] = p;
+  std::unordered_map<uint64_t, uint32_t> flows;
+  {
+    std::lock_guard<std::mutex> lk(flowMu_);
+    flows = flows_;
+  }
+  if (flows.empty()) return;
+  std::unordered_map<uint64_t, uint32_t> remotes;
+  {
+    std::lock_guard<std::mutex> lk(flowRemoteMu_);
+    remotes = flowRemote_;
+  }
+  std::vector<stats::Entry> fresh;
+  for (auto& f : flows) {
+    auto pit = byPid.find(f.second);
+    if (pit == byPid.end()) continue;
+    Proc& p = *pit->second;
+    if (p.name == "flowlock.exe" || p.name == "unknown") continue;
+    stats::Verdict v = stats::Verdict::Allowed;
+    std::string rule;
+    if (p.blocked.load()) {
+      if (p.quotaBlock.load()) {
+        v = stats::Verdict::QuotaBlocked;
+        rule = "quota";
+      } else if (panic_) {
+        v = stats::Verdict::Panic;
+        rule = "panic mute";
+      } else if (pol.engaged && !p.allowed && !p.isGame) {
+        v = stats::Verdict::GameMode;
+        rule = "game mode";
+      } else {
+        v = stats::Verdict::Blocked;
+        rule = "rule:" + p.name;
+      }
+    } else if (p.quotaThrottle.load() > 0) {
+      v = stats::Verdict::Limited;
+      rule = "quota throttle";
+    } else if (p.prioDown.load() > 0 || p.prioUp.load() > 0) {
+      v = stats::Verdict::Limited;
+      rule = "priority";
+    } else if (p.limDown.load() > 0 || p.limUp.load() > 0) {
+      v = stats::Verdict::Limited;
+      rule = "rule:" + p.name;
+    }
+    if (v == stats::Verdict::Allowed) continue;  // the log is about decisions, not everything
+    std::string tag = std::string(stats::VerdictName(v)) + "|" + rule;
+    auto it = loggedFlows_.find(f.first);
+    if (it != loggedFlows_.end() && it->second == tag) continue;
+    loggedFlows_[f.first] = tag;
+    stats::Entry e;
+    e.ts = (int64_t)std::chrono::duration_cast<std::chrono::seconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+               .count();
+    e.app = p.name;
+    auto rit = remotes.find(f.first);
+    if (rit != remotes.end()) e.remote = connlimit::ToText(rit->second);
+    e.remotePort = (uint16_t)(f.first & 0xffff);
+    e.proto = (uint8_t)(f.first >> 32);
+    e.verdict = v;
+    e.rule = rule;
+    fresh.push_back(e);
+  }
+  if (loggedFlows_.size() > 4096) loggedFlows_.clear();
+  if (fresh.empty()) return;
+  std::lock_guard<std::mutex> lk(statsMu_);
+  for (auto& e : fresh) connLogBuf_ += stats::FormatEntry(e);
+}
+
+void Engine::flushStats() {
+  std::string histText, logText;
+  {
+    std::lock_guard<std::mutex> lk(statsMu_);
+    histText = hist_.save();
+    logText.swap(connLogBuf_);
+  }
+  std::error_code ec;
+  {
+    std::ofstream f(FlowLockDataDir() / L"stats.txt", std::ios::trunc);
+    if (f) f << histText;
+  }
+  if (!logText.empty()) {
+    auto path = FlowLockDataDir() / connLogPath().c_str();
+    std::string existing;
+    {
+      std::ifstream in(path, std::ios::binary);
+      if (in) existing.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    existing += logText;
+    existing = stats::TrimLog(existing, 20000);
+    std::ofstream out(path, std::ios::trunc);
+    if (out) out << existing;
+  }
+}
+
+std::string Engine::connLogPath() {
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  char buf[32];
+  snprintf(buf, sizeof(buf), "conn-log-%04d%02d%02d.txt", st.wYear, st.wMonth, st.wDay);
+  return buf;
+}
+
+std::vector<stats::Day> Engine::appHistory(const std::string& app) {
+  std::lock_guard<std::mutex> lk(statsMu_);
+  return hist_.app(app);
+}
+
+std::vector<std::string> Engine::historyApps() {
+  std::lock_guard<std::mutex> lk(statsMu_);
+  return hist_.apps();
+}
+
+std::string Engine::exportHistoryCsv() {
+  std::lock_guard<std::mutex> lk(statsMu_);
+  return hist_.csv();
+}
+
+std::vector<stats::Entry> Engine::recentConnections(size_t max) {
+  std::vector<stats::Entry> out;
+  std::ifstream in(FlowLockDataDir() / connLogPath().c_str(), std::ios::binary);
+  if (!in) return out;
+  std::vector<std::string> lines;
+  std::string line;
+  while (std::getline(in, line)) lines.push_back(line);
+  for (size_t i = lines.size(); i > 0 && out.size() < max; i--) {
+    stats::Entry e;
+    if (stats::ParseEntry(lines[i - 1], &e)) out.push_back(e);
+  }
+  return out;
+}
+
 size_t Engine::connTracked() {
   std::lock_guard<std::mutex> lk(connMu_);
   return connBuckets_.size();
@@ -1031,6 +1192,16 @@ void Engine::updateQuotas(const std::vector<std::shared_ptr<Proc>>& list, const 
   }
   SYSTEMTIME st;
   GetLocalTime(&st);
+  static bool statsLoaded = false;
+  if (!statsLoaded) {
+    statsLoaded = true;
+    std::ifstream f(FlowLockDataDir() / L"stats.txt");
+    if (f) {
+      std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      std::lock_guard<std::mutex> lk(statsMu_);
+      hist_.load(text);
+    }
+  }
   quota::LocalTime lt;
   lt.year = st.wYear; lt.month = st.wMonth; lt.day = st.wDay; lt.hour = st.wHour; lt.minute = st.wMinute;
   bool changed = false;
@@ -1394,7 +1565,13 @@ void Engine::controlLoop() {
       for (auto& q : qDeltas) quota_.add(q.first, q.second.first, q.second.second);
       quota_.addMachine(qDown, qUp);
     }
+    updateStats(qDeltas);
+    logDecisions(list, *pol);
     updateQuotas(list, *pol, pingActive, dt);
+    if (std::chrono::duration<double>(now - lastStatsFlush_).count() > 30.0) {
+      lastStatsFlush_ = now;
+      flushStats();
+    }
     if (std::chrono::duration<double>(now - lastConnPrune_).count() > 30.0) {
       lastConnPrune_ = now;
       double nowS = std::chrono::duration<double>(now.time_since_epoch()).count();
