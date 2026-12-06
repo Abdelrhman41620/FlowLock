@@ -1597,6 +1597,7 @@ void Engine::controlLoop() {
           if (hp == fpid) {
             det = it->second;
             detFg = true;
+            gamePid_ = hp;
             break;
           }
         }
@@ -1611,7 +1612,6 @@ void Engine::controlLoop() {
     // The overlay's numbers are read in the process that outlives the window:
     // fps from the present events of the game on screen, plus the machine around
     // it. The window only draws what it is told.
-    if (detFg) gamePid_ = fpid;
     if (std::chrono::duration<double>(now - lastSensors).count() >= 1.0) {
       lastSensors = now;
       const uint32_t gpid = gamePid_.load();

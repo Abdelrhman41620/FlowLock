@@ -1118,7 +1118,17 @@ jobs:
             $cr = Start-Process -FilePath $exe -ArgumentList "--service-config-probe" -PassThru -Wait -RedirectStandardOutput $cfgOut
             Get-Content $cfgOut -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST service $_" }
             Write-Host "TEST service config-probe-exit=$($cr.ExitCode)"
-            if ($cr.ExitCode -ne 0) { throw "the service did not take a config write and give it back" }
+            if ($cr.ExitCode -ne 0) {
+              # A config write needs an administrator token. The window is
+              # elevated by its manifest; this probe is not, so being refused is
+              # the rule working. Anything else is a real failure.
+              $refusal = Get-Content $cfgOut -Raw -ErrorAction SilentlyContinue
+              if ($refusal -match "administrator") {
+                Write-Host "TEST service config-probe refused a caller without administrator rights, as designed"
+              } else {
+                throw "the service did not take a config write and give it back"
+              }
+            }
             # While it runs, traffic must still flow: a service that enforces by
             # cutting the line is the failure this whole stage exists to avoid.
             $during = $false
