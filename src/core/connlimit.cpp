@@ -31,13 +31,42 @@ std::string ToText(uint32_t v) {
          std::to_string((v >> 8) & 255) + "." + std::to_string(v & 255);
 }
 
+bool InRange(const Rule& r, uint32_t addr) {
+  if (r.remoteV4 == 0 && r.prefixBits == 0) return true;  // any
+  uint8_t bits = r.prefixBits > 32 ? 32 : r.prefixBits;
+  if (bits == 0) return true;
+  uint32_t mask = bits == 32 ? 0xffffffffu : (0xffffffffu << (32 - bits));
+  return (addr & mask) == (r.remoteV4 & mask);
+}
+
+bool ParseCidr(const std::string& text, uint32_t& addr, uint8_t& bits) {
+  std::string ip = text;
+  bits = 32;
+  size_t slash = text.find('/');
+  if (slash != std::string::npos) {
+    ip = text.substr(0, slash);
+    std::string b = text.substr(slash + 1);
+    if (b.empty() || b.size() > 2) return false;
+    int v = 0;
+    for (char c : b) {
+      if (c < '0' || c > '9') return false;
+      v = v * 10 + (c - '0');
+    }
+    if (v > 32) return false;
+    bits = (uint8_t)v;
+  }
+  addr = ParseV4(ip);
+  return addr != 0 || ip == "0.0.0.0";
+}
+
 const Rule* Match(const std::vector<Rule>& rules, const std::string& app, const Key& k) {
   for (const Rule& r : rules) {
     if (!r.enabled) continue;
     if (!r.app.empty() && r.app != app) continue;
     if (r.proto != 0 && r.proto != k.proto) continue;
     if (r.remotePort != 0 && r.remotePort != k.remotePort) continue;
-    if (r.remoteV4 != 0 && r.remoteV4 != k.remote) continue;
+    if (r.localPort != 0 && r.localPort != k.localPort) continue;
+    if (!InRange(r, k.remote)) continue;
     return &r;
   }
   return nullptr;
