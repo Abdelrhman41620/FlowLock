@@ -1301,8 +1301,10 @@ void UiRuntime::drawGame() {
   ImGui::Dummy(ImVec2(0, 6));
   if (gRtl && det.empty()) {
     // Mirrored: the answer sits at the far end and the label against the right.
+    // Drawn with TextUnformatted, not Txt: Txt would right-align the answer
+    // itself and then the label would land outside the card.
     ImGui::AlignTextToFramePadding();
-    Txt(st_->eng->launcherRunning() ? Tr("launcher", lang) : Tr("no_game", lang));
+    ImGui::TextUnformatted(st_->eng->launcherRunning() ? Tr("launcher", lang) : Tr("no_game", lang));
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     TxtEnd(Tr("detected", lang));
