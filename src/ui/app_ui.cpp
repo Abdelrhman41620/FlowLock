@@ -1315,17 +1315,6 @@ void UiRuntime::drawVpn() {
     ImGui::PopStyleColor();
   }
   ImGui::PopStyleColor();
-  if (!configured) {
-    // Where the file goes, and a button to open that folder: the .conf comes
-    // from his provider, FlowLock never fetches or stores the account.
-    ImGui::Dummy(ImVec2(0, 6));
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(vpn::ConfPathText("india").c_str());
-    ImGui::PopStyleColor();
-    ImGui::SameLine(0, 12 * scale_);
-    if (ImGui::Button(Lbl("vpn_open_folder", lang, "vpnfolder").c_str())) vpn::OpenConfFolder("india");
-  }
 }
 
 // ---- Voice Fix tab: consented download of TalkU's official installer ------

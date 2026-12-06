@@ -330,10 +330,12 @@ static int SelfTestVoiceFix() {
   return fails ? 1 : 0;
 }
 
-// --vpn-selftest: proves the VPN tab's rules without any provider. No .conf
-// means Start stays off; a broken .conf is refused; a complete one is accepted
-// (and still stays off when WireGuard is absent). Nothing here opens a tunnel,
-// touches a route or changes any other feature.
+// --vpn-selftest: proves the VPN tab's rules without connecting anything. The
+// published list format parses (and a broken response is refused), countries and
+// counts come out right, the best relay is chosen from the config itself, a
+// failed refresh keeps the last good list marked stale, and a chosen country
+// that loses its relay stays chosen. Nothing here opens a tunnel or touches a
+// route.
 static int SelfTestVpn() {
   std::ofstream f(DataDir() / L"vpn-selftest.txt", std::ios::trunc);
   int fails = 0;
@@ -341,34 +343,6 @@ static int SelfTestVpn() {
     if (!ok) fails++;
     f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
   };
-  const std::wstring path = vpn::ConfPathFor("india");
-  std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
-  check("vpn-path", path.find(L"FlowLock\\vpn\\india.conf") != std::wstring::npos,
-        vpn::ConfPathText("india"));
-  // Never read or damage a real config on the machine running the test.
-  const std::wstring keep = path + L".selftest-keep";
-  const bool had = MoveFileW(path.c_str(), keep.c_str()) != 0;
-  DeleteFileW(path.c_str());
-  check("vpn-noconf", std::string(vpn::ProblemKey()) == "vpn_e_noconf", vpn::ProblemKey());
-  check("vpn-start-refused", !vpn::Start("india"), "Start stays off with no config");
-  check("vpn-state-off", vpn::GetState() == vpn::State::NoProvider, "state is no-provider");
-  {
-    std::ofstream o(path.c_str(), std::ios::trunc);
-    o << "[Interface]\nPrivateKey = aGVsbG8=\n";
-  }
-  check("vpn-badconf", std::string(vpn::ProblemKey()) == "vpn_e_noconf", "incomplete .conf refused");
-  {
-    std::ofstream o(path.c_str(), std::ios::trunc);
-    o << "[Interface]\nPrivateKey = aGVsbG8=\n[Peer]\nPublicKey = d29ybGQ=\n"
-         "Endpoint = 1.2.3.4:51820\nAllowedIPs = 0.0.0.0/0\n";
-  }
-  const std::string pk = vpn::ProblemKey();
-  check("vpn-goodconf", pk.empty() || pk == "vpn_e_nowg",
-        pk.empty() ? "config accepted, WireGuard present" : ("config accepted, " + pk));
-  DeleteFileW(path.c_str());
-  if (had) MoveFileW(keep.c_str(), path.c_str());
-
   // The list: VPNGate's own shape, parsed the way the published format needs,
   // then kept and shown the way the picker promises.
   {
