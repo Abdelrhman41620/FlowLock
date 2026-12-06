@@ -693,8 +693,17 @@ void UiRuntime::draw() {
   // The content area itself is not a surface: every panel composes its own
   // cards, which is what makes the screens read as bento instead of one sheet.
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  // A tab whose cards need more room than the window has must show that it
+  // continues: a thin, quiet scrollbar instead of a card sliced off at the
+  // window edge with nothing to say there is more.
+  ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 8 * scale_);
+  ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 4 * scale_);
+  ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(1, 1, 1, 0.10f));
+  ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(1, 1, 1, 0.18f));
+  ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(1, 1, 1, 0.24f));
   ImGui::BeginChild("##content", ImVec2(contentW, bandH), ImGuiChildFlags_None);
-  ImGui::PopStyleVar();
+  ImGui::PopStyleVar(3);
   switch (tab_) {
     case 0: drawApps(); break;
     case 1: drawGame(); break;
@@ -707,7 +716,11 @@ void UiRuntime::draw() {
     case 8: drawAbout(); break;
     default: drawApps(); break;
   }
+  // A little air under the last card so a scrolled tab does not end flush
+  // against the window edge.
+  ImGui::Dummy(ImVec2(0, 16 * scale_));
   ImGui::EndChild();
+  ImGui::PopStyleColor(4);
   if (rtl) {
     ImGui::SameLine(0, gap);
     drawRail(railW, bandH);
@@ -1049,8 +1062,10 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   ImGui::SetWindowFontScale(12.f / 14.f);
   const float stateH = ImGui::CalcTextSize(line, nullptr, false, ImGui::GetContentRegionAvail().x).y +
                        14 * scale_ + 1.0f;
+  // The plot fills whatever the card has left, the way the mock's does; only a
+  // tiny card floors it. A 300px plot is fine when it is full of real samples.
   const float chartH =
-      std::clamp(ImGui::GetContentRegionAvail().y - stateH - 4 * scale_, 90 * scale_, 200 * scale_);
+      std::max(90 * scale_, ImGui::GetContentRegionAvail().y - stateH - 4 * scale_);
   drawPingChart(t, ImGui::GetContentRegionAvail().x, chartH, (float)threshold);
   {
     // The sentence stays pinned to the bottom of the card whatever height the
@@ -1147,9 +1162,10 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // A scrolling table hosts its own child window; left opaque it paints the
   // card colour back over the wash, so the rows sit in a darker well.
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
   const float tableH = std::min((float)shownCount * rowH + 24 * scale_, ImGui::GetContentRegionAvail().y);
   if (!ImGui::BeginTable("apps", 6, fl, ImVec2(ImGui::GetContentRegionAvail().x, tableH))) {
-    ImGui::PopStyleColor(5);
+    ImGui::PopStyleColor(6);
     ImGui::PopStyleVar();
     CardEnd();
     return;
@@ -1294,7 +1310,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     ImGui::PopID();
   }
   ImGui::EndTable();
-  ImGui::PopStyleColor(5);
+  ImGui::PopStyleColor(6);
   ImGui::PopStyleVar();
   CardEnd();
 }
@@ -1356,14 +1372,14 @@ void UiRuntime::drawApps() {
       shown++;
     }
   }
+  // The mock's own rule, kept exactly: the two cards fill the frame, and the
+  // rows share the table's height between them (flex:1 in the mock). What made
+  // 1.4 look scattered was rows pinned at the top of a full-height card, not
+  // the height itself. Rows keep a 40px floor so a long list stays readable.
   const float padY = 36 * scale_, titleBlock = 30 * scale_, theadH = 24 * scale_;
-  const float tableNat = padY + titleBlock + theadH + shown * 42 * scale_;
-  // What the reading card needs before the plot is allowed to grow: heading,
-  // the counter, the three figures, the one state sentence, and a 150px plot.
-  const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 90 * scale_ + 40 * scale_;
-  const float cardH = std::clamp(std::max(tableNat, pingNat), 300 * scale_, std::max(300 * scale_, availH));
+  const float cardH = availH;
   float rowH = 42 * scale_;
-  if (shown > 0) rowH = std::clamp((cardH - padY - titleBlock - theadH) / (float)shown, 40 * scale_, 72 * scale_);
+  if (shown > 0) rowH = std::max(40 * scale_, (cardH - padY - titleBlock - theadH) / (float)shown);
   if (lang == 1) {
     drawPingHero(t, lang, pingW, cardH, threshold);
     ImGui::SameLine(0, gap);
@@ -1489,9 +1505,18 @@ void UiRuntime::drawGame() {
   CardBeginAuto("##gmmode", cardW, t, scale_);
   Txt(Tr("mode_title", lang));
   // Ring radios: a 1px frame around the circle, filled dot for the selected.
+  // The theme's own frame colour left both rings the same dark circle, so the
+  // pair read as two empty buttons and there was no way to see which mode was
+  // on. The selected dot is the accent and the ring picks up the accent edge.
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
+  ImGui::PushStyleColor(ImGuiCol_CheckMark, t.accent);
+  ImGui::PushStyleColor(ImGuiCol_FrameBg, Mix(t.card, t.bg, 0.45f));
+  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, Mix(t.card, t.accent, 0.16f));
+  ImGui::PushStyleColor(ImGuiCol_FrameBgActive, Mix(t.card, t.accent, 0.22f));
+  ImGui::PushStyleColor(ImGuiCol_Border, Mix(t.card, t.accent, 0.45f));
   if (ImGui::RadioButton(Lbl("mode_cut", lang, "mc").c_str(), strict)) { strict = true; changed = true; }
   if (ImGui::RadioButton(Lbl("mode_slow", lang, "ms").c_str(), !strict)) { strict = false; changed = true; }
+  ImGui::PopStyleColor(5);
   ImGui::PopStyleVar();
   if (!strict) {
     ImGui::SetNextItemWidth(320 * scale_);
