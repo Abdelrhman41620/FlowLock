@@ -18,7 +18,9 @@
 #include "ui/i18n.h"
 #include "ui/theme.h"
 #include "ui/voicefix.h"
+#include "ui/flags.h"
 #include "core/vpn.h"
+#include "core/relays.h"
 #include "util.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -1125,6 +1127,7 @@ void UiRuntime::drawVpn() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
+  relays::Tick();  // the 30-minute refresh of the country list
   vpn::State state = vpn::GetState();
   // CI preview only: lets the screenshot tour show the ready/connecting/
   // connected faces of the tab before any provider is wired in.
@@ -1155,34 +1158,97 @@ void UiRuntime::drawVpn() {
 
   ImGui::Dummy(ImVec2(0, 10));
 
-  // Exit picker. One entry today (VPN India); more exits are added to
-  // vpn::Locations() and show up here without touching this code.
+  // Exit picker: one row per country that has a relay right now, each with its
+  // flag and its relay count. Flags are drawn, not emoji: Windows shows the two
+  // letters for a flag emoji and ImGui's font has no flag glyphs at all.
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(Tr("vpn_location", lang));
   ImGui::SameLine(0, 14 * scale_);
-  const std::vector<vpn::Location>& locs = vpn::Locations();
-  int cur = 0;
-  {
-    std::string picked = vpn::LocationId();
-    for (int i = 0; i < (int)locs.size(); i++)
-      if (picked == locs[i].id) cur = i;
+
+  const relays::Snapshot rs = relays::Current();
+  const std::string selCode = relays::SelectedCode();
+  relays::Country selCountry;
+  const bool haveSel = relays::FindSelected(&selCountry);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float flagW = 24 * scale_;
+  const float flagH = flagW * 2.0f / 3.0f;
+  const float rowH = 30 * scale_;
+  const float lineH = ImGui::GetTextLineHeight();
+
+  const float boxW = 260 * scale_;
+  const float boxH = 34 * scale_;
+  const ImVec2 boxPos = ImGui::GetCursorScreenPos();
+  ImGui::InvisibleButton("##vpnlocbox", ImVec2(boxW, boxH));
+  const bool boxHover = ImGui::IsItemHovered();
+  const ImVec2 boxEnd(boxPos.x + boxW, boxPos.y + boxH);
+  dl->AddRectFilled(boxPos, boxEnd, ImGui::GetColorU32(boxHover ? t.cardHi : t.card), 8 * scale_);
+  dl->AddRect(boxPos, boxEnd, ImGui::GetColorU32(ImVec4(t.dim.x, t.dim.y, t.dim.z, 0.28f)),
+              8 * scale_);
+  const float midY = boxPos.y + boxH * 0.5f;
+  float textX = boxPos.x + 12 * scale_;
+  if (haveSel) {
+    DrawFlag(dl, ImVec2(textX, midY - flagH * 0.5f), flagW, selCountry.code.c_str());
+    textX += flagW + 10 * scale_;
   }
-  ImGui::PushStyleColor(ImGuiCol_FrameBg, t.card);
-  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, t.cardHi);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 22 * scale_);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(18 * scale_, 8 * scale_));
-  ImGui::SetNextItemWidth(200 * scale_);
-  if (ImGui::BeginCombo("##vpnloc", Tr(locs[cur].labelKey, lang))) {
-    for (int i = 0; i < (int)locs.size(); i++) {
-      bool sel = i == cur;
-      if (ImGui::Selectable(Lbl(locs[i].labelKey, lang, locs[i].id).c_str(), sel))
-        vpn::SelectLocation(locs[i].id);
-      if (sel) ImGui::SetItemDefaultFocus();
+  const char* boxLabel = haveSel ? selCountry.name.c_str()
+                                 : (selCode.empty() ? Tr("vpn_none", lang) : selCode.c_str());
+  dl->AddText(ImVec2(textX, midY - lineH * 0.5f),
+              ImGui::GetColorU32(haveSel ? t.text : t.dim), boxLabel);
+  const ImVec2 ch(boxEnd.x - 20 * scale_, midY - 2 * scale_);
+  dl->AddLine(ch, ImVec2(ch.x + 5 * scale_, ch.y + 5 * scale_), ImGui::GetColorU32(t.dim),
+              1.6f * scale_);
+  dl->AddLine(ImVec2(ch.x + 10 * scale_, ch.y), ImVec2(ch.x + 5 * scale_, ch.y + 5 * scale_),
+              ImGui::GetColorU32(t.dim), 1.6f * scale_);
+
+  // Opening the list is one of the moments the list is refreshed.
+  if (ImGui::IsItemClicked()) relays::RefreshAsync();
+  if (ImGui::IsItemClicked() || st_->vpnList != 0) {
+    st_->vpnList = 0;
+    ImGui::OpenPopup("##vpnlocpop");
+  }
+  ImGui::SetNextWindowSizeConstraints(ImVec2(boxW, 0), ImVec2(boxW, 330 * scale_));
+  if (ImGui::BeginPopup("##vpnlocpop")) {
+    ImDrawList* pl = ImGui::GetWindowDrawList();
+    if (rs.countries.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::TextWrapped("%s", Tr("vpn_nolist", lang));
+      ImGui::PopStyleColor();
     }
-    ImGui::EndCombo();
+    for (int i = 0; i < (int)rs.countries.size(); i++) {
+      const relays::Country& c = rs.countries[i];
+      ImGui::PushID(i);
+      if (ImGui::Selectable("##c", c.code == selCode, 0, ImVec2(boxW - 26 * scale_, rowH))) {
+        relays::Select(c.code);
+        ImGui::CloseCurrentPopup();
+      }
+      const ImVec2 rmin = ImGui::GetItemRectMin();
+      const ImVec2 rmax = ImGui::GetItemRectMax();
+      const float cy = (rmin.y + rmax.y) * 0.5f;
+      DrawFlag(pl, ImVec2(rmin.x + 10 * scale_, cy - flagH * 0.5f), flagW, c.code.c_str());
+      pl->AddText(ImVec2(rmin.x + 10 * scale_ + flagW + 10 * scale_, cy - lineH * 0.5f),
+                  ImGui::GetColorU32(t.text), c.name.c_str());
+      char count[48];
+      snprintf(count, sizeof count, "%d %s", c.relays, Tr("vpn_relays", lang));
+      const ImVec2 cw = ImGui::CalcTextSize(count);
+      pl->AddText(ImVec2(rmax.x - cw.x - 10 * scale_, cy - lineH * 0.5f),
+                  ImGui::GetColorU32(t.dim), count);
+      ImGui::PopID();
+    }
+    if (rs.stale) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::TextWrapped("%s", Tr("vpn_stale", lang));
+      ImGui::PopStyleColor();
+    }
+    ImGui::EndPopup();
   }
-  ImGui::PopStyleVar(2);
-  ImGui::PopStyleColor(2);
+  // A chosen country that dropped out of the list keeps its place and says so.
+  // Nothing switches him to another country on its own.
+  if (relays::MissingRelay()) {
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+    ImGui::TextWrapped("%s", Tr("vpn_no_relay", lang));
+    ImGui::PopStyleColor();
+  }
 
   ImGui::Dummy(ImVec2(0, 10));
 
@@ -1209,6 +1275,9 @@ void UiRuntime::drawVpn() {
     if (connected) {
       vpn::Stop();
     } else {
+      // Start re-reads the list too: the exit it connects through should be one
+      // that had a relay a moment ago, not one from half an hour back.
+      relays::RefreshAsync();
       vpn::Start(vpn::LocationId());
     }
   }

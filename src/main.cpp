@@ -11,6 +11,7 @@
 #include "core/doctor.h"
 #include "core/light.h"
 #include "core/vpn.h"
+#include "core/relays.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/voicefix.h"
@@ -365,6 +366,35 @@ static int SelfTestVpn() {
         pk.empty() ? "config accepted, WireGuard present" : ("config accepted, " + pk));
   DeleteFileW(path.c_str());
   if (had) MoveFileW(keep.c_str(), path.c_str());
+
+  // The country list: parsed from the source's shape, kept as the last good
+  // list when a refresh fails, and never switched behind the user's back.
+  {
+    std::vector<relays::Country> list;
+    const std::string body =
+        "{\"countries\":[{\"code\":\"in\",\"name\":\"India\",\"relays\":3},"
+        "{\"code\":\"NL\",\"name\":\"Netherlands\",\"relays\":0},"
+        "{\"code\":\"DE\",\"name\":\"Germany\",\"relays\":5}]}";
+    const bool parsed = relays::ParseJson(body, list);
+    f << "INFO relay-parse n=" << list.size() << "\n";
+    check("relay-parse", parsed && list.size() == 2, "0-relay country dropped, lower-case code accepted");
+    check("relay-counts", list.size() == 2 && list[0].name == "Germany" && list[0].relays == 5 &&
+                              list[1].name == "India" && list[1].relays == 3,
+          "counts kept, rows in name order");
+    relays::DebugSet(list, true, true);
+    check("relay-stale", relays::Current().stale && relays::Current().have,
+          "last good list kept and marked stale after a failed refresh");
+    relays::DebugSet(list, true, false);
+    const std::string prev = relays::SelectedCode();
+    relays::Select("ZZ");
+    check("relay-keep", relays::SelectedCode() == "ZZ" && relays::MissingRelay(),
+          "chosen country kept when it has no relay, not switched to another");
+    relays::Select(prev);
+    check("relay-back", prev.empty() ? relays::SelectedCode().empty()
+                                     : relays::SelectedCode() == prev,
+          "previous choice restored");
+  }
+
   f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
   return fails ? 1 : 0;
 }
@@ -414,6 +444,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.autoDoctor = num(L"--autodoctor=", 0);
     g_state.demoDoctor = num(L"--doctor-demo=", 0);
     g_state.vpnDemo = num(L"--vpn-demo=", 0);
+    g_state.vpnList = num(L"--vpn-list=", 0);
+    if (c.find(L"--relay-demo") != std::wstring::npos) relays::UseDemoList();
     if (c.find(L"--vf-confirm") != std::wstring::npos) g_state.vfPreview = 2;
     if (c.find(L"--vf-downloading") != std::wstring::npos) g_state.vfPreview = 4;
     if (c.find(L"--vf-ready") != std::wstring::npos) g_state.vfPreview = 6;
