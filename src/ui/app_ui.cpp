@@ -18,6 +18,7 @@
 #include "ui/i18n.h"
 #include "ui/theme.h"
 #include "ui/voicefix.h"
+#include "core/vpn.h"
 #include "util.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -324,15 +325,19 @@ void UiRuntime::draw() {
   ImGui::PopStyleVar();
   drawHeader();
   ImGui::BeginChild("##content", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+  // Order the user dictated: apps, game mode, Ping Guard, Doctor, Voice Fix,
+  // VPN, Settings, Features, About. Apps stays leftmost in both languages.
   switch (tab_) {
     case 0: drawApps(); break;
     case 1: drawGame(); break;
     case 2: drawPing(); break;
     case 3: drawDoctor(); break;
-    case 4: drawSettings(); break;
-    case 5: drawFeatures(); break;
-    case 6: drawAbout(); break;
-    default: drawVoiceFix(); break;
+    case 4: drawVoiceFix(); break;
+    case 5: drawVpn(); break;
+    case 6: drawSettings(); break;
+    case 7: drawFeatures(); break;
+    case 8: drawAbout(); break;
+    default: drawApps(); break;
   }
   // Bottom padding: the last element must never sit clipped at the panel edge.
   ImGui::Dummy(ImVec2(0, 24 * scale_));
@@ -382,8 +387,8 @@ void UiRuntime::drawHeader() {
   Pill(ub, Mix(t.card, t.accent2, 0.22f), t.text);
 
   ImGui::Dummy(ImVec2(0, 4));
-  const char* keys[8] = {"apps", "game", "ping", "doctor", "settings", "features", "about", "voicefix"};
-  for (int i = 0; i < 8; i++) {
+  const char* keys[9] = {"apps", "game", "ping", "doctor", "voicefix", "vpn", "settings", "features", "about"};
+  for (int i = 0; i < 9; i++) {
     if (i) ImGui::SameLine();
     bool sel = tab_ == i;
     ImGui::PushStyleColor(ImGuiCol_Button, sel ? Mix(t.cardHi, t.accent, 0.35f) : t.card);
@@ -1109,6 +1114,118 @@ void UiRuntime::drawAbout() {
   ImGui::SameLine();
   if (ImGui::Button(Lbl("support_email", lang, "em").c_str()))
     ShellExecuteW(hwnd_, L"open", L"mailto:vyron.tvn@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void UiRuntime::drawVpn() {
+  Config& cfg = *st_->cfg;
+  int lang, theme;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+  }
+  const Theme& t = GetTheme(theme);
+  vpn::State state = vpn::GetState();
+  // CI preview only: lets the screenshot tour show the ready/connecting/
+  // connected faces of the tab before any provider is wired in.
+  if (st_->vpnDemo > 0) state = (vpn::State)st_->vpnDemo;
+
+  ImGui::Dummy(ImVec2(0, 4));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+  ImGui::SetWindowFontScale(1.3f);
+  ImGui::TextUnformatted(Tr("vpn", lang));
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::PopStyleColor();
+
+  // What the VPN is and what it does, in the same card the other tabs use.
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12 * scale_);
+  ImGui::BeginChild("##vpnwhat", ImVec2(0, 0),
+                    ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+  ImGui::TextWrapped("%s", Tr("vpn_desc", lang));
+  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("vpn_how", lang));
+  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::TextWrapped("%s", Tr("vpn_limits", lang));
+  ImGui::PopStyleColor();
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+
+  ImGui::Dummy(ImVec2(0, 16));
+
+  // Exit picker. One entry today (VPN India); more exits are added to
+  // vpn::Locations() and show up here without touching this code.
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("vpn_location", lang));
+  ImGui::SameLine(0, 14 * scale_);
+  const std::vector<vpn::Location>& locs = vpn::Locations();
+  int cur = 0;
+  {
+    std::string picked = vpn::LocationId();
+    for (int i = 0; i < (int)locs.size(); i++)
+      if (picked == locs[i].id) cur = i;
+  }
+  ImGui::PushStyleColor(ImGuiCol_FrameBg, t.card);
+  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, t.cardHi);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 22 * scale_);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(18 * scale_, 8 * scale_));
+  ImGui::SetNextItemWidth(200 * scale_);
+  if (ImGui::BeginCombo("##vpnloc", Tr(locs[cur].labelKey, lang))) {
+    for (int i = 0; i < (int)locs.size(); i++) {
+      bool sel = i == cur;
+      if (ImGui::Selectable(Lbl(locs[i].labelKey, lang, locs[i].id).c_str(), sel))
+        vpn::SelectLocation(locs[i].id);
+      if (sel) ImGui::SetItemDefaultFocus();
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor(2);
+
+  ImGui::Dummy(ImVec2(0, 14));
+
+  // In a CI preview the demo state stands in for a configured provider, so the
+  // screenshot shows the real faces of the tab.
+  const bool configured = vpn::Configured() || st_->vpnDemo > 0;
+  const bool connecting = state == vpn::State::Connecting;
+  const bool connected = state == vpn::State::Connected;
+  const char* btnKey = connected ? "vpn_stop" : (connecting ? "vpn_connecting" : "vpn_start");
+  // A disabled Start is the honest face of "no provider yet": the button can
+  // only connect once there is an account and a tunnel to connect to.
+  const bool canPress = configured && !connecting;
+  if (!canPress) ImGui::BeginDisabled();
+  ImGui::PushStyleColor(ImGuiCol_Button, connected ? Mix(t.card, t.danger, 0.8f) : Mix(t.card, t.accent, 0.85f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, connected ? Mix(t.card, t.danger, 0.95f) : t.accent);
+  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.07f, 0.08f, 0.10f, 1.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10 * scale_);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30 * scale_, 11 * scale_));
+  if (ImGui::Button(Lbl(btnKey, lang, "vpnbtn").c_str())) {
+    if (connected) {
+      vpn::Stop();
+    } else {
+      std::string err;
+      vpn::Start(vpn::LocationId(), err);
+    }
+  }
+  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor(3);
+  if (!canPress) ImGui::EndDisabled();
+
+  ImGui::Dummy(ImVec2(0, 14));
+  const char* stKey = "vpn_noprovider";
+  ImVec4 stCol = Mix(t.card, t.dim, 0.3f);
+  if (state == vpn::State::Ready) { stKey = "vpn_ready"; stCol = Mix(t.card, t.accent, 0.3f); }
+  else if (state == vpn::State::Connecting) { stKey = "vpn_connecting"; stCol = Mix(t.card, t.accent2, 0.3f); }
+  else if (state == vpn::State::Connected) { stKey = "vpn_on"; stCol = Mix(t.card, t.good, 0.35f); }
+  else if (state == vpn::State::Error) { stKey = "vpn_error"; stCol = Mix(t.card, t.danger, 0.35f); }
+  Pill(Tr(stKey, lang), stCol, t.text);
+
+  ImGui::Dummy(ImVec2(0, 12));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr(configured ? "vpn_note_ready" : "vpn_note", lang));
+  ImGui::PopStyleColor();
 }
 
 // ---- Voice Fix tab: consented download of TalkU's official installer ------

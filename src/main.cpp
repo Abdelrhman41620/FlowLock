@@ -369,6 +369,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c.find(L"--osd") != std::wstring::npos) g_cfg.osd = true;
     g_state.autoDoctor = num(L"--autodoctor=", 0);
     g_state.demoDoctor = num(L"--doctor-demo=", 0);
+    g_state.vpnDemo = num(L"--vpn-demo=", 0);
     if (c.find(L"--vf-confirm") != std::wstring::npos) g_state.vfPreview = 2;
     if (c.find(L"--vf-downloading") != std::wstring::npos) g_state.vfPreview = 4;
     if (c.find(L"--vf-ready") != std::wstring::npos) g_state.vfPreview = 6;
