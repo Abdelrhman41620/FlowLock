@@ -42,7 +42,7 @@ std::wstring Num(double v, const wchar_t* unit, int dec = 0) {
 }
 
 bool HasTemp() { return g_snap.cpuTempC > 0; }
-int BarW() { return HasTemp() ? S(356) : S(292); }
+int BarW() { return HasTemp() ? S(420) : S(350); }
 int BarH() { return S(30); }
 
 int TextW(HDC dc, HFONT f, const std::wstring& t) {
@@ -127,7 +127,7 @@ void Paint(HWND h) {
     SelectObject(dc, g_hero);
     SetTextColor(dc, RGB(0xF8, 0xFA, 0xFC));
     DrawTextW(dc, f.c_str(), -1, &fr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    x += S(36);
+    x += S(26);
     RECT lr{x, 0, x + S(24), H};
     SelectObject(dc, g_lab);
     SetTextColor(dc, cap);
@@ -195,7 +195,7 @@ void EnsureWindow(HINSTANCE inst) {
   RegisterClassExW(&wc);
   g_osd = CreateWindowExW(
       WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"FlowLockOsd",
-      L"", WS_POPUP, 0, 0, S(356), S(30), nullptr, nullptr, inst, nullptr);
+      L"", WS_POPUP, 0, 0, S(420), S(30), nullptr, nullptr, inst, nullptr);
   if (!g_osd) return;
   g_dpi = (int)GetDpiForWindow(g_osd);
   if (g_dpi <= 0) g_dpi = 96;

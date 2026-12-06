@@ -111,7 +111,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       // Two lines: the state, then the game. Both left-aligned, 4px apart, so
       // the badge reads as one sentence instead of a header and a caption.
       const int tx = mx + ms + S(12);
-      const int rightPad = S(72);
+      const int rightPad = g_engaged ? S(72) : S(22);
       RECT l1{tx, S(8), r.right - rightPad, S(26)};
       SelectObject(dc, g_f1);
       SetTextColor(dc, C(t.text));
