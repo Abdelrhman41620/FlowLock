@@ -1,9 +1,12 @@
 #pragma once
 #include <atomic>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <string>
 #include <vector>
+
+#include "core/quota.h"
 
 #define FLOWLOCK_VERSION "1.4"
 #if __has_include("flowlock_build.h")
@@ -18,6 +21,9 @@ struct Rule {
   int upKB = 0;
   bool block = false;
 };
+
+// %APPDATA%\FlowLock, created if missing.
+std::filesystem::path FlowLockDataDir();
 
 struct Config {
   std::mutex m;
@@ -43,6 +49,7 @@ struct Config {
   int lineUpKB = 0;
   int autoDownKB = 0;                      // what the app learned or measured (KB/s), kept between runs
   int autoUpKB = 0;
+  std::vector<quota::Def> quotas;          // data quotas (stage 3)
   std::string pingTarget = "1.1.1.1";
   int pingThreshold = 15;                  // ms above baseline
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting
