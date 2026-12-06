@@ -1205,8 +1205,7 @@ void UiRuntime::drawVpn() {
     if (connected) {
       vpn::Stop();
     } else {
-      std::string err;
-      vpn::Start(vpn::LocationId(), err);
+      vpn::Start(vpn::LocationId());
     }
   }
   ImGui::PopStyleVar(2);
@@ -1224,8 +1223,25 @@ void UiRuntime::drawVpn() {
 
   ImGui::Dummy(ImVec2(0, 12));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr(configured ? "vpn_note_ready" : "vpn_note", lang));
+  ImGui::TextWrapped("%s", Tr(configured ? "vpn_note_ready" : vpn::ProblemKey(), lang));
+  const char* ek = vpn::ErrorKey();
+  if (state == vpn::State::Error && ek && ek[0]) {
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+    ImGui::TextWrapped("%s", Tr(ek, lang));
+    ImGui::PopStyleColor();
+  }
+  if (!configured) {
+    // Where the file goes, and a button to open that folder: the .conf comes
+    // from his provider, FlowLock never fetches or stores the account.
+    ImGui::Dummy(ImVec2(0, 8));
+    ImGui::TextUnformatted(vpn::ConfPathText("india").c_str());
+  }
   ImGui::PopStyleColor();
+  if (!configured) {
+    ImGui::Dummy(ImVec2(0, 6));
+    if (ImGui::Button(Lbl("vpn_open_folder", lang, "vpnfolder").c_str())) vpn::OpenConfFolder("india");
+  }
 }
 
 // ---- Voice Fix tab: consented download of TalkU's official installer ------

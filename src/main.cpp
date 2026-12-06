@@ -10,6 +10,7 @@
 #include "core/engine.h"
 #include "core/doctor.h"
 #include "core/light.h"
+#include "core/vpn.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/voicefix.h"
@@ -326,6 +327,48 @@ static int SelfTestVoiceFix() {
   return fails ? 1 : 0;
 }
 
+// --vpn-selftest: proves the VPN tab's rules without any provider. No .conf
+// means Start stays off; a broken .conf is refused; a complete one is accepted
+// (and still stays off when WireGuard is absent). Nothing here opens a tunnel,
+// touches a route or changes any other feature.
+static int SelfTestVpn() {
+  std::ofstream f(DataDir() / L"vpn-selftest.txt", std::ios::trunc);
+  int fails = 0;
+  auto check = [&](const char* name, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
+  };
+  const std::wstring path = vpn::ConfPathFor("india");
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  check("vpn-path", path.find(L"FlowLock\\vpn\\india.conf") != std::wstring::npos,
+        vpn::ConfPathText("india"));
+  // Never read or damage a real config on the machine running the test.
+  const std::wstring keep = path + L".selftest-keep";
+  const bool had = MoveFileW(path.c_str(), keep.c_str()) != 0;
+  DeleteFileW(path.c_str());
+  check("vpn-noconf", std::string(vpn::ProblemKey()) == "vpn_e_noconf", vpn::ProblemKey());
+  check("vpn-start-refused", !vpn::Start("india"), "Start stays off with no config");
+  check("vpn-state-off", vpn::GetState() == vpn::State::NoProvider, "state is no-provider");
+  {
+    std::ofstream o(path.c_str(), std::ios::trunc);
+    o << "[Interface]\nPrivateKey = aGVsbG8=\n";
+  }
+  check("vpn-badconf", std::string(vpn::ProblemKey()) == "vpn_e_noconf", "incomplete .conf refused");
+  {
+    std::ofstream o(path.c_str(), std::ios::trunc);
+    o << "[Interface]\nPrivateKey = aGVsbG8=\n[Peer]\nPublicKey = d29ybGQ=\n"
+         "Endpoint = 1.2.3.4:51820\nAllowedIPs = 0.0.0.0/0\n";
+  }
+  const std::string pk = vpn::ProblemKey();
+  check("vpn-goodconf", pk.empty() || pk == "vpn_e_nowg",
+        pk.empty() ? "config accepted, WireGuard present" : ("config accepted, " + pk));
+  DeleteFileW(path.c_str());
+  if (had) MoveFileW(keep.c_str(), path.c_str());
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_inst = inst;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -336,6 +379,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
     if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
+    if (c0.find(L"--vpn-selftest") != std::wstring::npos) return SelfTestVpn();
     if (c0.find(L"--purge-rules") != std::wstring::npos) {
       LightRules lr;
       std::string e;
