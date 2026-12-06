@@ -24,7 +24,7 @@ const Entry kEntries[] = {
     {"feat_6_t", "Works without the driver", "شغّال من غير الدرايفر"},
     {"feat_6_d", "An optional mode that loads no network driver at all: Windows Firewall rules and Windows QoS for blocks and upload limits, or the Connection Doctor on its own.", "وضع اختياري مش بيحمّل درايفر شبكة خالص: قواعد جدار حماية ويندوز وQoS للحظر وحد الرفع، أو طبيب الاتصال لوحده."},
     {"feat_7_t", "Private by design", "خصوصية من الأساس"},
-    {"feat_7_d", "Open source (MIT). No accounts and no telemetry code. Settings stay on your PC. The only traffic it sends itself is the ping test.", "مفتوح المصدر (MIT). مفيش حسابات ولا كود تتبّع. الإعدادات بتفضل على جهازك. الترافيك الوحيد اللي بيبعته بنفسه هو فحص البينج."},
+    {"feat_7_d", "Open source (MIT). No accounts and no telemetry code. Settings stay on your PC. What it sends itself: the ping to 1.1.1.1 (8.8.8.8 during a Doctor check), the VPNGate relay list, and the TalkU installer when you press Voice Fix. No update check.", "مفتوح المصدر (MIT). مفيش حسابات ولا كود تتبّع. الإعدادات بتفضل على جهازك. اللي بيبعته بنفسه: البينج على 1.1.1.1 (و8.8.8.8 في فحص الدكتور)، وليستة سيرفرات VPNGate، ومثبّت TalkU لما تدوس Voice Fix. مفيش فحص تحديث."},
     {"feat_8_t", "Made for gamers here", "متعمل لينا"},
     {"feat_8_d", "Arabic and English, 7 themes (Eye Comfort by default), a panic-mute hotkey and an on-screen speed pill.", "عربي وإنجليزي، 7 ثيمات (راحة العين افتراضي)، اختصار كتم الطوارئ، وشريط سرعة على الشاشة."},
     {"doctor", "Doctor", "الطبيب"},
