@@ -20,6 +20,7 @@
 #include "core/tunnel.h"
 #include "core/tunnelmask.h"
 #include "core/priority.h"
+#include "core/priority_selftest.h"
 #include "core/linebw.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
@@ -348,88 +349,9 @@ static int SelfTestTunnelMask() {
   return fails ? 1 : 0;
 }
 
-// CI check of the priority scheduler: synthetic traffic in, caps out.
 static int SelfTestPriority() {
   std::ofstream f(DataDir() / L"prio-selftest.txt", std::ios::trunc);
-  int fails = 0;
-  auto check = [&](const char* name, bool ok, const std::string& d) {
-    if (!ok) fails++;
-    f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
-  };
-  const double MB = 1024.0 * 1024.0;
-  auto mk = [](uint32_t id, int level, double down, double up, bool eligible = true) {
-    prio::App a;
-    a.id = id;
-    a.level = level;
-    a.down = down;
-    a.up = up;
-    a.idleSec = 0;
-    a.eligible = eligible;
-    return a;
-  };
-  auto cd = [](const std::unordered_map<uint32_t, prio::Caps>& m, uint32_t id) {
-    auto it = m.find(id);
-    return it == m.end() ? 0.0 : (double)it->second.down;
-  };
-  {
-    prio::Scheduler s;
-    auto r = s.update(10, 10 * MB, 2 * MB, {mk(1, prio::Normal, 8 * MB, 0), mk(2, prio::Low, 1 * MB, 0)});
-    check("nothing-above-nothing-slowed", r.empty(), "caps=" + std::to_string(r.size()));
-  }
-  {
-    prio::Scheduler s;
-    auto r = s.update(10, 10 * MB, 2 * MB, {mk(1, prio::Critical, 100 * 1024, 20 * 1024), mk(2, prio::Normal, 9 * MB, 0)});
-    double want = 10 * MB * 0.92 - 100 * 1024;
-    check("critical-sending-slows-normal", std::abs(cd(r, 2) - want) < 2048, "cap=" + std::to_string((long long)cd(r, 2)) + " want=" + std::to_string((long long)want));
-    check("critical-never-slowed", r.find(1) == r.end(), "critical not in caps");
-    check("headroom-left", cd(r, 2) + 100 * 1024 <= 10 * MB * 0.93, "sum below the line");
-  }
-  {
-    prio::Scheduler s;
-    auto r = s.update(10, 10 * MB, 2 * MB, {mk(1, prio::Critical, 100 * 1024, 0), mk(2, prio::Low, 9 * MB, 0), mk(3, prio::Normal, 9 * MB, 0)});
-    r = s.update(10.5, 10 * MB, 2 * MB, {mk(1, prio::Critical, 100 * 1024, 0), mk(2, prio::Low, 9 * MB, 0), mk(3, prio::Normal, 9 * MB, 0)});
-    check("low-gets-less-than-normal", cd(r, 2) > 0 && cd(r, 2) < cd(r, 3), "low=" + std::to_string((long long)cd(r, 2)) + " normal=" + std::to_string((long long)cd(r, 3)));
-    check("low-has-floor", cd(r, 2) >= 10 * MB * 0.03 - 1, "low=" + std::to_string((long long)cd(r, 2)));
-  }
-  {
-    prio::Scheduler s;
-    auto busy = std::vector<prio::App>{mk(1, prio::Critical, 100 * 1024, 0), mk(2, prio::Normal, 9 * MB, 0)};
-    s.update(10, 10 * MB, 2 * MB, busy);
-    auto quiet = std::vector<prio::App>{mk(1, prio::Critical, 0, 0), mk(2, prio::Normal, 9 * MB, 0)};
-    auto r1 = s.update(11, 10 * MB, 2 * MB, quiet);
-    check("burst-gap-keeps-clamp", cd(r1, 2) > 0, "1s after the last busy moment");
-    auto r2 = s.update(14.5, 10 * MB, 2 * MB, quiet);
-    check("quiet-critical-releases", r2.empty(), "3.5s after: caps=" + std::to_string(r2.size()));
-  }
-  {
-    prio::Scheduler s;
-    auto r = s.update(10, 0, 0, {mk(1, prio::Critical, 100 * 1024, 0), mk(2, prio::Normal, 9 * MB, 0)});
-    check("unknown-line-slows-nothing", r.empty(), "line=0");
-  }
-  {
-    prio::Scheduler s;
-    auto r = s.update(10, 10 * MB, 2 * MB, {mk(1, prio::Critical, 100 * 1024, 0), mk(2, prio::Normal, 9 * MB, 0, false)});
-    check("ineligible-never-slowed", r.empty(), "protected app left alone");
-  }
-  {
-    prio::Scheduler s;
-    auto r = s.update(10, 10 * MB, 2 * MB, {mk(1, prio::High, 100 * 1024, 0), mk(2, prio::Critical, 100 * 1024, 0), mk(3, prio::Normal, 9 * MB, 0)});
-    check("high-not-slowed-by-nothing-above-but-critical", cd(r, 1) > 0, "High is slowed by an active Critical");
-    check("critical-still-free", r.find(2) == r.end(), "critical free");
-  }
-  {
-    prio::Scheduler s;
-    auto r = s.update(10, 10 * MB, 2 * MB, {mk(1, prio::Critical, 0, 100 * 1024), mk(2, prio::Normal, 9 * MB, 1 * MB)});
-    check("directions-are-independent", cd(r, 2) == 0 && r.count(2) && r.at(2).up > 0, "upload clamp only");
-  }
-  {
-    prio::Scheduler s;
-    auto idle = mk(2, prio::Normal, 0, 0);
-    idle.idleSec = 600;
-    auto r = s.update(10, 10 * MB, 2 * MB, {mk(1, prio::Critical, 100 * 1024, 0), idle});
-    check("long-quiet-app-left-alone", r.empty(), "idle 10 min");
-  }
-  return fails ? 1 : 0;
+  return RunPriorityTests(f);
 }
 
 // CI check of the line measurement: a real run against the speed endpoints.

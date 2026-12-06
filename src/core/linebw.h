@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 
 // Measures the line itself: a few seconds of download and a few seconds of
 // upload against Cloudflare's public speed endpoints, over HTTPS, from several
@@ -16,6 +17,7 @@ struct Result {
 };
 
 // Blocks for about 2 x seconds. Safe to call from a worker thread.
-Result Measure(int seconds = 6);
+// keepGoing: when it turns false the run stops early (the app is quitting).
+Result Measure(int seconds = 6, const std::atomic<bool>* keepGoing = nullptr);
 
 }  // namespace linebw

@@ -1,21 +1,28 @@
 #include "core/priority.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace prio {
 
+static int Pop4(unsigned char v) { return (v & 1) + ((v >> 1) & 1) + ((v >> 2) & 1) + ((v >> 3) & 1); }
+
 double FloorShare(int level) {
   switch (level) {
-    case High: return 0.20;
-    case Normal: return 0.08;
-    case Low: return 0.03;
+    case High: return 0.12;
+    case Normal: return 0.05;
+    case Low: return 0.02;
     default: return 0.0;
   }
 }
 
 void Scheduler::reset() {
-  for (auto& d : lastBusy_)
-    for (double& t : d) t = -1e9;
+  for (int d = 0; d < 2; d++)
+    for (int l = 0; l < kLevels; l++) {
+      active_[d][l] = false;
+      hist_[d][l] = 0;
+      belowSince_[d][l] = 0;
+    }
   last_.clear();
   clamp_[0] = clamp_[1] = false;
 }
@@ -40,14 +47,29 @@ std::unordered_map<uint32_t, Caps> Scheduler::update(double now, double lineDown
         uint64_t cap = dir == 0 ? it->second.down : it->second.up;
         if (cap > 0) rate = std::min(rate, (double)cap);
       }
-      if (rate > kActiveBps) {
+      if (rate > kExitBps) {
         moving[a.level] += rate;
         busyApps[a.level]++;
-        lastBusy_[dir][a.level] = now;
       }
     }
     bool active[kLevels];
-    for (int l = 0; l < kLevels; l++) active[l] = (now - lastBusy_[dir][l]) <= kHoldSec;
+    for (int l = 0; l < kLevels; l++) {
+      // The last four updates as bits: a level turns active when two of them were
+      // busy, which a steady sender does in one second and a bursty game does too.
+      hist_[dir][l] = (unsigned char)(((hist_[dir][l] << 1) | (moving[l] >= kEnterBps ? 1 : 0)) & 0x0f);
+      if (moving[l] >= kEnterBps) {
+        belowSince_[dir][l] = 0;
+        if (Pop4(hist_[dir][l]) >= 2) active_[dir][l] = true;
+      } else {
+        if (moving[l] < kExitBps) {
+          if (belowSince_[dir][l] == 0) belowSince_[dir][l] = now;
+          if (active_[dir][l] && now - belowSince_[dir][l] >= kExitSec) active_[dir][l] = false;
+        } else {
+          belowSince_[dir][l] = 0;
+        }
+      }
+      active[l] = active_[dir][l];
+    }
 
     for (const App& a : apps) {
       if (!a.eligible || a.level <= Critical) continue;
@@ -65,9 +87,18 @@ std::unordered_map<uint32_t, Caps> Scheduler::update(double now, double lineDown
       clamp_[dir] = true;
       double budget = L * (1.0 - kHeadroom) - higherMoving;
       double floorBps = std::max(L * FloorShare(a.level), 24.0 * 1024.0);
-      int n = std::max(1, busyApps[a.level] + (rate > kActiveBps ? 0 : 1));
+      int n = std::max(1, busyApps[a.level] + (rate > kExitBps ? 0 : 1));
       double cap = std::max(floorBps, budget / n);
       cap = std::min(cap, L);
+      // Slew: move from the cap in force toward the target gently.
+      auto prevIt = last_.find(a.id);
+      double cur = prevIt == last_.end() ? 0 : (double)(dir == 0 ? prevIt->second.down : prevIt->second.up);
+      if (cur > 0) {
+        double next = cap < cur ? std::max(cap, kMaxFall * cur)
+                                : std::min(cap, cur + kRiseShare * (cap - cur) + kRiseLine * L);
+        if (std::abs(next - cur) / cur < 0.05 && std::abs(next - cur) < 32.0 * 1024.0) next = cur;
+        cap = next;
+      }
       Caps& c = out[a.id];
       (dir == 0 ? c.down : c.up) = (uint64_t)cap;
     }

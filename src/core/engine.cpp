@@ -1,5 +1,6 @@
 #include "core/engine.h"
 #include "core/tunnelmask.h"
+#include "core/linebw.h"
 #include "core/light.h"
 #include "util.h"
 #include <windows.h>
@@ -262,6 +263,7 @@ void Engine::stop() {
   for (auto& t : threads_)
     if (t.joinable()) t.join();
   threads_.clear();
+  if (measureThread_.joinable()) measureThread_.join();
   if (netThread_.joinable()) netThread_.join();
   if (sniffThread_.joinable()) sniffThread_.join();
   // The light-mode thread removes its own firewall rules and QoS policies before
@@ -909,9 +911,23 @@ int Engine::prioLevelOf(const std::string& exe) {
   return it != pol->prio.end() ? std::clamp(it->second, 0, 3) : (int)prio::Normal;
 }
 
+bool Engine::measureLineNow() {
+  if (measuring_.exchange(true)) return false;
+  if (measureThread_.joinable()) measureThread_.join();
+  lastMeasure_ = Clock::now();
+  measureThread_ = std::thread([this]() {
+    linebw::Result r = linebw::Measure(6, &running_);
+    if (r.ok && running_) setLineMeasured(r.downBps, r.upBps);
+    measuring_ = false;
+  });
+  return true;
+}
+
+// A measurement is the best evidence there is, so it replaces the stored value
+// (a line can get slower as well as faster). Passive learning only raises it.
 void Engine::setLineMeasured(double d, double u) {
-  if (d > 0) learnedDown_ = std::max(d, learnedDown_.load());
-  if (u > 0) learnedUp_ = std::max(u, learnedUp_.load());
+  if (d > 0) learnedDown_ = d;
+  if (u > 0) learnedUp_ = u;
   if (d > 0 || u > 0) {
     std::lock_guard<std::mutex> lk(cfg_.m);
     cfg_.autoDownKB = (int)(learnedDown_.load() / 1024.0);
@@ -934,6 +950,15 @@ void Engine::updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, co
     manualU = (double)cfg_.lineUpKB * 1024.0;
     if (learnedDown_ == 0 && cfg_.autoDownKB > 0) learnedDown_ = (double)cfg_.autoDownKB * 1024.0;
     if (learnedUp_ == 0 && cfg_.autoUpKB > 0) learnedUp_ = (double)cfg_.autoUpKB * 1024.0;
+  }
+  idleNow_ = totDown_.load() < 32.0 * 1024 && totUp_.load() < 32.0 * 1024;
+  // With no capacity known, or a stale one, measure it while the line is idle:
+  // first run, and again after a day. Never while a game is engaged.
+  if (pol.prioOn && manualD <= 0 && manualU <= 0 && idleNow_ && !engaged_ && !measuring_ && !pingActive) {
+    bool never = lastMeasure_.time_since_epoch().count() == 0;
+    bool unknown = learnedDown_ == 0 || learnedUp_ == 0;
+    double since = never ? 1e9 : std::chrono::duration<double>(now - lastMeasure_).count();
+    if (never || (unknown && since > 120.0) || since > 86400.0) measureLineNow();
   }
   avgDown_ = avgDown_ * 0.8 + totDown_.load() * 0.2;
   avgUp_ = avgUp_ * 0.8 + totUp_.load() * 0.2;

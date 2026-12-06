@@ -32,12 +32,18 @@ class Scheduler {
  public:
   // The share of the line left unused while a clamp is on. The unused part is
   // what keeps the queue empty: it is the whole reason slowing helps ping.
-  static constexpr double kHeadroom = 0.08;
-  // Below this an app counts as quiet and does not make others wait.
-  static constexpr double kActiveBps = 16.0 * 1024.0;
-  // How long a level stays "active" after its last busy moment, so a game that
-  // sends in bursts does not make the clamp flicker.
-  static constexpr double kHoldSec = 3.0;
+  static constexpr double kHeadroom = 0.15;
+  // A level becomes active at kEnterBps on two updates in a row, and stops being
+  // active only after it has stayed under kExitBps for kExitSec. The gap between
+  // the two numbers is what keeps the clamp from flickering on a bursty game.
+  static constexpr double kEnterBps = 24.0 * 1024.0;
+  static constexpr double kExitBps = 8.0 * 1024.0;
+  static constexpr double kExitSec = 2.0;
+  // Caps move gently: a fall may take at most 30% off per update, a rise gives
+  // back a quarter of the gap plus 5% of the line, and changes under 5% are ignored.
+  static constexpr double kMaxFall = 0.70;
+  static constexpr double kRiseShare = 0.25;
+  static constexpr double kRiseLine = 0.05;
 
   // lineDown/lineUp: the line's capacity in bytes/second, 0 when unknown (then
   // nothing is slowed: with no capacity there is no honest budget).
@@ -50,7 +56,9 @@ class Scheduler {
   void reset();
 
  private:
-  double lastBusy_[2][kLevels] = {{-1e9, -1e9, -1e9, -1e9}, {-1e9, -1e9, -1e9, -1e9}};
+  bool active_[2][kLevels] = {};
+  unsigned char hist_[2][kLevels] = {};
+  double belowSince_[2][kLevels] = {};
   std::unordered_map<uint32_t, Caps> last_;
   bool clamp_[2] = {false, false};
 };
