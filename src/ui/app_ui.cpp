@@ -5,6 +5,9 @@
 #include <winreg.h>
 #include <algorithm>
 #include <vector>
+#include <fstream>
+#include <filesystem>
+#include <string>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -514,6 +517,7 @@ void UiRuntime::onResize(UINT w, UINT h) {
 bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   inst_ = inst;
   st_ = st;
+  limitsPill_ = st->limitsDemo;
   g_ui = this;
   closeRequested_ = false;
   WNDCLASSEXW wc{};
@@ -762,6 +766,8 @@ void UiRuntime::draw() {
     case 6: drawSettings(); break;
     case 7: drawFeatures(); break;
     case 8: drawAbout(); break;
+    case 9: drawLimits(); break;
+    case 10: drawHistory(); break;
     default: drawApps(); break;
   }
   // A little air under the last card so a scrolled tab does not end flush
@@ -793,15 +799,15 @@ void UiRuntime::drawRail(float w, float h) {
   // Four views are the product. Everything else is secondary and sits at the
   // bottom of the rail, out of the way of the daily ones.
   static const struct { const char* key; int tab; } kPrimary[] = {
-      {"apps", 0}, {"game", 1}, {"ping", 2}, {"doctor", 3}};
+      {"apps", 0}, {"game", 1}, {"ping", 2}, {"limits", 9}, {"history", 10}};
   static const struct { const char* key; int tab; } kSecondary[] = {
-      {"voicefix", 4}, {"vpn", 5}, {"settings", 6}, {"features", 7}, {"about", 8}};
+      {"doctor", 3}, {"voicefix", 4}, {"vpn", 5}, {"settings", 6}, {"features", 7}, {"about", 8}};
   const float itemH = 40 * scale_ + ImGui::GetStyle().ItemSpacing.y;
   for (const auto& it : kPrimary) {
     if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
   }
   // Reserve the secondary block at the bottom: five rows plus the gap above it.
-  float spacer = ImGui::GetContentRegionAvail().y - itemH * 5 - 12 * scale_;
+  float spacer = ImGui::GetContentRegionAvail().y - itemH * 6 - 12 * scale_;
   if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
   ImGui::Dummy(ImVec2(0, 10 * scale_));
   for (const auto& it : kSecondary) {
@@ -2076,6 +2082,614 @@ void UiRuntime::drawFeatures() {
     Txt(Tr(tk, lang));
     ImGui::PopStyleColor();
     TxtWrap(Tr(dk, lang));
+  }
+  CardEnd();
+  ImGui::EndChild();
+}
+
+// ---------------------------------------------------------------- Limits tab
+namespace {
+std::string BytesText(uint64_t b) {
+  char o[48];
+  if (b >= 1024ull * 1024 * 1024) std::snprintf(o, sizeof o, "%.1f GB", (double)b / (1024.0 * 1024 * 1024));
+  else if (b >= 1024ull * 1024) std::snprintf(o, sizeof o, "%.0f MB", (double)b / (1024.0 * 1024));
+  else std::snprintf(o, sizeof o, "%.0f KB", (double)b / 1024.0);
+  return o;
+}
+std::string LowerName(std::string s) {
+  for (char& c : s) c = (char)std::tolower((unsigned char)c);
+  return s;
+}
+bool Seg4(const char* id, int* v, const Theme& t, float scale, const char* const labels[4]) {
+  bool changed = false;
+  ImGui::PushID(id);
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4 * scale, 4 * scale));
+  for (int i = 0; i < 4; i++) {
+    if (i) ImGui::SameLine();
+    const bool sel = *v == i;
+    ImGui::PushStyleColor(ImGuiCol_Button, sel ? t.accent : Mix(t.cardHi, t.dim, 0.18f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, sel ? t.accent : Mix(t.cardHi, t.dim, 0.30f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.accent);
+    ImGui::PushStyleColor(ImGuiCol_Text, sel ? ImVec4(1, 1, 1, 1) : t.text);
+    if (ImGui::Button(labels[i], ImVec2(0, ImGui::GetFrameHeight() * 0.86f))) {
+      *v = i;
+      changed = true;
+    }
+    ImGui::PopStyleColor(4);
+  }
+  ImGui::PopStyleVar();
+  ImGui::PopID();
+  return changed;
+}
+void QuotaBar(double used, double limit, const Theme& t, float w, float h) {
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(Mix(t.cardHi, t.dim, 0.25f)),
+                    h * 0.5f);
+  double frac = limit > 0 ? used / limit : 0;
+  if (frac > 1) frac = 1;
+  ImVec4 col = t.good;
+  if (frac >= 0.98) col = ImVec4(0.86f, 0.32f, 0.30f, 1.0f);
+  else if (frac >= 0.90) col = ImVec4(0.90f, 0.55f, 0.22f, 1.0f);
+  else if (frac >= 0.75) col = ImVec4(0.88f, 0.72f, 0.28f, 1.0f);
+  if (frac > 0)
+    dl->AddRectFilled(p, ImVec2(p.x + (float)(w * frac), p.y + h), ImGui::ColorConvertFloat4ToU32(col), h * 0.5f);
+  ImGui::Dummy(ImVec2(w, h));
+}
+}  // namespace
+void UiRuntime::drawLimits() {
+  Config& cfg = *st_->cfg;
+  Engine* eng = st_->eng;
+  int lang, theme;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+  }
+  const Theme& t = GetTheme(theme);
+  ImGui::BeginChild("##limscroll", ImVec2(0, 0));
+  const float cardW = ImGui::GetContentRegionAvail().x;
+
+  // Three pills: three surfaces on one page would squeeze each of them into a
+  // column too narrow to hold a rule.
+  static const char* kPills[3] = {"lim_prio", "lim_quota", "lim_filter"};
+  for (int i = 0; i < 3; i++) {
+    if (i) ImGui::SameLine(0, 8 * scale_);
+    const bool sel = limitsPill_ == i;
+    ImGui::PushStyleColor(ImGuiCol_Button, sel ? t.accent : Mix(t.cardHi, t.dim, 0.16f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, sel ? t.accent : Mix(t.cardHi, t.dim, 0.28f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.accent);
+    ImGui::PushStyleColor(ImGuiCol_Text, sel ? ImVec4(1, 1, 1, 1) : t.text);
+    if (ImGui::Button(Tr(kPills[i], lang), ImVec2(0, 34 * scale_))) limitsPill_ = i;
+    ImGui::PopStyleColor(4);
+  }
+  ImGui::Dummy(ImVec2(0, 10 * scale_));
+
+  if (limitsPill_ == 0) {
+    CardBeginAuto("##prio", cardW, t, scale_);
+    char meta[96];
+    std::snprintf(meta, sizeof meta, "%.0f / %.0f KB/s", eng->lineDownBps() / 1024.0, eng->lineUpBps() / 1024.0);
+    CardTitle(Tr("lim_prio", lang), meta, t, scale_);
+    if (ImGui::Button(Tr("lim_measure", lang))) eng->measureLineNow();
+    ImGui::SameLine(0, 10 * scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("lim_line", lang));
+    ImGui::PopStyleColor();
+    RowSep(scale_);
+    auto rows = eng->snapshot();
+    std::sort(rows.begin(), rows.end(),
+              [](const ProcRow& a, const ProcRow& b) { return a.downBps + a.upBps > b.downBps + b.upBps; });
+    static const char* const kLv[4] = {"lvl_crit", "lvl_high", "lvl_norm", "lvl_low"};
+    const char* labels[4];
+    for (int i = 0; i < 4; i++) labels[i] = Tr(kLv[i], lang);
+    int shown = 0;
+    for (auto& r : rows) {
+      if (IsEssentialName(r.name)) continue;
+      if (r.downBps + r.upBps < 256.0 && shown >= 6) continue;
+      int lvl = 2;
+      {
+        std::lock_guard<std::mutex> lk(cfg.m);
+        auto it = cfg.prio.find(r.name);
+        if (it != cfg.prio.end()) lvl = it->second;
+      }
+      if (shown++) RowSep(scale_);
+      ImGui::PushID(r.name.c_str());
+      Txt(r.name.c_str());
+      ImGui::SameLine(0, 10 * scale_);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::SetWindowFontScale(12.f / 14.f);
+      ImGui::TextUnformatted(Rate(r.downBps + r.upBps).c_str());
+      ImGui::SetWindowFontScale(1.0f);
+      ImGui::PopStyleColor();
+      const float cw = 4 * 74 * scale_ + 12 * scale_;
+      const float maxX = ImGui::GetWindowContentRegionMax().x;
+      if (maxX - cw > ImGui::GetCursorPosX() + 8) ImGui::SameLine(maxX - cw);
+      if (Seg4("lv", &lvl, t, scale_, labels)) {
+        std::lock_guard<std::mutex> lk(cfg.m);
+        cfg.prioOn = true;
+        if (lvl == 2) cfg.prio.erase(r.name);
+        else cfg.prio[r.name] = lvl;
+        cfg.dirty = true;
+      }
+      ImGui::PopID();
+    }
+    if (!shown) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr("lim_prio_empty", lang));
+      ImGui::PopStyleColor();
+    }
+    RowSep(scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("lim_prio_note", lang));
+    ImGui::PopStyleColor();
+    CardEnd();
+  } else if (limitsPill_ == 1) {
+    CardBeginAuto("##quota", cardW, t, scale_);
+    CardTitle(Tr("lim_quota", lang), nullptr, t, scale_);
+    auto sts = eng->quotaStatus();
+    if (sts.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr("q_empty", lang));
+      ImGui::PopStyleColor();
+    }
+    std::vector<quota::Def> defs;
+    {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      defs = cfg.quotas;
+    }
+    static const char* const kAct[3] = {"q_action_notify", "q_action_throttle", "q_action_block"};
+    const char* acts[3] = {Tr(kAct[0], lang), Tr(kAct[1], lang), Tr(kAct[2], lang)};
+    for (size_t i = 0; i < defs.size(); i++) {
+      quota::Def d = defs[i];
+      quota::Status st{};
+      for (auto& s : sts)
+        if (s.id == d.id) st = s;
+      RowSep(scale_);
+      ImGui::PushID((int)i);
+      Txt(d.app == "*" ? Tr("q_machine", lang) : d.app.c_str());
+      ImGui::SameLine(0, 10 * scale_);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::SetWindowFontScale(12.f / 14.f);
+      std::string ut = BytesText(st.used) + " " + Tr("q_of", lang) + " " + BytesText(st.limit);
+      ImGui::TextUnformatted(ut.c_str());
+      ImGui::SetWindowFontScale(1.0f);
+      ImGui::PopStyleColor();
+      QuotaBar((double)st.used, (double)st.limit, t, ImGui::GetContentRegionAvail().x, 6 * scale_);
+      int action = d.action;
+      ImGui::SetNextItemWidth(140 * scale_);
+      if (ImGui::Combo("##act", &action, acts, 3)) {
+        std::lock_guard<std::mutex> lk(cfg.m);
+        for (auto& q : cfg.quotas)
+          if (q.id == d.id) q.action = action;
+        cfg.dirty = true;
+      }
+      ImGui::SameLine(0, 8 * scale_);
+      int mb = 0;
+      ImGui::SetNextItemWidth(90 * scale_);
+      ImGui::InputInt("##top", &mb, 0, 0);
+      ImGui::SameLine(0, 6 * scale_);
+      if (ImGui::Button(Tr("q_topup", lang)) && mb > 0) {
+        std::lock_guard<std::mutex> lk(cfg.m);
+        for (auto& q : cfg.quotas)
+          if (q.id == d.id) q.extraBytes += (uint64_t)mb * 1024ull * 1024ull;
+        cfg.dirty = true;
+      }
+      ImGui::SameLine(0, 6 * scale_);
+      if (ImGui::Button(Tr("q_reset", lang))) eng->resetQuota(d.id);
+      ImGui::PopID();
+    }
+    RowSep(scale_);
+    ImGui::SetNextItemWidth(220 * scale_);
+    ImGui::InputTextWithHint("##nqapp", Tr("q_new_app", lang), nqApp_, sizeof nqApp_);
+    ImGui::SameLine(0, 8 * scale_);
+    ImGui::SetNextItemWidth(110 * scale_);
+    ImGui::InputInt("##nqmb", &nqMB_, 0, 0);
+    ImGui::SameLine(0, 8 * scale_);
+    ImGui::SetNextItemWidth(140 * scale_);
+    ImGui::Combo("##nqact", &nqAction_, acts, 3);
+    ImGui::SameLine(0, 8 * scale_);
+    if (ImGui::Button(Tr("q_add", lang)) && nqApp_[0] && nqMB_ > 0) {
+      quota::Def d;
+      d.app = nqApp_[0] == '*' ? std::string("*") : LowerName(nqApp_);
+      d.limitBytes = (uint64_t)nqMB_ * 1024ull * 1024ull;
+      d.period = quota::Monthly;
+      d.resetDay = 1;
+      d.action = nqAction_;
+      d.throttleBps = 64ull * 1024;
+      d.id = "q" + d.app + std::to_string((long long)(ImGui::GetTime() * 1000.0));
+      std::lock_guard<std::mutex> lk(cfg.m);
+      cfg.quotas.push_back(d);
+      cfg.dirty = true;
+      nqApp_[0] = 0;
+    }
+    CardEnd();
+  } else {
+    CardBeginAuto("##filters", cardW, t, scale_);
+    CardTitle(Tr("lim_filter", lang), nullptr, t, scale_);
+    std::vector<connlimit::Rule> rules;
+    {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      rules = cfg.connRules;
+    }
+    if (rules.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr("f_empty", lang));
+      ImGui::PopStyleColor();
+    } else {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr("f_order_note", lang));
+      ImGui::PopStyleColor();
+    }
+    int moveFrom = -1, moveTo = -1;
+    for (size_t i = 0; i < rules.size(); i++) {
+      connlimit::Rule r = rules[i];
+      RowSep(scale_);
+      ImGui::PushID((int)i);
+      ImGui::Button("::", ImVec2(28 * scale_, ImGui::GetFrameHeight() * 0.86f));
+      if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
+        int from = (int)i;
+        ImGui::SetDragDropPayload("FLRULE", &from, sizeof from);
+        ImGui::TextUnformatted(r.app.empty() ? Tr("f_any", lang) : r.app.c_str());
+        ImGui::EndDragDropSource();
+      }
+      if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("FLRULE")) {
+          moveFrom = *(const int*)pl->Data;
+          moveTo = (int)i;
+        }
+        ImGui::EndDragDropTarget();
+      }
+      ImGui::SameLine(0, 8 * scale_);
+      Txt(r.app.empty() ? Tr("f_any", lang) : r.app.c_str());
+      ImGui::SameLine(0, 10 * scale_);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::SetWindowFontScale(12.f / 14.f);
+      char spec[128];
+      if (r.prefixBits) {
+        std::snprintf(spec, sizeof spec, "%s/%d  %u  %u  %s", connlimit::ToText(r.remoteV4).c_str(), (int)r.prefixBits,
+                      (unsigned)r.remotePort, (unsigned)r.localPort, r.proto == 6 ? "TCP" : r.proto == 17 ? "UDP" : Tr("f_any", lang));
+      } else {
+        std::snprintf(spec, sizeof spec, "%s  %u  %u  %s", Tr("f_any", lang), (unsigned)r.remotePort,
+                      (unsigned)r.localPort, r.proto == 6 ? "TCP" : r.proto == 17 ? "UDP" : Tr("f_any", lang));
+      }
+      ImGui::TextUnformatted(spec);
+      ImGui::SetWindowFontScale(1.0f);
+      ImGui::PopStyleColor();
+      ImGui::SameLine(0, 10 * scale_);
+      int dk = (int)(r.downBps / 1024ull), uk = (int)(r.upBps / 1024ull);
+      bool ch = false;
+      ImGui::SetNextItemWidth(70 * scale_);
+      if (ImGui::InputInt("##fd", &dk, 0, 0)) ch = true;
+      ImGui::SameLine(0, 4 * scale_);
+      ImGui::SetNextItemWidth(70 * scale_);
+      if (ImGui::InputInt("##fu", &uk, 0, 0)) ch = true;
+      ImGui::SameLine(0, 6 * scale_);
+      bool blk = r.block, en = r.enabled;
+      if (Toggle("##fb", &blk, t)) ch = true;
+      ImGui::SameLine(0, 6 * scale_);
+      if (Toggle("##fe", &en, t)) ch = true;
+      ImGui::SameLine(0, 6 * scale_);
+      bool del = ImGui::Button("x", ImVec2(24 * scale_, ImGui::GetFrameHeight() * 0.86f));
+      if (ch) {
+        std::lock_guard<std::mutex> lk(cfg.m);
+        if (i < cfg.connRules.size()) {
+          connlimit::Rule& q = cfg.connRules[i];
+          q.downBps = (uint64_t)std::max(0, dk) * 1024ull;
+          q.upBps = (uint64_t)std::max(0, uk) * 1024ull;
+          q.block = blk;
+          q.enabled = en;
+        }
+        cfg.dirty = true;
+      }
+      if (del) {
+        std::lock_guard<std::mutex> lk(cfg.m);
+        if (i < cfg.connRules.size()) cfg.connRules.erase(cfg.connRules.begin() + (long)i);
+        cfg.dirty = true;
+      }
+      ImGui::PopID();
+    }
+    if (moveFrom >= 0 && moveTo >= 0 && moveFrom != moveTo) {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      if (moveFrom < (int)cfg.connRules.size() && moveTo <= (int)cfg.connRules.size()) {
+        connlimit::Rule r = cfg.connRules[(size_t)moveFrom];
+        cfg.connRules.erase(cfg.connRules.begin() + moveFrom);
+        cfg.connRules.insert(cfg.connRules.begin() + moveTo, r);
+        cfg.dirty = true;
+      }
+    }
+    RowSep(scale_);
+    ImGui::SetNextItemWidth(150 * scale_);
+    ImGui::InputTextWithHint("##nrapp", Tr("f_app", lang), nrApp_, sizeof nrApp_);
+    ImGui::SameLine(0, 6 * scale_);
+    ImGui::SetNextItemWidth(150 * scale_);
+    ImGui::InputTextWithHint("##nraddr", "1.2.3.0/24", nrAddr_, sizeof nrAddr_);
+    ImGui::SameLine(0, 6 * scale_);
+    ImGui::SetNextItemWidth(80 * scale_);
+    ImGui::InputInt("##nrport", &nrPort_, 0, 0);
+    ImGui::SameLine(0, 6 * scale_);
+    ImGui::SetNextItemWidth(80 * scale_);
+    ImGui::InputInt("##nrlocal", &nrLocal_, 0, 0);
+    ImGui::SameLine(0, 6 * scale_);
+    ImGui::SetNextItemWidth(70 * scale_);
+    ImGui::InputInt("##nrproto", &nrProto_, 0, 0);
+    ImGui::SetNextItemWidth(70 * scale_);
+    ImGui::InputInt("##nrdown", &nrDown_, 0, 0);
+    ImGui::SameLine(0, 6 * scale_);
+    ImGui::SetNextItemWidth(70 * scale_);
+    ImGui::InputInt("##nrup", &nrUp_, 0, 0);
+    ImGui::SameLine(0, 6 * scale_);
+    Toggle("##nrblk", &nrBlock_, t);
+    ImGui::SameLine(0, 6 * scale_);
+    if (ImGui::Button(Tr("f_add", lang))) {
+      connlimit::Rule r;
+      r.app = LowerName(nrApp_);
+      uint32_t a = 0;
+      uint8_t bits = 0;
+      if (nrAddr_[0] && connlimit::ParseCidr(nrAddr_, a, bits)) {
+        r.remoteV4 = a;
+        r.prefixBits = bits;
+      }
+      r.remotePort = (uint16_t)std::clamp(nrPort_, 0, 65535);
+      r.localPort = (uint16_t)std::clamp(nrLocal_, 0, 65535);
+      r.proto = (uint8_t)std::clamp(nrProto_, 0, 17);
+      r.downBps = (uint64_t)std::max(0, nrDown_) * 1024ull;
+      r.upBps = (uint64_t)std::max(0, nrUp_) * 1024ull;
+      r.block = nrBlock_;
+      r.enabled = true;
+      std::lock_guard<std::mutex> lk(cfg.m);
+      // New rules go to the top: a broad rule above a new narrow one would
+      // silently swallow it, and that is exactly what reads as broken.
+      cfg.connRules.insert(cfg.connRules.begin(), r);
+      cfg.dirty = true;
+      nrApp_[0] = 0;
+      nrAddr_[0] = 0;
+    }
+    RowSep(scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("f_domain_note", lang));
+    ImGui::PopStyleColor();
+    CardEnd();
+  }
+  ImGui::EndChild();
+}
+// --------------------------------------------------------------- History tab
+namespace {
+// Both exports land in Downloads, where he will look for them, and the button
+// says the full path afterwards so nothing has to be searched for.
+std::string ExportDir() {
+  const char* up = std::getenv("USERPROFILE");
+  std::filesystem::path p = up ? std::filesystem::path(up) / "Downloads" : FlowLockDataDir();
+  std::error_code ec;
+  std::filesystem::create_directories(p, ec);
+  return p.string();
+}
+std::string VerdictText(stats::Verdict v, int lang) {
+  switch (v) {
+    case stats::Verdict::Allowed: return Tr("h_v_allowed", lang);
+    case stats::Verdict::Blocked: return Tr("h_v_blocked", lang);
+    case stats::Verdict::Limited: return Tr("h_v_limited", lang);
+    case stats::Verdict::QuotaBlocked: return Tr("h_v_quota", lang);
+    case stats::Verdict::GameMode: return Tr("h_v_game", lang);
+    case stats::Verdict::Panic: return Tr("h_v_panic", lang);
+  }
+  return "";
+}
+ImVec4 VerdictColor(stats::Verdict v, const Theme& t) {
+  switch (v) {
+    case stats::Verdict::Allowed: return Mix(t.text, t.dim, 0.45f);
+    case stats::Verdict::Blocked: return ImVec4(0.86f, 0.36f, 0.34f, 1.0f);
+    case stats::Verdict::Limited: return ImVec4(0.90f, 0.68f, 0.28f, 1.0f);
+    case stats::Verdict::QuotaBlocked: return ImVec4(0.90f, 0.55f, 0.22f, 1.0f);
+    case stats::Verdict::GameMode: return ImVec4(0.40f, 0.72f, 0.52f, 1.0f);
+    case stats::Verdict::Panic: return ImVec4(0.80f, 0.45f, 0.80f, 1.0f);
+  }
+  return t.text;
+}
+}  // namespace
+
+void UiRuntime::drawHistory() {
+  Config& cfg = *st_->cfg;
+  Engine* eng = st_->eng;
+  int lang, theme;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+  }
+  const Theme& t = GetTheme(theme);
+  const double now = ImGui::GetTime();
+  ImGui::BeginChild("##histscroll", ImVec2(0, 0));
+  const float cardW = ImGui::GetContentRegionAvail().x;
+
+  // ---- Long-term stats: one bar per day, and the days under it as a table.
+  CardBeginAuto("##hist", cardW, t, scale_);
+  char meta[128];
+  {
+    uint64_t td = 0, tu = 0;
+    for (auto& d : histDays_) {
+      td += d.down;
+      tu += d.up;
+    }
+    std::snprintf(meta, sizeof meta, "%s %s  %s %s", Tr("h_total_down", lang), BytesText(td).c_str(),
+                  Tr("h_total_up", lang), BytesText(tu).c_str());
+  }
+  CardTitle(Tr("h_usage", lang), meta, t, scale_);
+  if (now - histAt_ > 2.0 || histAt_ < 0) {
+    histAt_ = now;
+    histApps_ = eng->historyApps();
+    if (histApp_ >= (int)histApps_.size()) histApp_ = 0;
+    if (!histApps_.empty()) histDays_ = eng->appHistory(histApps_[(size_t)histApp_]);
+    else histDays_.clear();
+  }
+  if (histApps_.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("h_empty", lang));
+    ImGui::PopStyleColor();
+  } else {
+    std::string cur = histApps_[(size_t)histApp_];
+    ImGui::SetNextItemWidth(240 * scale_);
+    if (ImGui::BeginCombo("##happ", cur.c_str())) {
+      for (size_t i = 0; i < histApps_.size(); i++) {
+        if (ImGui::Selectable(histApps_[i].c_str(), (int)i == histApp_)) {
+          histApp_ = (int)i;
+          histAt_ = -1;
+        }
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SameLine(0, 10 * scale_);
+    if (ImGui::Button(Tr("h_export", lang))) {
+      std::string dir = ExportDir();
+      std::ofstream out(std::filesystem::path(dir) / "flowlock-history.csv", std::ios::trunc);
+      if (out) out << eng->exportHistoryCsv();
+      ImGui::OpenPopup("##hexp");
+    }
+    if (ImGui::BeginPopup("##hexp")) {
+      ImGui::TextUnformatted((std::string(Tr("h_export_done", lang)) + "\n" + ExportDir()).c_str());
+      ImGui::EndPopup();
+    }
+    RowSep(scale_);
+    // Bars: the last 14 days, tallest scaled to the window so a quiet week
+    // still reads as a shape instead of a flat line.
+    if (!histDays_.empty()) {
+      uint64_t peak = 1;
+      for (auto& d : histDays_)
+        if (d.down + d.up > peak) peak = d.down + d.up;
+      const float h = 92 * scale_;
+      ImVec2 p = ImGui::GetCursorScreenPos();
+      const float availW = ImGui::GetContentRegionAvail().x;
+      const int n = (int)histDays_.size();
+      const float bw = (availW - (n - 1) * 4 * scale_) / (float)n;
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      for (int i = 0; i < n; i++) {
+        const stats::Day& d = histDays_[(size_t)i];
+        const float bh = h * (float)((double)(d.down + d.up) / (double)peak);
+        float x = p.x + i * (bw + 4 * scale_);
+        dl->AddRectFilled(ImVec2(x, p.y), ImVec2(x + bw, p.y + h),
+                          ImGui::ColorConvertFloat4ToU32(Mix(t.cardHi, t.dim, 0.16f)), 3 * scale_);
+        if (bh > 0.5f)
+          dl->AddRectFilled(ImVec2(x, p.y + h - bh), ImVec2(x + bw, p.y + h),
+                            ImGui::ColorConvertFloat4ToU32(Mix(t.accent, t.card, 0.25f)), 3 * scale_);
+      }
+      ImGui::Dummy(ImVec2(availW, h));
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::SetWindowFontScale(11.f / 14.f);
+      ImGui::TextUnformatted(histDays_.size() > 1
+                                 ? (stats::DayText(histDays_.front().day) + "  ..  " + stats::DayText(histDays_.back().day)).c_str()
+                                 : stats::DayText(histDays_.back().day).c_str());
+      ImGui::SetWindowFontScale(1.0f);
+      ImGui::PopStyleColor();
+    }
+    RowSep(scale_);
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::SetWindowFontScale(12.f / 14.f);
+    ImGui::TextUnformatted(Tr("h_date", lang));
+    ImGui::SameLine(maxX * 0.45f);
+    ImGui::TextUnformatted(Tr("h_down", lang));
+    ImGui::SameLine(maxX * 0.62f);
+    ImGui::TextUnformatted(Tr("h_up", lang));
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
+    for (size_t i = histDays_.size(); i > 0; i--) {
+      const stats::Day& d = histDays_[i - 1];
+      RowSep(scale_);
+      Txt(stats::DayText(d.day).c_str());
+      ImGui::SameLine(maxX * 0.45f);
+      Txt(BytesText(d.down).c_str());
+      ImGui::SameLine(maxX * 0.62f);
+      Txt(BytesText(d.up).c_str());
+    }
+  }
+  CardEnd();
+
+  ImGui::Dummy(ImVec2(0, 12 * scale_));
+
+  // ---- Connection log: what happened, why, and which rule decided it.
+  CardBeginAuto("##conn", cardW, t, scale_);
+  char cmeta[64];
+  std::snprintf(cmeta, sizeof cmeta, "%d", (int)connRows_.size());
+  CardTitle(Tr("h_conn", lang), cmeta, t, scale_);
+  if (now - connAt_ > 1.5 || connAt_ < 0) {
+    connAt_ = now;
+    connRows_ = eng->recentConnections(300);
+  }
+  static const char* const kFilters[7] = {"h_all_decisions", "h_v_allowed", "h_v_blocked", "h_v_limited",
+                                          "h_v_quota", "h_v_game", "h_v_panic"};
+  const char* fitems[7];
+  for (int i = 0; i < 7; i++) fitems[i] = Tr(kFilters[i], lang);
+  ImGui::SetNextItemWidth(180 * scale_);
+  ImGui::Combo("##cfilter", &connFilter_, fitems, 7);
+  ImGui::SameLine(0, 10 * scale_);
+  if (ImGui::Button(Tr("h_export_conn", lang))) {
+    std::string dir = ExportDir();
+    std::ofstream out(std::filesystem::path(dir) / "flowlock-connections.csv", std::ios::trunc);
+    if (out) {
+      out << "\xEF\xBB\xBF" << "time,app,remote,remote_port,protocol,verdict,rule\n";
+      for (auto& e : connRows_) {
+        struct tm tmv {};
+        time_t tt = (time_t)e.ts;
+        localtime_s(&tmv, &tt);
+        char when[32];
+        std::snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d:%02d", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+                      tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+        out << when << "," << stats::CsvCell(e.app) << "," << stats::CsvCell(e.remote) << "," << e.remotePort << ","
+            << (e.proto == 6 ? "tcp" : e.proto == 17 ? "udp" : "other") << "," << stats::VerdictName(e.verdict) << ","
+            << stats::CsvCell(e.rule) << "\n";
+      }
+    }
+    ImGui::OpenPopup("##cexp");
+  }
+  if (ImGui::BeginPopup("##cexp")) {
+    ImGui::TextUnformatted((std::string(Tr("h_export_done", lang)) + "\n" + ExportDir()).c_str());
+    ImGui::EndPopup();
+  }
+  RowSep(scale_);
+  int shown = 0;
+  if (connRows_.empty()) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("h_conn_empty", lang));
+    ImGui::PopStyleColor();
+  }
+  for (size_t i = 0; i < connRows_.size(); i++) {
+    const stats::Entry& e = connRows_[i];
+    if (connFilter_ > 0 && (int)e.verdict != connFilter_ - 1) continue;
+    if (shown >= 120) break;
+    if (shown++) RowSep(scale_);
+    char when[24];
+    {
+      struct tm tmv {};
+      time_t tt = (time_t)e.ts;
+      localtime_s(&tmv, &tt);
+      std::snprintf(when, sizeof when, "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::SetWindowFontScale(12.f / 14.f);
+    ImGui::TextUnformatted(when);
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 8 * scale_);
+    Txt(e.app.empty() ? "-" : e.app.c_str());
+    ImGui::SameLine(0, 8 * scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::SetWindowFontScale(12.f / 14.f);
+    std::string rem = e.remote.empty() ? std::string("-") : e.remote;
+    if (e.remotePort) rem += ":" + std::to_string(e.remotePort);
+    ImGui::TextUnformatted(rem.c_str());
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 8 * scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, VerdictColor(e.verdict, t));
+    ImGui::SetWindowFontScale(12.f / 14.f);
+    ImGui::TextUnformatted(VerdictText(e.verdict, lang).c_str());
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 8 * scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::SetWindowFontScale(12.f / 14.f);
+    ImGui::TextUnformatted(e.rule.empty() ? "-" : e.rule.c_str());
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
   }
   CardEnd();
   ImGui::EndChild();

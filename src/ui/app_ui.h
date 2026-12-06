@@ -4,6 +4,7 @@
 #include <windows.h>
 #include "config.h"
 #include "core/engine.h"
+#include "core/stats.h"
 #include "core/doctor.h"
 #include "ui/theme.h"
 
@@ -20,6 +21,7 @@ struct AppState {
   int vpnDemo = 0;            // CI only: preview a VPN tab state (1=ready, 2=connecting, 3=connected)
   int vpnList = 0;            // CI only: open the VPN country list on the first frame
   int autoDoctor = 0;       // seconds; >0 starts a test at launch (CI screenshots)
+  int limitsDemo = 0;       // CI only: which Limits pill to open (0 priorities, 1 quotas, 2 filters)
 };
 
 void SetAutostart(bool on);
@@ -53,11 +55,31 @@ class UiRuntime {
   void drawPing();
   void drawDoctor();
   void drawFeatures();
+  void drawLimits();
+  void drawHistory();
   void drawSettings();
   void drawAbout();
   void drawVoiceFix();
   void drawVpn();
   bool createDevice();
+  // Limits and History keep a little state of their own: which of the three
+  // Limits cards is showing, which app's history is picked, and the text of a
+  // half-filled new row.
+  int limitsPill_ = 0;
+  int histApp_ = 0;
+  int connFilter_ = 0;
+  double histAt_ = -1, connAt_ = -1;
+  std::vector<stats::Day> histDays_;
+  std::vector<stats::Entry> connRows_;
+  std::vector<std::string> histApps_;
+  char nqApp_[48] = {0};
+  int nqMB_ = 1024;
+  int nqAction_ = 2;
+  char nrApp_[48] = {0};
+  char nrAddr_[40] = {0};
+  int nrPort_ = 0, nrLocal_ = 0, nrProto_ = 0, nrDown_ = 0, nrUp_ = 0;
+  bool nrBlock_ = false;
+  int dragRule_ = -1;
   void createRtv();
 
   HWND hwnd_ = nullptr;
