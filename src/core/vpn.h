@@ -26,6 +26,10 @@ void Stop();
 State GetState();
 // i18n key explaining a failure ("" when there is none).
 const char* ErrorKey();
+// The published relay the live tunnel goes through, as the list names it.
+// Empty unless a tunnel is up. The tab shows it so "Connected" names a server
+// rather than only a country.
+std::string RelayHost();
 // Stops the watchdog and joins the workers. Used before a test process exits.
 void Shutdown();
 

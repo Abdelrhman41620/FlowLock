@@ -110,6 +110,7 @@ const Entry kEntries[] = {
     {"vpn_india", "VPN India", "VPN India"},
     {"vpn_none", "No country chosen", "مفيش دولة مختارة"},
     {"vpn_relays", "relays", "سيرفرات"},
+    {"vpn_via", "Through", "عن طريق"},
     {"vpn_nolist", "The relay list is not here yet.", "قائمة السيرفرات لسه مش موجودة."},
     {"vpn_stale", "Showing the last saved list, the refresh failed.", "بتعرض آخر قائمة محفوظة، التحديث فشل."},
     {"vpn_no_relay", "No relay in this country right now. Nothing was switched.", "مفيش سيرفر في الدولة دي دلوقتي. مفيش حاجة اتغيّرت."},

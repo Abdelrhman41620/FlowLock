@@ -372,6 +372,8 @@ static int SelfTestVpnConnect(std::string code) {
   check("connected", connected == vpn::State::Connected, std::string(vpn::ErrorKey()));
   check("leaves-from-relay", !during.empty() && during != before,
         during.empty() ? "no HTTPS through the tunnel" : during);
+  check("relay-named", !vpn::RelayHost().empty(),
+        vpn::RelayHost().empty() ? "connected without naming the relay" : vpn::RelayHost());
   if (connected == vpn::State::Connected) {
     // Shaping while a tunnel is up. A per-app upload limit is a Windows QoS
     // policy aimed at one program, so it must not touch the tunnel's own

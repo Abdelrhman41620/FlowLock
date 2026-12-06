@@ -24,12 +24,19 @@ std::thread g_watch;
 std::atomic<bool> g_busy{false};
 std::atomic<bool> g_cancel{false};
 std::atomic<bool> g_watchStop{false};
+std::string g_relayHost;  // guarded by g_m
 netguard::Snapshot g_snap;
 
 void SetState(State s, const std::string& errKey) {
   std::lock_guard<std::mutex> lk(g_m);
   g_state = s;
   g_errKey = errKey;
+  if (s != State::Connected) g_relayHost.clear();
+}
+
+void SetRelayHost(const std::string& host) {
+  std::lock_guard<std::mutex> lk(g_m);
+  g_relayHost = host;
 }
 
 // Watches a tunnel that is supposed to be up. If it goes away without being
@@ -71,10 +78,12 @@ void ConnectWorker(std::string code) {
   if (tries.empty()) tries.push_back(relay);
   std::string errKey;
   bool up = false;
+  std::string usedHost;
   for (const auto& r : tries) {
     if (g_cancel) break;
     if (tunnel::Up(r, errKey)) {
       up = true;
+      usedHost = r.host;
       break;
     }
   }
@@ -106,6 +115,7 @@ void ConnectWorker(std::string code) {
     g_busy = false;
     return;
   }
+  SetRelayHost(usedHost);
   SetState(State::Connected, "");
   g_watchStop = false;
   if (g_watch.joinable()) g_watch.join();
@@ -184,6 +194,11 @@ void Shutdown() {
 const char* ErrorKey() {
   std::lock_guard<std::mutex> lk(g_m);
   return g_errKey.c_str();
+}
+
+std::string RelayHost() {
+  std::lock_guard<std::mutex> lk(g_m);
+  return g_state == State::Connected ? g_relayHost : std::string();
 }
 
 }  // namespace vpn

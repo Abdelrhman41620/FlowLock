@@ -1334,6 +1334,24 @@ void UiRuntime::drawVpn() {
   else if (state == vpn::State::Error) { stKey = "vpn_error"; stCol = Mix(t.card, t.danger, 0.35f); }
   Pill(Tr(stKey, lang), stCol, t.text);
 
+  // Connected names the server, not only the country: the relays are other
+  // people's machines, so which one carries the traffic is his to see.
+  if (connected) {
+    std::string host = vpn::RelayHost();
+    if (host.empty() && st_->vpnDemo > 0) {
+      vpngate::Relay demoRelay;
+      if (relays::PickRelay(selCode, demoRelay)) host = demoRelay.host;
+    }
+    if (!host.empty()) {
+      ImGui::Dummy(ImVec2(0, 6));
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      char via[192];
+      snprintf(via, sizeof via, "%s %s", Tr("vpn_via", lang), host.c_str());
+      ImGui::TextWrapped("%s", via);
+      ImGui::PopStyleColor();
+    }
+  }
+
   ImGui::Dummy(ImVec2(0, 8));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr(configured ? "vpn_note_ready" : vpn::ProblemKey(), lang));
