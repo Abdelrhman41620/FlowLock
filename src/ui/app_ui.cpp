@@ -252,6 +252,36 @@ void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
               IM_COL32(255, 255, 255, 26), 1.0f);
 }
 
+// The mock's card heading: the title in the accent, with a small muted note
+// pinned to the far edge of the same line.
+void CardTitle(const char* title, const char* meta, const Theme& t, float scale) {
+  ImGui::SetWindowFontScale(15.f / 14.f);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+  Txt(title);
+  ImGui::PopStyleColor();
+  ImGui::SetWindowFontScale(1.0f);
+  if (meta && *meta) {
+    const float mw = ImGui::CalcTextSize(meta).x;
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    if (maxX - mw > ImGui::GetCursorPosX() + 12 * scale) ImGui::SameLine(maxX - mw);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(meta);
+    ImGui::PopStyleColor();
+  }
+  ImGui::Dummy(ImVec2(0, 8 * scale));
+}
+
+// The hairline between two rows of a list card, the way the mock separates
+// the app rows: 6px of air above and below a 1px 5% white line.
+void RowSep(float scale) {
+  ImGui::Dummy(ImVec2(0, 6 * scale));
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  float w = ImGui::GetContentRegionAvail().x;
+  ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 0.5f), ImVec2(p.x + w, p.y + 0.5f),
+                                      IM_COL32(255, 255, 255, 12), 1.0f);
+  ImGui::Dummy(ImVec2(0, 6 * scale));
+}
+
 void CardEnd() {
   ImGui::EndChild();
   ImGui::PopStyleVar(3);
@@ -1652,32 +1682,28 @@ void UiRuntime::drawFeatures() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-  ImGui::SetWindowFontScale(1.3f);
-  TxtWrap(Tr("feat_head", lang));
-  ImGui::SetWindowFontScale(1.0f);
-  ImGui::PopStyleColor();
+  // One card holds the whole page, so a short window scrolls instead of
+  // squeezing the last feature out of view.
+  ImGui::BeginChild("##featscroll", ImVec2(0, 0));
+  const float cardW = ImGui::GetContentRegionAvail().x;
+  CardBeginAuto("##feat", cardW, t, scale_);
+  CardTitle(Tr("feat_head", lang), nullptr, t, scale_);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("feat_sub", lang));
   ImGui::PopStyleColor();
-  ImGui::Dummy(ImVec2(0, 4));
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12 * scale_);
   for (int i = 1; i <= 9; i++) {
-    char tk[16], dk[16], id[16];
+    char tk[16], dk[16];
     std::snprintf(tk, sizeof tk, "feat_%d_t", i);
     std::snprintf(dk, sizeof dk, "feat_%d_d", i);
-    std::snprintf(id, sizeof id, "##f%d", i);
-    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+    RowSep(scale_);
     // Feature titles in the theme accent: the blue accent2 reads off-theme.
     ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
     Txt(Tr(tk, lang));
     ImGui::PopStyleColor();
     TxtWrap(Tr(dk, lang));
-    ImGui::EndChild();
   }
-  ImGui::PopStyleVar();
-  ImGui::PopStyleColor();
+  CardEnd();
+  ImGui::EndChild();
 }
 
 void UiRuntime::drawAbout() {
@@ -1689,7 +1715,10 @@ void UiRuntime::drawAbout() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
-  ImGui::Dummy(ImVec2(0, 4));
+  ImGui::BeginChild("##aboutscroll", ImVec2(0, 0));
+  const float cardW = ImGui::GetContentRegionAvail().x;
+  const float gap = 12 * scale_;
+  CardBeginAuto("##aboutbrand", cardW, t, scale_);
   ImVec2 p = ImGui::GetCursorScreenPos();
   float s = 108 * scale_;
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -1721,16 +1750,21 @@ void UiRuntime::drawAbout() {
   Txt(ver);
   ImGui::PopStyleColor();
   ImGui::EndGroup();
-  ImGui::Dummy(ImVec2(0, 10));
+  CardEnd();
+  ImGui::Dummy(ImVec2(0, gap));
+  CardBeginAuto("##abouttext", cardW, t, scale_);
   TxtWrap(Tr("about_desc", lang));
-  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::Dummy(ImVec2(0, 6 * scale_));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("about_engine", lang));
   TxtWrap(Tr("about_license", lang));
   TxtWrap(Tr("about_keys", lang));
   TxtWrap(Tr("about_thanks", lang));
   ImGui::PopStyleColor();
-  ImGui::Dummy(ImVec2(0, 8));
+  CardEnd();
+  ImGui::Dummy(ImVec2(0, gap));
+  CardBeginAuto("##aboutlinks", cardW, t, scale_);
+  CardTitle(Tr("support_title", lang), nullptr, t, scale_);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   Txt(Tr("about_repo", lang));
   ImGui::PopStyleColor();
@@ -1740,10 +1774,7 @@ void UiRuntime::drawAbout() {
   ImGui::PopStyleColor();
   ImGui::SameLine();
   if (ImGui::SmallButton("copy###copyrepo")) ImGui::SetClipboardText("https://github.com/Abdelrhman41620/FlowLock");
-  ImGui::Dummy(ImVec2(0, 10));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-  Txt(Tr("support_title", lang));
-  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 8 * scale_));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("support_hint", lang));
   ImGui::PopStyleColor();
@@ -1752,6 +1783,8 @@ void UiRuntime::drawAbout() {
   ImGui::SameLine();
   if (ImGui::Button(Lbl("support_email", lang, "em").c_str()))
     ShellExecuteW(hwnd_, L"open", L"mailto:vyron.tvn@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
+  CardEnd();
+  ImGui::EndChild();
 }
 
 // ---- Voice Fix tab: consented download of TalkU's official installer ------
@@ -1835,19 +1868,21 @@ void UiRuntime::drawVoiceFix() {
     lastScan = now;
   }
 
-  ImGui::Dummy(ImVec2(0, 4));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-  ImGui::SetWindowFontScale(1.3f);
-  Txt(Tr("vf_head", lang));
-  ImGui::SetWindowFontScale(1.0f);
-  ImGui::PopStyleColor();
-  ImGui::Dummy(ImVec2(0, 2));
+  // The page is a stack of two cards, so a short window scrolls instead of
+  // clipping the buttons at the bottom.
+  ImGui::BeginChild("##vfscroll", ImVec2(0, 0));
+  const float cardW = ImGui::GetContentRegionAvail().x;
+  const float gap = 12 * scale_;
+  CardBeginAuto("##vfhead", cardW, t, scale_);
+  CardTitle(Tr("vf_head", lang), nullptr, t, scale_);
   TxtWrap(Tr("vf_desc", lang));
-  ImGui::Dummy(ImVec2(0, 6));
+  ImGui::Dummy(ImVec2(0, 6 * scale_));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("vf_honest", lang));
   ImGui::PopStyleColor();
-  ImGui::Dummy(ImVec2(0, 12));
+  CardEnd();
+  ImGui::Dummy(ImVec2(0, gap));
+  CardBeginAuto("##vfstate", cardW, t, scale_);
   if (tu.installed) {
     Pill(Tr("vf_found", lang), Mix(t.card, t.accent, 0.35f), t.text);
     ImGui::Dummy(ImVec2(0, 6));
@@ -1862,8 +1897,7 @@ void UiRuntime::drawVoiceFix() {
     ImGui::Dummy(ImVec2(0, 4));
     if (ImGui::Button(Lbl("vf_open", lang, "vfopen").c_str()))
       ShellExecuteW(hwnd_, L"open", tu.exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    return;
-  }
+  } else {
 
   Pill(Tr("vf_missing", lang), Mix(t.card, t.accent2, 0.25f), t.text);
   ImGui::Dummy(ImVec2(0, 6));
@@ -1939,5 +1973,8 @@ void UiRuntime::drawVoiceFix() {
     if (ImGui::Button(Lbl("vf_retry", lang, "vfretry").c_str())) VfStartDownload();
     ImGui::SameLine();
     if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel2").c_str())) g_vfState = VfDl::Idle;
+    }
   }
+  CardEnd();
+  ImGui::EndChild();
 }
