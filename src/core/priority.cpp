@@ -51,6 +51,13 @@ std::unordered_map<uint32_t, Caps> Scheduler::update(double now, double lineDown
         moving[a.level] += rate;
         busyApps[a.level]++;
       }
+      // A running game counts as sending even when it is quiet: a player who is
+      // dead or in a menu still needs the line free, and 10 KB/s of game traffic
+      // must not read as "the game stopped".
+      if (a.alwaysActive && a.level == Critical) {
+        moving[a.level] += kEnterBps;
+        busyApps[a.level]++;
+      }
     }
     bool active[kLevels];
     for (int l = 0; l < kLevels; l++) {
@@ -85,7 +92,11 @@ std::unordered_map<uint32_t, Caps> Scheduler::update(double now, double lineDown
       double rate = dir == 0 ? a.down : a.up;
       if (rate <= 1024.0 && a.idleSec > 5.0) continue;
       clamp_[dir] = true;
-      double budget = L * (1.0 - kHeadroom) - higherMoving;
+      // The reserve is a share of the line, but never less than 450 KB/s: on a
+      // small line a share alone is eaten by a single screen share or a Windows
+      // update burst, and the game feels it.
+      double reserve = std::max(L * kHeadroom, 450.0 * 1024.0);
+      double budget = L - reserve - higherMoving;
       double floorBps = std::max(L * FloorShare(a.level), 24.0 * 1024.0);
       int n = std::max(1, busyApps[a.level] + (rate > kExitBps ? 0 : 1));
       double cap = std::max(floorBps, budget / n);

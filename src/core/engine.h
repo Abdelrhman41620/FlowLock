@@ -126,6 +126,7 @@ class Engine {
     std::string name;
     std::string path;  // full exe path, for the firewall rules
     std::atomic<uint64_t> up{0}, down{0};
+    std::atomic<uint64_t> qUp{0}, qDown{0};  // billable bytes only (no LAN, no loopback)
     std::atomic<uint64_t> limUp{0}, limDown{0};  // bytes per second, 0 = unlimited
     std::atomic<bool> blocked{false};
     bool throttled = false;
@@ -144,7 +145,7 @@ class Engine {
     std::mutex qm;
     Limiter lim[2];  // 0 = down (inbound), 1 = up (outbound)
     bool pending = false;
-    uint64_t prevUp = 0, prevDown = 0;
+    uint64_t prevUp = 0, prevDown = 0, prevQUp = 0, prevQDown = 0;
     double upBps = 0, downBps = 0;
     std::chrono::steady_clock::time_point lastActive{};
   };
