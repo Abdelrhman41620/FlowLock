@@ -45,6 +45,17 @@ void Config::load() {
     noDriver = j.value("noDriver", noDriver);
     lightMode = j.value("lightMode", lightMode);
     vpnHttpsOnly = j.value("vpnHttpsOnly", vpnHttpsOnly);
+    prioOn = j.value("prioOn", prioOn);
+    lineDownKB = j.value("lineDownKB", lineDownKB);
+    lineUpKB = j.value("lineUpKB", lineUpKB);
+    autoDownKB = j.value("autoDownKB", autoDownKB);
+    autoUpKB = j.value("autoUpKB", autoUpKB);
+    if (j.contains("prio") && j["prio"].is_object()) {
+      for (auto it = j["prio"].begin(); it != j["prio"].end(); ++it) {
+        int v = it.value().is_number_integer() ? it.value().get<int>() : 2;
+        if (v >= 0 && v <= 3 && v != 2) prio[Lower(it.key())] = v;
+      }
+    }
     pingTarget = j.value("pingTarget", pingTarget);
     pingThreshold = j.value("pingThreshold", pingThreshold);
     bgLimitKB = j.value("bgLimitKB", bgLimitKB);
@@ -86,6 +97,17 @@ void Config::save() {
     j["noDriver"] = noDriver;
     j["lightMode"] = lightMode;
     j["vpnHttpsOnly"] = vpnHttpsOnly;
+    j["prioOn"] = prioOn;
+    j["lineDownKB"] = lineDownKB;
+    j["lineUpKB"] = lineUpKB;
+    j["autoDownKB"] = autoDownKB;
+    j["autoUpKB"] = autoUpKB;
+    {
+      json pr = json::object();
+      for (auto& kv : prio)
+        if (kv.second != 2) pr[kv.first] = kv.second;
+      j["prio"] = pr;
+    }
     j["pingTarget"] = pingTarget;
     j["pingThreshold"] = pingThreshold;
     j["bgLimitKB"] = bgLimitKB;

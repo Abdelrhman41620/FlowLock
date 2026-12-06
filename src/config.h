@@ -36,6 +36,13 @@ struct Config {
   bool noDriver = false;                   // start without the WinDivert driver (Connection Doctor only)
   bool lightMode = false;                  // no driver: Windows Firewall blocks + QoS upload limits
   bool vpnHttpsOnly = false;               // VPN list: only fetch over HTTPS, never a plain-HTTP mirror
+  // Priorities (0 Critical, 1 High, 2 Normal, 3 Low). An app not listed is Normal.
+  bool prioOn = false;
+  std::map<std::string, int> prio;         // key: lowercase exe name
+  int lineDownKB = 0;                      // line capacity typed in by the user, 0 = detect it
+  int lineUpKB = 0;
+  int autoDownKB = 0;                      // what the app learned or measured (KB/s), kept between runs
+  int autoUpKB = 0;
   std::string pingTarget = "1.1.1.1";
   int pingThreshold = 15;                  // ms above baseline
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting
