@@ -412,107 +412,57 @@ static int SelfTestIpc() {
 // Asks the service for its status over the pipe, the same way the window will.
 // Prints the reply and exits 0 only when the service answered with ok.
 static int ProbeService() {
-  HANDLE h = CreateFileW(ipc::kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-  if (h == INVALID_HANDLE_VALUE) {
-    printf("probe: cannot open the pipe (error %lu)\n", GetLastError());
-    return 1;
-  }
-  std::string frame = ipc::Encode(ipc::Type::Request, "{\"id\":1,\"cmd\":\"status\"}");
-  DWORD written = 0;
-  if (!WriteFile(h, frame.data(), (DWORD)frame.size(), &written, nullptr)) {
-    printf("probe: cannot write to the pipe (error %lu)\n", GetLastError());
-    CloseHandle(h);
-    return 1;
-  }
-  ipc::Parser parser;
-  char buf[8192];
-  DWORD got = 0;
-  bool answered = false;
+  std::wstring err;
   std::string reply;
-  for (int i = 0; i < 40 && !answered; i++) {
-    if (!ReadFile(h, buf, sizeof(buf), &got, nullptr)) break;
-    if (got == 0) break;
-    parser.feed(buf, got);
-    ipc::Type t{};
-    std::string body;
-    while (parser.next(t, body)) {
-      if (t == ipc::Type::Reply) {
-        answered = true;
-        reply = body;
-      }
-    }
-  }
-  CloseHandle(h);
-  if (!answered) {
-    printf("probe: the service did not answer\n");
+  nlohmann::json req{{"id", 1}, {"cmd", ipc::cmd::kStatus}};
+  if (!svc::Call(req.dump(), reply, err)) {
+    printf("probe: %ls\n", err.c_str());
     return 1;
   }
   printf("probe: %s\n", reply.c_str());
-  return reply.find("\"ok\":true") != std::string::npos ? 0 : 1;
+  auto j = nlohmann::json::parse(reply, nullptr, false);
+  return (!j.is_discarded() && j.value("ok", false)) ? 0 : 1;
 }
 
 // Reads the service's config over the pipe, writes it back unchanged, and reads
 // it again: the config path a window will use, proven end to end.
 static int ProbeServiceConfig() {
-  auto call = [](const std::string& body, std::string& reply) {
-    HANDLE h = CreateFileW(ipc::kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    std::string frame = ipc::Encode(ipc::Type::Request, body);
-    DWORD written = 0;
-    bool ok = WriteFile(h, frame.data(), (DWORD)frame.size(), &written, nullptr) != 0;
-    ipc::Parser parser;
-    char buf[65536];
-    DWORD got = 0;
-    for (int i = 0; i < 40 && ok && reply.empty(); i++) {
-      if (!ReadFile(h, buf, sizeof(buf), &got, nullptr) || got == 0) break;
-      parser.feed(buf, got);
-      ipc::Type t{};
-      std::string b;
-      while (parser.next(t, b))
-        if (t == ipc::Type::Reply) reply = b;
+  std::wstring err;
+  auto call = [&](const nlohmann::json& req, nlohmann::json& out) {
+    std::string reply;
+    if (!svc::Call(req.dump(), reply, err)) {
+      printf("config-probe: %ls\n", err.c_str());
+      return false;
     }
-    CloseHandle(h);
-    return ok && !reply.empty();
-  };
-  auto field = [](const std::string& json, const std::string& key) {
-    std::string pat = "\"" + key + "\":\"";
-    size_t a = json.find(pat);
-    if (a == std::string::npos) return std::string();
-    a += pat.size();
-    size_t b = a;
-    while (b < json.size() && json[b] != '"') {
-      if (json[b] == '\\') b++;
-      b++;
+    out = nlohmann::json::parse(reply, nullptr, false);
+    if (out.is_discarded()) {
+      printf("config-probe: reply is not JSON: %s\n", reply.c_str());
+      return false;
     }
-    return json.substr(a, b - a);
+    if (!out.value("ok", false)) {
+      printf("config-probe: refused: %s\n", reply.c_str());
+      return false;
+    }
+    return true;
   };
 
-  std::string first;
-  if (!call("{\"id\":1,\"cmd\":\"config.get\"}", first)) {
-    printf("config-probe: the service did not answer config.get\n");
-    return 1;
-  }
-  std::string cfgText = field(first, "config");
+  nlohmann::json first;
+  if (!call({{"id", 1}, {"cmd", ipc::cmd::kGetConfig}}, first)) return 1;
+  std::string cfgText = first.value("config", std::string());
   if (cfgText.size() < 10) {
-    printf("config-probe: the service returned no config (%s)\n", first.c_str());
+    printf("config-probe: the service returned no config\n");
     return 1;
   }
   printf("config-probe: got %zu bytes of config\n", cfgText.size());
 
   // Write the same text back: this exercises the write path without changing
   // anything the person running it would notice.
-  std::string setReply;
-  std::string setReq = "{\"id\":2,\"cmd\":\"config.set\",\"args\":{\"config\":\"" + cfgText + "\"}}";
-  if (!call(setReq, setReply) || setReply.find("\"ok\":true") == std::string::npos) {
-    printf("config-probe: config.set refused: %s\n", setReply.c_str());
-    return 1;
-  }
-  std::string second;
-  if (!call("{\"id\":3,\"cmd\":\"config.get\"}", second)) {
-    printf("config-probe: the service did not answer the second config.get\n");
-    return 1;
-  }
-  std::string back = field(second, "config");
+  nlohmann::json setOut;
+  if (!call({{"id", 2}, {"cmd", ipc::cmd::kSetConfig}, {"args", {{"config", cfgText}}}}, setOut)) return 1;
+
+  nlohmann::json second;
+  if (!call({{"id", 3}, {"cmd", ipc::cmd::kGetConfig}}, second)) return 1;
+  std::string back = second.value("config", std::string());
   printf("config-probe: read back %zu bytes, identical=%d\n", back.size(), (int)(back == cfgText));
   return back == cfgText ? 0 : 1;
 }
