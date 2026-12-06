@@ -83,6 +83,71 @@ bool Toggle(const char* id, bool* v, const Theme& t) {
   return changed;
 }
 
+
+// Arabic text has to sit against the right edge of its container, the way the
+// mock does, and ImGui has no text alignment. A frame-wide flag plus two
+// helpers keeps every call site readable: Txt for a line, TxtWrap for a
+// paragraph, TxtCell for text inside a table cell.
+bool gRtl = false;
+
+bool FirstOnLine() {
+  return ImGui::GetCursorPosX() <= ImGui::GetWindowContentRegionMin().x + 0.5f;
+}
+
+void Txt(const char* s) {
+  if (gRtl && FirstOnLine()) {
+    const float w = ImGui::CalcTextSize(s).x;
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    if (maxX - w > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - w);
+  }
+  ImGui::TextUnformatted(s);
+}
+
+// Wraps a paragraph by hand so every line can be placed against the right
+// edge; ImGui's own wrapper only ever starts lines at the left margin.
+void TxtWrap(const char* s) {
+  if (!gRtl) {
+    ImGui::TextWrapped("%s", s);
+    return;
+  }
+  const float maxX = ImGui::GetWindowContentRegionMax().x;
+  const bool firstOnLine = FirstOnLine();
+  const float wrapW = std::max(40.f, firstOnLine ? (maxX - ImGui::GetCursorPosX())
+                                                 : ImGui::GetContentRegionAvail().x);
+  std::string line;
+  std::vector<std::string> lines;
+  const char* p = s;
+  while (*p) {
+    const char* q = p;
+    while (*q && *q != ' ') q++;
+    std::string word(p, (size_t)(q - p));
+    std::string probe = line.empty() ? word : line + " " + word;
+    if (!line.empty() && ImGui::CalcTextSize(probe.c_str()).x > wrapW) {
+      lines.push_back(line);
+      line = word;
+    } else {
+      line = probe;
+    }
+    p = (*q == ' ') ? q + 1 : q;
+  }
+  if (!line.empty()) lines.push_back(line);
+  for (size_t i = 0; i < lines.size(); i++) {
+    const float w = ImGui::CalcTextSize(lines[i].c_str()).x;
+    if (firstOnLine && maxX - w > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - w);
+    ImGui::TextUnformatted(lines[i].c_str());
+  }
+}
+
+// Inside a table cell the container is the cell, not the window.
+void TxtCell(const char* s) {
+  if (gRtl) {
+    const float w = ImGui::CalcTextSize(s).x;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    if (avail - w > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - w);
+  }
+  ImGui::TextUnformatted(s);
+}
+
 void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
   // The mock's pill: 9px 15px padding, fully round, a 6% white edge and a lit
   // top rim, which is what makes it read as a piece of glass rather than a
@@ -207,7 +272,7 @@ void SpeedCell(double bps, double scaleMax, const Theme& t) {
   ImFont* mono = gMono;
   if (mono) ImGui::PushFont(mono);
   ImGui::SetWindowFontScale(12.5f / 14.f);
-  ImGui::TextUnformatted(s.c_str());
+  Txt(s.c_str());
   ImGui::SetWindowFontScale(1.0f);
   if (mono) ImGui::PopFont();
   ImGui::PopStyleColor();
@@ -454,6 +519,7 @@ void UiRuntime::draw() {
     theme = st_->cfg->theme;
   }
   const Theme& t = GetTheme(theme);
+  gRtl = (lang == 1);
   ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(vp->Pos);
   ImGui::SetNextWindowSize(vp->Size);
@@ -624,7 +690,7 @@ void UiRuntime::drawTopBar() {
       ImGui::SetCursorPosY(rowY + 4 * s);
       ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
       ImGui::SetWindowFontScale(1.4f);
-      ImGui::TextUnformatted("FlowLock");
+      Txt("FlowLock");
       ImGui::SetWindowFontScale(1.0f);
       ImGui::PopStyleColor();
     } else if (order[i] == kState) {
@@ -724,7 +790,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   const ImVec4 bigCol = Mix(t.text, ImVec4(1, 1, 1, 1), 0.28f);
   ImGui::SetWindowFontScale(15.f / 14.f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-  ImGui::TextUnformatted(Tr("ping_now", lang));
+  Txt(Tr("ping_now", lang));
   ImGui::PopStyleColor();
   {
     const char* lab = Tr("last30", lang);
@@ -733,7 +799,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     float x = ImGui::GetWindowContentRegionMax().x - tw;
     ImGui::SameLine(x);
     ImGui::PushStyleColor(ImGuiCol_Text, meta);
-    ImGui::TextUnformatted(lab);
+    Txt(lab);
     ImGui::PopStyleColor();
     ImGui::SetWindowFontScale(1.0f);
   }
@@ -746,7 +812,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     ImFont* big = heroFont_ ? heroFont_ : ImGui::GetFont();
     ImGui::PushFont(big);
     ImGui::PushStyleColor(ImGuiCol_Text, bigCol);
-    ImGui::TextUnformatted(num);
+    Txt(num);
     ImGui::PopStyleColor();
     const float bigH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
@@ -758,7 +824,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (bigH - smallH) - 2 * scale_);
     ImGui::SetWindowFontScale(13.f / 14.f);
     ImGui::PushStyleColor(ImGuiCol_Text, meta);
-    ImGui::TextUnformatted("ms");
+    Txt("ms");
     ImGui::PopStyleColor();
     ImGui::SetWindowFontScale(1.0f);
   }
@@ -777,12 +843,12 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     for (int i = 0; i < 3; i++) {
       if (i) ImGui::SameLine(0, 20 * scale_);
       ImGui::PushStyleColor(ImGuiCol_Text, meta);
-      ImGui::TextUnformatted(kvs[i].label);
+      Txt(kvs[i].label);
       ImGui::PopStyleColor();
       ImGui::SameLine(0, 5 * scale_);
       if (monoFont_) ImGui::PushFont(monoFont_);
       ImGui::PushStyleColor(ImGuiCol_Text, kvs[i].col);
-      ImGui::TextUnformatted(kvs[i].value);
+      Txt(kvs[i].value);
       ImGui::PopStyleColor();
       if (monoFont_) ImGui::PopFont();
     }
@@ -812,7 +878,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
                 1.0f);
     ImGui::Dummy(ImVec2(0, 13 * scale_));
     ImGui::PushStyleColor(ImGuiCol_Text, col);
-    ImGui::TextWrapped("%s", line);
+    TxtWrap(line);
     ImGui::PopStyleColor();
   }
   ImGui::SetWindowFontScale(1.0f);
@@ -824,11 +890,11 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   CardBegin("##appscard", ImVec2(w, h), t, scale_);
   if (st_->lightMode && st_->engineOk) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::TextWrapped("%s", Tr("light_note", lang));
+    TxtWrap(Tr("light_note", lang));
     ImGui::PopStyleColor();
   } else if (st_->driverOff) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::TextWrapped("%s", Tr("drv_off_note", lang));
+    TxtWrap(Tr("drv_off_note", lang));
     ImGui::PopStyleColor();
     CardEnd();
     return;
@@ -838,7 +904,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   const ImVec4 meta = Mix(t.dim, t.bg, 0.15f);
   ImGui::SetWindowFontScale(15.f / 14.f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-  ImGui::TextUnformatted(Tr("apps", lang));
+  Txt(Tr("apps", lang));
   ImGui::PopStyleColor();
   ImGui::SetWindowFontScale(11.f / 14.f);
   {
@@ -863,7 +929,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   ImGui::Dummy(ImVec2(0, 6 * scale_));
   if (rows_.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::TextUnformatted(Tr("no_data", lang));
+    Txt(Tr("no_data", lang));
     ImGui::PopStyleColor();
     CardEnd();
     return;
@@ -945,7 +1011,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
             shown += "...";
           }
           ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : Mix(t.text, t.dim, 0.15f));
-          ImGui::TextUnformatted(shown.c_str());
+          TxtCell(shown.c_str());
           ImGui::PopStyleColor();
           // One tag at most, in the mock's sand: what the row is doing, where
           // the mock puts it.
@@ -1005,7 +1071,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           if (essential) {
             ImGui::AlignTextToFramePadding();
             ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-            ImGui::TextUnformatted("-");
+            TxtCell("-");
             ImGui::PopStyleColor();
           } else if (Toggle("##b", &rule.block, t)) {
             changed = true;
@@ -1046,9 +1112,9 @@ void UiRuntime::drawApps() {
   if (!st_->engineOk) {
     CardBegin("##appserr", ImVec2(availW, availH), t, scale_);
     ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
-    ImGui::TextWrapped("%s", Tr("eng_err", lang));
+    TxtWrap(Tr("eng_err", lang));
     ImGui::PopStyleColor();
-    ImGui::TextWrapped("%s", st_->engineErr.c_str());
+    TxtWrap(st_->engineErr.c_str());
     CardEnd();
     return;
   }
@@ -1091,7 +1157,7 @@ void UiRuntime::drawGame() {
   const float gap = 12 * scale_;
   CardBeginAuto("##gmstate", cardW, t, scale_);
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(Tr("game_toggle", lang));
+  Txt(Tr("game_toggle", lang));
   ImGui::SameLine(0, 16 * scale_);
   if (Toggle("##gm", &gm, t)) changed = true;
   ImGui::SameLine(0, 26 * scale_);
@@ -1102,19 +1168,19 @@ void UiRuntime::drawGame() {
   else
     Pill(Tr("no_game", lang), t.cardHi, t.dim);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("game_hint", lang));
+  TxtWrap(Tr("game_hint", lang));
   ImGui::PopStyleColor();
 
   ImGui::Dummy(ImVec2(0, 6));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(Tr("detected", lang));
+  Txt(Tr("detected", lang));
   ImGui::PopStyleColor();
   ImGui::SameLine();
   if (!det.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(det.c_str());
+    Txt(det.c_str());
     ImGui::PopStyleColor();
     ImGui::SameLine(0, 18 * scale_);
     if (engaged) {
@@ -1124,18 +1190,22 @@ void UiRuntime::drawGame() {
     }
   } else {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(st_->eng->launcherRunning() ? Tr("launcher", lang) : Tr("no_game", lang));
+    Txt(st_->eng->launcherRunning() ? Tr("launcher", lang) : Tr("no_game", lang));
   }
   if (engaged) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::TextWrapped("%s %s", Tr("gm_only", lang), st_->eng->engagedGame().c_str());
+    {
+      char gmLine[256];
+      std::snprintf(gmLine, sizeof gmLine, "%s %s", Tr("gm_only", lang), st_->eng->engagedGame().c_str());
+      TxtWrap(gmLine);
+    }
     ImGui::PopStyleColor();
   }
 
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##gmmode", cardW, t, scale_);
-  ImGui::TextUnformatted(Tr("mode_title", lang));
+  Txt(Tr("mode_title", lang));
   // Ring radios: a 1px frame around the circle, filled dot for the selected.
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
   if (ImGui::RadioButton(Lbl("mode_cut", lang, "mc").c_str(), strict)) { strict = true; changed = true; }
@@ -1149,25 +1219,25 @@ void UiRuntime::drawGame() {
   if (Toggle("##ov", &ov, t)) changed = true;
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(Tr("overlay_btn", lang));
+  Txt(Tr("overlay_btn", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("overlay_hint", lang));
-  ImGui::TextUnformatted(Tr("gm_hotkey", lang));
+  TxtWrap(Tr("overlay_hint", lang));
+  Txt(Tr("gm_hotkey", lang));
   ImGui::PopStyleColor();
 
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##gmgames", cardW, t, scale_);
-  ImGui::TextUnformatted(Tr("allow_list", lang));
+  Txt(Tr("allow_list", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("allow_hint", lang));
+  TxtWrap(Tr("allow_hint", lang));
   ImGui::PopStyleColor();
   ImGui::BeginChild("##allow", ImVec2(0, 110 * scale_), ImGuiChildFlags_Borders);
   int rmAllow = -1;
   for (size_t i = 0; i < allow.size(); i++) {
     ImGui::PushID((int)(1000 + i));
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(allow[i].c_str());
+    Txt(allow[i].c_str());
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
     if (ImGui::SmallButton(Lbl("remove", lang, "rma").c_str())) rmAllow = (int)i;
     ImGui::PopID();
@@ -1194,13 +1264,13 @@ void UiRuntime::drawGame() {
   if (rmAllow >= 0) { allow.erase(allow.begin() + rmAllow); changed = true; }
 
   ImGui::Dummy(ImVec2(0, 8));
-  ImGui::TextUnformatted(Tr("games_list", lang));
+  Txt(Tr("games_list", lang));
   ImGui::BeginChild("##games", ImVec2(0, 150 * scale_), ImGuiChildFlags_Borders);
   int removeIdx = -1;
   for (size_t i = 0; i < games.size(); i++) {
     ImGui::PushID((int)i);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(games[i].c_str());
+    Txt(games[i].c_str());
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
     if (ImGui::SmallButton(Lbl("remove", lang, "rm").c_str())) removeIdx = (int)i;
     ImGui::PopID();
@@ -1265,26 +1335,26 @@ void UiRuntime::drawPing() {
   ImGui::Dummy(ImVec2(0, gap));
   CardBegin("##pingctl", ImVec2(availW, availH - heroH - gap), t, scale_);
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-  ImGui::TextUnformatted(Tr("ping_toggle", lang));
+  Txt(Tr("ping_toggle", lang));
   ImGui::PopStyleColor();
   ImGui::SameLine(0, 16 * scale_);
   if (Toggle("##pg", &on, t)) changed = true;
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("ping_hint", lang));
+  TxtWrap(Tr("ping_hint", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 4 * scale_));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextUnformatted(Tr("ping_target", lang));
+  Txt(Tr("ping_target", lang));
   ImGui::PopStyleColor();
   ImGui::SetNextItemWidth(260 * scale_);
   if (ImGui::InputText("##pt", target, sizeof target)) changed = true;
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextUnformatted(Tr("ping_thresh", lang));
+  Txt(Tr("ping_thresh", lang));
   ImGui::PopStyleColor();
   ImGui::SetNextItemWidth(320 * scale_);
   if (ImGui::SliderInt("##th", &th, 5, 100, "+%d ms")) changed = true;
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("ping_chart_hint", lang));
+  TxtWrap(Tr("ping_chart_hint", lang));
   ImGui::PopStyleColor();
   CardEnd();
   if (changed) {
@@ -1319,11 +1389,11 @@ void UiRuntime::drawDoctor() {
   CardBeginAuto("##docpath", availW, t, scale_);
 
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("doc_intro", lang));
+  TxtWrap(Tr("doc_intro", lang));
   ImGui::PopStyleColor();
   if (s.demo) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.93f, 0.70f, 0.25f, 1.f));
-    ImGui::TextUnformatted("DEMO DATA (screenshot test, not a real measurement)");
+    Txt("DEMO DATA (screenshot test, not a real measurement)");
     ImGui::PopStyleColor();
   }
   ImGui::Dummy(ImVec2(0, 4));
@@ -1332,7 +1402,7 @@ void UiRuntime::drawDoctor() {
     ImGui::SameLine();
     ImGui::ProgressBar(s.progress, ImVec2(260 * scale_, 0), "");
     ImGui::SameLine();
-    ImGui::TextUnformatted(Tr("doc_running", lang));
+    Txt(Tr("doc_running", lang));
   } else {
     if (ImGui::Button(Lbl(s.done ? "doc_again" : "doc_start", lang, "docgo").c_str())) doctor_.start(45);
   }
@@ -1424,21 +1494,21 @@ void UiRuntime::drawDoctor() {
   std::string tk = std::string(vk) + "_t", dk = std::string(vk) + "_d";
   ImGui::PushStyleColor(ImGuiCol_Text, vc);
   ImGui::SetWindowFontScale(1.2f);
-  ImGui::TextWrapped("%s", Tr(tk.c_str(), lang));
+  TxtWrap(Tr(tk.c_str(), lang));
   ImGui::SetWindowFontScale(1.0f);
   ImGui::PopStyleColor();
-  ImGui::TextWrapped("%s", Tr(dk.c_str(), lang));
+  TxtWrap(Tr(dk.c_str(), lang));
   if (s.done) {
     ImGui::Dummy(ImVec2(0, 4));
     const char* ctx = st_->driverOff || st_->lightMode || !st_->engineOk ? "doc_ctx_off"
                       : (pg || st_->eng->blockedApps() + st_->eng->throttledApps() > 0) ? "doc_ctx_on" : "doc_ctx_idle";
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::TextWrapped("%s", Tr(ctx, lang));
+    TxtWrap(Tr(ctx, lang));
     ImGui::PopStyleColor();
   }
   ImGui::Dummy(ImVec2(0, 2));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("doc_footer", lang));
+  TxtWrap(Tr("doc_footer", lang));
   ImGui::PopStyleColor();
   ImGui::EndChild();
   ImGui::PopStyleVar();
@@ -1455,24 +1525,24 @@ void UiRuntime::drawDoctor() {
       const char* rk[3] = {"doc_r_router", "doc_r_cf", "doc_r_g"};
       ImGui::TableNextRow();
       ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(Tr("doc_col_loss", lang));
-      ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(Tr("doc_col_ping", lang));
-      ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(Tr("doc_col_jit", lang));
+      ImGui::TableSetColumnIndex(1); Txt(Tr("doc_col_loss", lang));
+      ImGui::TableSetColumnIndex(2); Txt(Tr("doc_col_ping", lang));
+      ImGui::TableSetColumnIndex(3); Txt(Tr("doc_col_jit", lang));
       ImGui::PopStyleColor();
       for (int i = 0; i < 3; i++) {
         if (i == 0 && !in.haveGateway) continue;
         const DoctorTarget& x = *rows[i];
         ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(Tr(rk[i], lang));
+        ImGui::TableSetColumnIndex(0); Txt(Tr(rk[i], lang));
         char b[40];
         ImGui::TableSetColumnIndex(1);
         bool bad = x.sent >= 20 && x.lossPct() >= 1.5;
         ImGui::PushStyleColor(ImGuiCol_Text, bad ? t.danger : t.text);
         std::snprintf(b, sizeof b, "%.1f%%  (%d/%d)", x.lossPct(), x.lost, x.sent);
-        ImGui::TextUnformatted(b);
+        Txt(b);
         ImGui::PopStyleColor();
-        ImGui::TableSetColumnIndex(2); std::snprintf(b, sizeof b, "%.0f ms", x.avg); ImGui::TextUnformatted(b);
-        ImGui::TableSetColumnIndex(3); std::snprintf(b, sizeof b, "%.0f ms", x.jitter); ImGui::TextUnformatted(b);
+        ImGui::TableSetColumnIndex(2); std::snprintf(b, sizeof b, "%.0f ms", x.avg); Txt(b);
+        ImGui::TableSetColumnIndex(3); std::snprintf(b, sizeof b, "%.0f ms", x.jitter); Txt(b);
       }
       ImGui::EndTable();
     }
@@ -1494,10 +1564,12 @@ void UiRuntime::drawSettings() {
   lk.unlock();
   const Theme& t = GetTheme(theme);
   bool changed = false;
+  // The three cards are taller than a short window, so the whole page scrolls.
+  ImGui::BeginChild("##setscroll", ImVec2(0, 0));
   const float cardW = ImGui::GetContentRegionAvail().x;
   const float gap = 12 * scale_;
   CardBeginAuto("##setlook", cardW, t, scale_);
-  ImGui::TextUnformatted(Tr("theme", lang));
+  Txt(Tr("theme", lang));
   ImGui::SetNextItemWidth(300 * scale_);
   if (ImGui::BeginCombo("##theme", GetTheme(theme).name)) {
     for (int i = 0; i < kThemeCount; i++)
@@ -1505,7 +1577,7 @@ void UiRuntime::drawSettings() {
     ImGui::EndCombo();
   }
   ImGui::Dummy(ImVec2(0, 6));
-  ImGui::TextUnformatted(Tr("language", lang));
+  Txt(Tr("language", lang));
   if (ImGui::Button("English")) { lang = 0; changed = true; }
   ImGui::SameLine();
   std::string arLbl = std::string(Tr("language", 1)) + "###arbtn";
@@ -1518,20 +1590,20 @@ void UiRuntime::drawSettings() {
   if (Toggle("##as", &auto_, t)) { changed = true; SetAutostart(auto_); }
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(Tr("autostart", lang));
+  Txt(Tr("autostart", lang));
   if (Toggle("##osd", &osd, t)) changed = true;
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(Tr("osd", lang));
+  Txt(Tr("osd", lang));
   if (Toggle("##light", &lightOn, t)) {
     changed = true;
     if (lightOn) noDrv = false;
   }
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(Tr("light", lang));
+  Txt(Tr("light", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("light_hint", lang));
+  TxtWrap(Tr("light_hint", lang));
   ImGui::PopStyleColor();
   if (Toggle("##nodrv", &noDrv, t)) {
     changed = true;
@@ -1539,9 +1611,9 @@ void UiRuntime::drawSettings() {
   }
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(Tr("nodrv", lang));
+  Txt(Tr("nodrv", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("nodrv_hint", lang));
+  TxtWrap(Tr("nodrv_hint", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 10));
   CardEnd();
@@ -1551,13 +1623,14 @@ void UiRuntime::drawSettings() {
   if (Toggle("##panic", &panic, t)) st_->eng->setPanic(panic);
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(Tr("panic_btn", lang));
+  Txt(Tr("panic_btn", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextUnformatted(Tr("hotkey", lang));
+  Txt(Tr("hotkey", lang));
   ImGui::Dummy(ImVec2(0, 6));
-  ImGui::TextWrapped("%s", Tr("tray_hint", lang));
+  TxtWrap(Tr("tray_hint", lang));
   ImGui::PopStyleColor();
   CardEnd();
+  ImGui::EndChild();
   if (changed) {
     lk.lock();
     cfg.theme = theme;
@@ -1581,11 +1654,11 @@ void UiRuntime::drawFeatures() {
   const Theme& t = GetTheme(theme);
   ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
   ImGui::SetWindowFontScale(1.3f);
-  ImGui::TextWrapped("%s", Tr("feat_head", lang));
+  TxtWrap(Tr("feat_head", lang));
   ImGui::SetWindowFontScale(1.0f);
   ImGui::PopStyleColor();
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("feat_sub", lang));
+  TxtWrap(Tr("feat_sub", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 4));
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
@@ -1598,9 +1671,9 @@ void UiRuntime::drawFeatures() {
     ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
     // Feature titles in the theme accent: the blue accent2 reads off-theme.
     ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-    ImGui::TextUnformatted(Tr(tk, lang));
+    Txt(Tr(tk, lang));
     ImGui::PopStyleColor();
-    ImGui::TextWrapped("%s", Tr(dk, lang));
+    TxtWrap(Tr(dk, lang));
     ImGui::EndChild();
   }
   ImGui::PopStyleVar();
@@ -1637,42 +1710,42 @@ void UiRuntime::drawAbout() {
   ImGui::BeginGroup();
   ImGui::SetWindowFontScale(1.6f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-  ImGui::TextUnformatted("FlowLock");
+  Txt("FlowLock");
   ImGui::PopStyleColor();
   ImGui::SetWindowFontScale(1.0f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextUnformatted(Tr("about_by", lang));
-  ImGui::TextUnformatted(Tr("about_tag", lang));
+  Txt(Tr("about_by", lang));
+  Txt(Tr("about_tag", lang));
   char ver[64];
   std::snprintf(ver, sizeof ver, "%s %s (%s)", Tr("version", lang), FLOWLOCK_VERSION, FLOWLOCK_BUILD);
-  ImGui::TextUnformatted(ver);
+  Txt(ver);
   ImGui::PopStyleColor();
   ImGui::EndGroup();
   ImGui::Dummy(ImVec2(0, 10));
-  ImGui::TextWrapped("%s", Tr("about_desc", lang));
+  TxtWrap(Tr("about_desc", lang));
   ImGui::Dummy(ImVec2(0, 6));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("about_engine", lang));
-  ImGui::TextWrapped("%s", Tr("about_license", lang));
-  ImGui::TextWrapped("%s", Tr("about_keys", lang));
-  ImGui::TextWrapped("%s", Tr("about_thanks", lang));
+  TxtWrap(Tr("about_engine", lang));
+  TxtWrap(Tr("about_license", lang));
+  TxtWrap(Tr("about_keys", lang));
+  TxtWrap(Tr("about_thanks", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 8));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextUnformatted(Tr("about_repo", lang));
+  Txt(Tr("about_repo", lang));
   ImGui::PopStyleColor();
   ImGui::SameLine();
   ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-  ImGui::TextUnformatted("github.com/Abdelrhman41620/FlowLock");
+  Txt("github.com/Abdelrhman41620/FlowLock");
   ImGui::PopStyleColor();
   ImGui::SameLine();
   if (ImGui::SmallButton("copy###copyrepo")) ImGui::SetClipboardText("https://github.com/Abdelrhman41620/FlowLock");
   ImGui::Dummy(ImVec2(0, 10));
   ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-  ImGui::TextUnformatted(Tr("support_title", lang));
+  Txt(Tr("support_title", lang));
   ImGui::PopStyleColor();
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("support_hint", lang));
+  TxtWrap(Tr("support_hint", lang));
   ImGui::PopStyleColor();
   if (ImGui::Button(Lbl("support_whatsapp", lang, "wa").c_str()))
     ShellExecuteW(hwnd_, L"open", L"https://wa.me/201013881428", nullptr, nullptr, SW_SHOWNORMAL);
@@ -1765,14 +1838,14 @@ void UiRuntime::drawVoiceFix() {
   ImGui::Dummy(ImVec2(0, 4));
   ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
   ImGui::SetWindowFontScale(1.3f);
-  ImGui::TextUnformatted(Tr("vf_head", lang));
+  Txt(Tr("vf_head", lang));
   ImGui::SetWindowFontScale(1.0f);
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 2));
-  ImGui::TextWrapped("%s", Tr("vf_desc", lang));
+  TxtWrap(Tr("vf_desc", lang));
   ImGui::Dummy(ImVec2(0, 6));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("vf_honest", lang));
+  TxtWrap(Tr("vf_honest", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 12));
   if (tu.installed) {
@@ -1781,7 +1854,10 @@ void UiRuntime::drawVoiceFix() {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     if (!tu.version.empty())
       ImGui::Text("%s: %s", Tr("vf_version", lang), Narrow(tu.version).c_str());
-    ImGui::TextWrapped("%s: %s", Tr("vf_path", lang), Narrow(tu.exe).c_str());
+    {
+      std::string vfLine = std::string(Tr("vf_path", lang)) + ": " + Narrow(tu.exe);
+      TxtWrap(vfLine.c_str());
+    }
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, 4));
     if (ImGui::Button(Lbl("vf_open", lang, "vfopen").c_str()))
@@ -1795,7 +1871,7 @@ void UiRuntime::drawVoiceFix() {
   if (dl == VfDl::Idle) {
     // The consent wording stays on the page beside the button, so the single
     // press is informed consent (no extra confirmation screen).
-    ImGui::TextWrapped("%s", Tr("vf_consent", lang));
+    TxtWrap(Tr("vf_consent", lang));
     ImGui::Dummy(ImVec2(0, 6));
     if (ImGui::Button(Lbl("vf_install", lang, "vfinst").c_str())) VfStartDownload();
     ImGui::SameLine();
@@ -1804,11 +1880,11 @@ void UiRuntime::drawVoiceFix() {
                     SW_SHOWNORMAL);
     ImGui::Dummy(ImVec2(0, 4));
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::TextWrapped("%s", Tr("vf_get_hint", lang));
+    TxtWrap(Tr("vf_get_hint", lang));
     ImGui::PopStyleColor();
   } else if (dl == VfDl::Fetching || dl == VfDl::Downloading || dl == VfDl::Verifying) {
     const char* key = dl == VfDl::Fetching ? "vf_fetching" : dl == VfDl::Downloading ? "vf_downloading" : "vf_verifying";
-    ImGui::TextUnformatted(Tr(key, lang));
+    Txt(Tr(key, lang));
     uint64_t got = g_vfGot.load(), total = g_vfTotal.load();
     if (dl == VfDl::Downloading && total > 0) {
       char ov[64];
@@ -1821,7 +1897,10 @@ void UiRuntime::drawVoiceFix() {
       std::lock_guard<std::mutex> lk(g_vfMtx);
       tag = g_vfTag;
     }
-    ImGui::TextWrapped("%s (%s)", Tr("vf_ready", lang), tag.c_str());
+    {
+      std::string vfLine = std::string(Tr("vf_ready", lang)) + " (" + tag + ")";
+      TxtWrap(vfLine.c_str());
+    }
     ImGui::Dummy(ImVec2(0, 6));
     if (ImGui::Button(Lbl("vf_run", lang, "vfrun").c_str())) {
       std::wstring f;
@@ -1844,7 +1923,7 @@ void UiRuntime::drawVoiceFix() {
     }
   } else {
     ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
-    ImGui::TextWrapped("%s", Tr("vf_failed", lang));
+    TxtWrap(Tr("vf_failed", lang));
     ImGui::PopStyleColor();
     std::string e;
     {
@@ -1853,7 +1932,7 @@ void UiRuntime::drawVoiceFix() {
     }
     if (!e.empty()) {
       ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      ImGui::TextWrapped("%s", e.c_str());
+      TxtWrap(e.c_str());
       ImGui::PopStyleColor();
     }
     ImGui::Dummy(ImVec2(0, 4));
