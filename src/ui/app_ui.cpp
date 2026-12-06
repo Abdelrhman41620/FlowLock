@@ -297,13 +297,24 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
   return hit;
 }
 
+// On the light palettes a 5.5% white hairline over a white card is invisible,
+// so the two panes on the Apps screen merged into one flat sheet with the
+// page showing through the gutter as the only structure. Light cards get a
+// dark hairline instead, and no white wash on top of an already-white surface.
+static bool CardIsLight(const ImVec4& card) {
+  return (0.2126f * card.x + 0.7152f * card.y + 0.0722f * card.z) > 0.6f;
+}
+static ImVec4 CardEdge(const Theme& t) {
+  return CardIsLight(t.card) ? ImVec4(0.0f, 0.0f, 0.0f, 0.10f) : ImVec4(1, 1, 1, 0.055f);
+}
+
 // A pane of glass: rounded, hairline border, and a 1px light line along its top
 // edge so the surface reads as lit from above instead of as a flat rectangle.
 void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
   // The mock's card is not a stroke of the theme colour: it is a 5.5% white
   // hairline, which is what makes the pane read as glass on any palette.
-  ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, 0.055f));
+  ImGui::PushStyleColor(ImGuiCol_Border, CardEdge(t));
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 16 * scale);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 18 * scale));
@@ -319,20 +330,22 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   // settled after its content has laid out, so a fraction of it painted a band
   // in the wrong place. The child's clip rect trims the long one.
   const float tall = 4000.0f;
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + tall), IM_COL32(255, 255, 255, 4), rad);
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 220 * scale), IM_COL32(255, 255, 255, 5), rad,
-                    ImDrawFlags_RoundCornersTop);
-  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 90 * scale), IM_COL32(255, 255, 255, 6), rad,
-                    ImDrawFlags_RoundCornersTop);
-  dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + w - 18 * scale, p.y + 0.5f),
-              IM_COL32(255, 255, 255, 26), 1.0f);
+  if (!CardIsLight(t.card)) {
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + tall), IM_COL32(255, 255, 255, 4), rad);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 220 * scale), IM_COL32(255, 255, 255, 5), rad,
+                      ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 90 * scale), IM_COL32(255, 255, 255, 6), rad,
+                      ImDrawFlags_RoundCornersTop);
+    dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + w - 18 * scale, p.y + 0.5f),
+                IM_COL32(255, 255, 255, 26), 1.0f);
+  }
 }
 
 // A card that grows with its contents: used where a screen is a stack of
 // groups rather than two panes side by side.
 void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
-  ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, 0.055f));
+  ImGui::PushStyleColor(ImGuiCol_Border, CardEdge(t));
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 16 * scale);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 16 * scale));
@@ -342,11 +355,13 @@ void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
   float ww = ImGui::GetWindowWidth();
   const float rad = 16 * scale;
   const float tall = 4000.0f;
-  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + tall), IM_COL32(255, 255, 255, 4), rad);
-  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + 220 * scale), IM_COL32(255, 255, 255, 5), rad,
-                    ImDrawFlags_RoundCornersTop);
-  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + 90 * scale), IM_COL32(255, 255, 255, 6), rad,
-                    ImDrawFlags_RoundCornersTop);
+  if (!CardIsLight(t.card)) {
+    dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + tall), IM_COL32(255, 255, 255, 4), rad);
+    dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + 220 * scale), IM_COL32(255, 255, 255, 5), rad,
+                      ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + 90 * scale), IM_COL32(255, 255, 255, 6), rad,
+                      ImDrawFlags_RoundCornersTop);
+  }
   dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + ww - 18 * scale, p.y + 0.5f),
               IM_COL32(255, 255, 255, 26), 1.0f);
 }
