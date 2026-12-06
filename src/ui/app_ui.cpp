@@ -839,8 +839,9 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(1, 1, 1, 0.045f));
   ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(1, 1, 1, 0.045f));
   ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImVec4(0, 0, 0, 0));
-  if (!ImGui::BeginTable("apps", 7, fl, ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
-    ImGui::PopStyleColor(3);
+  ImGui::PushStyleColor(ImGuiCol_TableRowBg, ImVec4(0, 0, 0, 0));
+  if (!ImGui::BeginTable("apps", 6, fl, ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
+    ImGui::PopStyleColor(4);
     ImGui::PopStyleVar();
     CardEnd();
     return;
@@ -850,16 +851,18 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // the right and the status on the left, so the table is mirrored, not just
   // its labels.
   struct ColDef { const char* key; ImGuiTableColumnFlags flags; float w; };
-  const ColDef defs[7] = {{"app", ImGuiTableColumnFlags_WidthStretch, 2.2f},
-                          {"down", ImGuiTableColumnFlags_WidthStretch, 1.5f},
-                          {"up", ImGuiTableColumnFlags_WidthStretch, 1.5f},
-                          {"limit_down", ImGuiTableColumnFlags_WidthStretch, 1.4f},
-                          {"limit_up", ImGuiTableColumnFlags_WidthStretch, 1.4f},
-                          {"block", ImGuiTableColumnFlags_WidthFixed, 80 * scale_},
-                          {"status", ImGuiTableColumnFlags_WidthStretch, 1.1f}};
+  // Six columns, not seven: the mock puts an app's state in a tag beside its
+  // name, so a whole status column was eating width the name and the two
+  // limits need on a narrow card. Every control is still here.
+  const ColDef defs[6] = {{"app", ImGuiTableColumnFlags_WidthStretch, 2.4f},
+                          {"down", ImGuiTableColumnFlags_WidthStretch, 1.3f},
+                          {"up", ImGuiTableColumnFlags_WidthStretch, 1.3f},
+                          {"limit_down", ImGuiTableColumnFlags_WidthStretch, 1.2f},
+                          {"limit_up", ImGuiTableColumnFlags_WidthStretch, 1.2f},
+                          {"block", ImGuiTableColumnFlags_WidthFixed, 58 * scale_}};
   const bool rtl = lang == 1;
-  auto colAt = [&](int i) { return rtl ? (6 - i) : i; };
-  for (int i = 0; i < 7; i++) {
+  auto colAt = [&](int i) { return rtl ? (5 - i) : i; };
+  for (int i = 0; i < 6; i++) {
     const ColDef& d = defs[colAt(i)];
     ImGui::TableSetupColumn(Tr(d.key, lang), d.flags, d.w);
   }
@@ -885,7 +888,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     ImGui::PushID(r.name.c_str());
     ImGui::TableNextRow();
     bool changed = false;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 6; i++) {
       ImGui::TableNextColumn();
       switch (colAt(i)) {
         case 0: {
@@ -894,22 +897,38 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : Mix(t.text, t.dim, 0.15f));
           ImGui::TextUnformatted(r.name.c_str());
           ImGui::PopStyleColor();
-          // The mock tags a throttled app right beside its name.
-          if (r.throttled && !r.blocked) {
+          // One tag at most, in the mock's sand: what the row is doing, where
+          // the mock puts it.
+          const char* tag = nullptr;
+          ImVec4 tagCol = t.accent2;
+          if (essential) {
+            tag = Tr("st_system", lang);
+            tagCol = t.dim;
+          } else if (r.blocked) {
+            tag = Tr("st_blocked", lang);
+            tagCol = t.danger;
+          } else if (r.throttled) {
+            tag = Tr("st_throttled", lang);
+          } else if (r.isGame) {
+            tag = Tr("st_game", lang);
+            tagCol = t.accent;
+          } else if (r.allowed && st_->eng->engaged()) {
+            tag = Tr("st_allowed", lang);
+            tagCol = t.good;
+          }
+          if (tag) {
             ImGui::SameLine(0, 8 * scale_);
-            const char* tag = Tr("st_throttled", lang);
-            ImVec2 ts = ImGui::CalcTextSize(tag);
             ImGui::SetWindowFontScale(10.f / 17.f);
-            ts = ImGui::CalcTextSize(tag);
+            ImVec2 ts = ImGui::CalcTextSize(tag);
             ImVec2 p = ImGui::GetCursorScreenPos();
-            float padx = 8 * scale_, pady = 2 * scale_;
+            const float padx = 8 * scale_, pady = 2 * scale_;
+            const float top = p.y + 3 * scale_;
             ImGui::GetWindowDrawList()->AddRectFilled(
-                ImVec2(p.x, p.y + 2 * scale_),
-                ImVec2(p.x + ts.x + padx * 2, p.y + ts.y + pady * 2 + 2 * scale_),
-                ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.12f)),
+                ImVec2(p.x, top), ImVec2(p.x + ts.x + padx * 2, top + ts.y + pady * 2),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(tagCol.x, tagCol.y, tagCol.z, 0.12f)),
                 (ts.y + pady * 2) * 0.5f);
-            ImGui::SetCursorScreenPos(ImVec2(p.x + padx, p.y + pady + 2 * scale_));
-            ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
+            ImGui::SetCursorScreenPos(ImVec2(p.x + padx, top + pady));
+            ImGui::PushStyleColor(ImGuiCol_Text, tagCol);
             ImGui::TextUnformatted(tag);
             ImGui::PopStyleColor();
           }
@@ -942,34 +961,6 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
             changed = true;
           }
           break;
-        default:
-          ImGui::AlignTextToFramePadding();
-          if (essential) {
-            ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-            ImGui::TextUnformatted(Tr("st_system", lang));
-            ImGui::PopStyleColor();
-          } else if (r.blocked) {
-            ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
-            ImGui::TextUnformatted(Tr("st_blocked", lang));
-            ImGui::PopStyleColor();
-          } else if (r.throttled) {
-            ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
-            ImGui::TextUnformatted(Tr("st_throttled", lang));
-            ImGui::PopStyleColor();
-          } else if (r.isGame) {
-            ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-            ImGui::TextUnformatted(Tr("st_game", lang));
-            ImGui::PopStyleColor();
-          } else if (r.allowed && st_->eng->engaged()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, t.good);
-            ImGui::TextUnformatted(Tr("st_allowed", lang));
-            ImGui::PopStyleColor();
-          } else {
-            ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-            ImGui::TextUnformatted(Tr("st_ok", lang));
-            ImGui::PopStyleColor();
-          }
-          break;
       }
     }
     if (changed) {
@@ -982,7 +973,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     ImGui::PopID();
   }
   ImGui::EndTable();
-  ImGui::PopStyleColor(3);
+  ImGui::PopStyleColor(4);
   ImGui::PopStyleVar();
   CardEnd();
 }
