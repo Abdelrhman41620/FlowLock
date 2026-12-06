@@ -1008,8 +1008,23 @@ void Engine::controlLoop() {
       DWORD fpid = 0;
       GetWindowThreadProcessId(fg, &fpid);
       auto it = pidName.find(fpid);
-      if (it != pidName.end() && !IsDesktopDrawer(it->second)) {
-        for (uint32_t hp : sensors::PresentingPids(24.0)) {
+      // A game owns its screen: the window must cover most of its monitor (full
+      // screen or borderless), which rules out video in a small window, a
+      // wallpaper engine behind the desktop and other casual frame drawers.
+      bool coversScreen = false;
+      {
+        RECT wr{};
+        HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (mon && GetWindowRect(fg, &wr) && GetMonitorInfoW(mon, &mi)) {
+          const double wa = (double)(wr.right - wr.left) * (wr.bottom - wr.top);
+          const double ma = (double)(mi.rcMonitor.right - mi.rcMonitor.left) * (mi.rcMonitor.bottom - mi.rcMonitor.top);
+          coversScreen = ma > 0 && wa >= 0.9 * ma;
+        }
+      }
+      if (coversScreen && it != pidName.end() && !IsDesktopDrawer(it->second)) {
+        for (uint32_t hp : sensors::PresentingPids(30.0)) {
           if (hp == fpid) {
             det = it->second;
             detFg = true;
