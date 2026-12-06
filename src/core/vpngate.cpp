@@ -244,7 +244,7 @@ bool FetchOne(const std::string& url, bool direct, std::string& body, Attempt& a
     return done(false);
   }
   HINTERNET ses = WinHttpOpen(
-      L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) FlowLock/1.3.2",
+      L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) FlowLock/1.4",
       direct ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!ses) {
