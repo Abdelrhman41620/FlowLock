@@ -43,6 +43,7 @@ int Run(const std::wstring& cmd, DWORD timeoutMs) {
 std::string g_detail;
 std::string g_setupDetail;
 HRASCONN g_conn = nullptr;
+std::string g_attempts;
 
 std::string ReadFileText(const std::wstring& path) {
   HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
@@ -94,7 +95,10 @@ void Remove() {
 
 const wchar_t* EntryName() { return kEntry; }
 
-std::string LastDetail() { return g_detail; }
+std::string LastDetail() {
+  if (g_attempts.size() > 1400) return g_attempts.substr(g_attempts.size() - 1400);
+  return g_attempts.empty() ? g_detail : g_attempts;
+}
 
 bool Up(const vpngate::Relay& relay, std::string& errKey) {
   errKey.clear();
@@ -121,6 +125,7 @@ bool Up(const vpngate::Relay& relay, std::string& errKey) {
   if (code != 0) RasGetErrorStringW(code, why, 511);
   g_detail = "server=" + relay.ip + " proto=" + relay.proto + " | " + g_setupDetail +
              " | dial=" + std::to_string((unsigned long)code) + " " + Narrow(why);
+  g_attempts += g_detail + " ;; ";
   if (code != 0) {
     if (conn) RasHangUpW(conn);
     // 691 is a rejected credential; everything else is the relay or the network.
