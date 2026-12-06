@@ -461,6 +461,53 @@ bool Install(std::wstring& err) {
   return true;
 }
 
+bool Call(const std::string& request, std::string& reply, std::wstring& err) {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  DWORD last = 0;
+  for (int attempt = 0; attempt < 40; attempt++) {
+    h = CreateFileW(ipc::kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h != INVALID_HANDLE_VALUE) break;
+    last = GetLastError();
+    if (last != ERROR_PIPE_BUSY && last != ERROR_FILE_NOT_FOUND && last != ERROR_PIPE_NOT_CONNECTED) {
+      err = L"cannot open the pipe (error " + std::to_wstring(last) + L")";
+      return false;
+    }
+    WaitNamedPipeW(ipc::kPipeName, 250);
+  }
+  if (h == INVALID_HANDLE_VALUE) {
+    err = L"the service did not open its pipe (error " + std::to_wstring(last) + L")";
+    return false;
+  }
+  std::string frame = ipc::Encode(ipc::Type::Request, request);
+  DWORD written = 0;
+  if (!WriteFile(h, frame.data(), (DWORD)frame.size(), &written, nullptr)) {
+    err = L"cannot write to the pipe (error " + std::to_wstring(GetLastError()) + L")";
+    CloseHandle(h);
+    return false;
+  }
+  ipc::Parser parser;
+  char buf[65536];
+  DWORD got = 0;
+  bool answered = false;
+  for (int i = 0; i < 200 && !answered; i++) {
+    if (!ReadFile(h, buf, sizeof(buf), &got, nullptr) || got == 0) break;
+    parser.feed(buf, got);
+    ipc::Type t{};
+    std::string body;
+    while (parser.next(t, body))
+      if (t == ipc::Type::Reply) {
+        answered = true;
+        reply = body;
+      }
+  }
+  CloseHandle(h);
+  if (!answered) {
+    err = L"the service did not answer";
+    return false;
+  }
+  return true;
+}
+
 bool ServiceRunning() {
   SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
   if (!scm) return false;

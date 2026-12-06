@@ -17,4 +17,9 @@ int Run();
 // user would feel as broken internet.
 bool ServiceRunning();
 
+// One request over the pipe, with the connect retried while the service is
+// between clients: the service listens for one window at a time, so a client
+// that arrives in the instant it is re-arming has to wait, not fail.
+bool Call(const std::string& request, std::string& reply, std::wstring& err);
+
 }  // namespace svc
