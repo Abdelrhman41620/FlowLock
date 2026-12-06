@@ -261,15 +261,21 @@ void Engine::stop() {
   while (activeSends_.load() > 0) Sleep(0);
   {
     std::lock_guard<std::mutex> tk(tapMu_);
+    // Shut the handles down before closing them: a thread sitting in
+    // WinDivertRecv must be released first, or the stop waits on a handle that
+    // is still intercepting packets. That wait is the machine losing internet.
     if (net_) {
+      WinDivertShutdown((HANDLE)net_, WINDIVERT_SHUTDOWN_BOTH);
       WinDivertClose((HANDLE)net_);
       net_ = nullptr;
     }
     if (sniff_) {
+      WinDivertShutdown((HANDLE)sniff_, WINDIVERT_SHUTDOWN_BOTH);
       WinDivertClose((HANDLE)sniff_);
       sniff_ = nullptr;
     }
     if (flow_) {
+      WinDivertShutdown((HANDLE)flow_, WINDIVERT_SHUTDOWN_BOTH);
       WinDivertClose((HANDLE)flow_);
       flow_ = nullptr;
     }

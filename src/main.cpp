@@ -24,6 +24,9 @@
 #include "core/quota_selftest.h"
 #include "core/connlimit_selftest.h"
 #include "core/stats_selftest.h"
+#include "core/ipc.h"
+#include "core/ipc_selftest.h"
+#include "service.h"
 #include "core/linebw.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
@@ -399,6 +402,53 @@ static int SelfTestPriority() {
 static int SelfTestConn() {
   std::ofstream f(DataDir() / L"conn-selftest.txt", std::ios::trunc);
   return RunConnTests(f);
+}
+
+static int SelfTestIpc() {
+  std::ofstream f(DataDir() / L"ipc-selftest.txt", std::ios::trunc);
+  return RunIpcTests(f);
+}
+
+// Asks the service for its status over the pipe, the same way the window will.
+// Prints the reply and exits 0 only when the service answered with ok.
+static int ProbeService() {
+  HANDLE h = CreateFileW(ipc::kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) {
+    printf("probe: cannot open the pipe (error %lu)\n", GetLastError());
+    return 1;
+  }
+  std::string frame = ipc::Encode(ipc::Type::Request, "{\"id\":1,\"cmd\":\"status\"}");
+  DWORD written = 0;
+  if (!WriteFile(h, frame.data(), (DWORD)frame.size(), &written, nullptr)) {
+    printf("probe: cannot write to the pipe (error %lu)\n", GetLastError());
+    CloseHandle(h);
+    return 1;
+  }
+  ipc::Parser parser;
+  char buf[8192];
+  DWORD got = 0;
+  bool answered = false;
+  std::string reply;
+  for (int i = 0; i < 40 && !answered; i++) {
+    if (!ReadFile(h, buf, sizeof(buf), &got, nullptr)) break;
+    if (got == 0) break;
+    parser.feed(buf, got);
+    ipc::Type t{};
+    std::string body;
+    while (parser.next(t, body)) {
+      if (t == ipc::Type::Reply) {
+        answered = true;
+        reply = body;
+      }
+    }
+  }
+  CloseHandle(h);
+  if (!answered) {
+    printf("probe: the service did not answer\n");
+    return 1;
+  }
+  printf("probe: %s\n", reply.c_str());
+  return reply.find("\"ok\":true") != std::string::npos ? 0 : 1;
 }
 
 static int SelfTestStats() {
@@ -824,6 +874,15 @@ static int SelfTestVpn() {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_inst = inst;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  // The service is the one shaping traffic when it is installed and running.
+  // A second engine in the window would fight it over the same packets.
+  if (cmdLine && std::wstring(cmdLine).find(L"--") == std::wstring::npos && svc::ServiceRunning()) {
+    MessageBoxW(nullptr,
+                L"FlowLock's service is running and is the one enforcing your rules.\n"
+                L"This build's window cannot connect to it yet.",
+                L"FlowLock", MB_OK | MB_ICONINFORMATION);
+    return 0;
+  }
   {
     std::wstring c0 = cmdLine ? cmdLine : L"";
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
@@ -831,6 +890,27 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--conn-selftest") != std::wstring::npos) return SelfTestConn();
     if (c0.find(L"--quota-selftest") != std::wstring::npos) return SelfTestQuota();
     if (c0.find(L"--stats-selftest") != std::wstring::npos) return SelfTestStats();
+    if (c0.find(L"--ipc-selftest") != std::wstring::npos) return SelfTestIpc();
+    if (c0.find(L"--service-probe") != std::wstring::npos) return ProbeService();
+    if (c0.find(L"--service-install") != std::wstring::npos) {
+      std::wstring err;
+      if (!svc::Install(err)) {
+        printf("service-install: %ls\n", err.c_str());
+        return 1;
+      }
+      printf("service-install: installed\n");
+      return 0;
+    }
+    if (c0.find(L"--service-uninstall") != std::wstring::npos) {
+      std::wstring err;
+      if (!svc::Uninstall(err)) {
+        printf("service-uninstall: %ls\n", err.c_str());
+        return 1;
+      }
+      printf("service-uninstall: removed\n");
+      return 0;
+    }
+    if (c0.find(L"--service") != std::wstring::npos) return svc::Run();
     {
       size_t ep = c0.find(L"--export-stats=");
       if (ep != std::wstring::npos) return ExportStats(c0.substr(ep + 15));

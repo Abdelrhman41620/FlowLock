@@ -90,6 +90,14 @@ jobs:
           Write-Host "TEST stats-selftest exit=$($p.ExitCode)"
           Get-Content (Join-Path $env:APPDATA "FlowLock\stats-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST stats $_" }
           if ($p.ExitCode -ne 0) { throw "history and connection log self-test failed" }
+      - name: Pipe framing self-test (split reads, two in one read, absurd length)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--ipc-selftest" -PassThru -Wait
+          Write-Host "TEST ipc-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\ipc-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST ipc $_" }
+          if ($p.ExitCode -ne 0) { throw "pipe framing self-test failed" }
       - name: Export writes both CSV files
         shell: pwsh
         timeout-minutes: 2
@@ -1034,6 +1042,39 @@ jobs:
           Write-Host "TEST quota RESULT cut-near-limit=$($first -gt 4MB -and $first -lt 40MB) second-blocked=$($second -lt 0.5MB) saved=$([bool]$saved)"
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "quota-usage.txt") -Force -ErrorAction SilentlyContinue
+      - name: Service test (install, start, answer the window over the pipe, stop, internet survives)
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = "dist/FlowLock/FlowLock.exe"
+          try {
+            $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
+            Write-Host "TEST service install-exit=$($i.ExitCode)"
+            if ($i.ExitCode -ne 0) { throw "service install failed" }
+            $s = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
+            Write-Host "TEST service present=$($null -ne $s)"
+            if (-not $s) { throw "the service is not registered" }
+            Start-Service FlowLockSvc
+            $deadline = (Get-Date).AddSeconds(45)
+            do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
+            Write-Host "TEST service state=$($s.Status)"
+            if ($s.Status -ne "Running") { throw "the service did not reach Running" }
+            $probeOut = Join-Path $env:TEMP "service-probe.txt"
+            $pr = Start-Process -FilePath $exe -ArgumentList "--service-probe" -PassThru -Wait -RedirectStandardOutput $probeOut
+            Get-Content $probeOut -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST service probe $_" }
+            Write-Host "TEST service probe-exit=$($pr.ExitCode)"
+            if ($pr.ExitCode -ne 0) { throw "the service did not answer the window" }
+            Stop-Service FlowLockSvc
+            Start-Sleep -Seconds 3
+            $s.Refresh()
+            Write-Host "TEST service state-after-stop=$($s.Status)"
+            $online = Test-Connection 1.1.1.1 -Count 3 -Quiet
+            Write-Host "TEST service internet-after-stop=$online"
+            if (-not $online) { throw "the machine lost internet when the service stopped" }
+          } finally {
+            $u = Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait
+            Write-Host "TEST service uninstall-exit=$($u.ExitCode)"
+          }
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
         continue-on-error: true
