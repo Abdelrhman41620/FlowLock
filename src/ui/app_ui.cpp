@@ -403,7 +403,7 @@ bool GhostPill(const char* text, const Theme& t) {
 // opposite side, which is what makes the rail read as mirrored rather than
 // translated.
 bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float scale, bool rtl,
-              float height, bool small) {
+              float height, bool compact) {
   // Gemini's rail anatomy: 36px rows for the working views, 32px for the
   // pinned system pages, 8px radius, a 6px dot 8px after the name, and a 3x20
   // accent pill on the reading edge when selected.
@@ -424,14 +424,14 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
     dl->AddRectFilled(ImVec2(bx, p.y + (h - barH) * 0.5f), ImVec2(bx + barW, p.y + (h + barH) * 0.5f),
                       ImGui::ColorConvertFloat4ToU32(t.accent), barW * 0.5f);
   }
-  ImGui::SetWindowFontScale(small ? (12.f / 15.f) : 1.0f);
+  ImGui::SetWindowFontScale(compact ? (12.f / 15.f) : 1.0f);
   ImVec2 ts = ImGui::CalcTextSize(label);
   // The dot belongs to its name: 8px after the label, measured from the other
   // side in Arabic, never floating at the far edge of a 180px rail.
   const float pad = 14 * scale, dotR = 3.0f * scale, gapDot = 8 * scale;
   const float room = w - 2 * pad - 2 * dotR - gapDot;
   if (ts.x > room && room > 1) {
-    ImGui::SetWindowFontScale((small ? (12.f / 15.f) : 1.0f) * room / ts.x);
+    ImGui::SetWindowFontScale((compact ? (12.f / 15.f) : 1.0f) * room / ts.x);
     ts = ImGui::CalcTextSize(label);
   }
   const ImVec4 txtc = sel ? t.text : t.dim;
@@ -944,7 +944,7 @@ void MeasureControl(Backend* eng, int lang, float scale) {
     ImGui::ProgressBar(-1.0f * (float)ImGui::GetTime(), ImVec2(150 * scale, 0), Tr("lim_measuring", lang));
     return;
   }
-  MeasureControl(eng, lang, scale_);
+  if (ImGui::Button(Tr("lim_measure", lang))) eng->measureLineNow();
 }
 
 // Elevated check and the one-click way back. A driver that will not install is
