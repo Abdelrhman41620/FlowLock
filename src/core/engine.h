@@ -14,6 +14,7 @@
 #include "config.h"
 #include "core/pingguard.h"
 #include "core/priority.h"
+#include "core/quota.h"
 
 class LightRules;
 
@@ -95,6 +96,10 @@ class Engine {
   // Starts a measurement now (the Measure button). False when one is already running.
   bool measureLineNow();
   bool measuringLine() const { return measuring_; }
+  // Quotas: usage per quota, events to show the user, manual reset.
+  std::vector<quota::Status> quotaStatus();
+  std::vector<quota::Event> takeQuotaEvents();
+  void resetQuota(const std::string& id);
   // The intercept handle is the only thing that can add latency: packets wait
   // for the app while it is open. It exists only while there is narrowing to
   // enforce. At idle the app keeps a passive tap instead, which copies packets
@@ -127,6 +132,13 @@ class Engine {
     bool isGame = false;
     bool allowed = false;
     int level = 2;                                   // priority level, set by controlLoop
+    struct Budget {
+      std::atomic<int64_t> room{-1};   // bytes left before a Block quota is reached, -1 = none
+      std::atomic<uint64_t> spent{0};  // bytes seen since the last tick
+    };
+    Budget qb[3];                                    // 0 both directions, 1 down, 2 up
+    std::atomic<bool> quotaBlock{false};             // a reached Block quota covers this process
+    std::atomic<uint64_t> quotaThrottle{0};          // bytes/second from reached Throttle quotas, 0 = none
     std::atomic<uint64_t> prioDown{0}, prioUp{0};    // caps from the priority scheduler, 0 = none
     std::atomic<bool> neverNarrow{false};  // game/companion/essential/unknown/allowed: driver fast-path
     std::mutex qm;
@@ -203,6 +215,19 @@ class Engine {
   std::atomic<bool> forceGuard_{false};
   PingGuard guard_;
   std::atomic<double> totDown_{0}, totUp_{0};
+  struct MachineBudget {
+    std::atomic<int64_t> room{-1};
+    std::atomic<uint64_t> spent{0};
+  };
+  MachineBudget mqb_[3];
+  quota::Tracker quota_;
+  std::mutex quotaMu_;
+  std::vector<quota::Event> quotaEvents_;
+  std::chrono::steady_clock::time_point lastQuotaSave_{};
+  bool quotaLoaded_ = false;
+  void updateQuotas(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol, bool pingActive,
+                    double dtSec);
+  void saveQuotaUsage();
   prio::Scheduler sched_;
   std::atomic<double> lineDown_{0}, lineUp_{0};        // the capacity in use
   std::atomic<double> learnedDown_{0}, learnedUp_{0};  // best seen or measured

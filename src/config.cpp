@@ -1,5 +1,6 @@
 #include "config.h"
 #include "util.h"
+#include <algorithm>
 #include <fstream>
 #include <shlobj.h>
 #include <filesystem>
@@ -20,6 +21,8 @@ static std::filesystem::path ConfigPath() {
   std::filesystem::create_directories(dir, ec);
   return dir / L"config.json";
 }
+
+std::filesystem::path FlowLockDataDir() { return ConfigPath().parent_path(); }
 
 void Config::load() {
   std::lock_guard<std::mutex> lk(m);
@@ -54,6 +57,24 @@ void Config::load() {
       for (auto it = j["prio"].begin(); it != j["prio"].end(); ++it) {
         int v = it.value().is_number_integer() ? it.value().get<int>() : 2;
         if (v >= 0 && v <= 3 && v != 2) prio[Lower(it.key())] = v;
+      }
+    }
+    if (j.contains("quotas") && j["quotas"].is_array()) {
+      quotas.clear();
+      for (auto& q : j["quotas"]) {
+        quota::Def d;
+        d.id = q.value("id", std::string());
+        d.app = Lower(q.value("app", std::string("*")));
+        if (d.id.empty()) continue;
+        d.limitBytes = (uint64_t)std::max<long long>(0, q.value("limitMB", 0LL)) * 1024ull * 1024ull;
+        d.dir = std::clamp(q.value("dir", 0), 0, 2);
+        d.period = std::clamp(q.value("period", 2), 0, 2);
+        d.resetDay = q.value("resetDay", 1);
+        d.resetHour = std::clamp(q.value("resetHour", 0), 0, 23);
+        d.action = std::clamp(q.value("action", 0), 0, 2);
+        d.throttleBps = (uint64_t)std::max(1, q.value("throttleKB", 64)) * 1024ull;
+        d.enabled = q.value("enabled", true);
+        quotas.push_back(d);
       }
     }
     pingTarget = j.value("pingTarget", pingTarget);
@@ -107,6 +128,14 @@ void Config::save() {
       for (auto& kv : prio)
         if (kv.second != 2) pr[kv.first] = kv.second;
       j["prio"] = pr;
+    }
+    {
+      json qa = json::array();
+      for (auto& d : quotas)
+        qa.push_back({{"id", d.id}, {"app", d.app}, {"limitMB", (long long)(d.limitBytes / (1024ull * 1024ull))},
+                      {"dir", d.dir}, {"period", d.period}, {"resetDay", d.resetDay}, {"resetHour", d.resetHour},
+                      {"action", d.action}, {"throttleKB", (int)(d.throttleBps / 1024ull)}, {"enabled", d.enabled}});
+      j["quotas"] = qa;
     }
     j["pingTarget"] = pingTarget;
     j["pingThreshold"] = pingThreshold;

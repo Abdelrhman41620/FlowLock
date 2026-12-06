@@ -21,6 +21,7 @@
 #include "core/tunnelmask.h"
 #include "core/priority.h"
 #include "core/priority_selftest.h"
+#include "core/quota_selftest.h"
 #include "core/linebw.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
@@ -54,6 +55,30 @@ void Notify(const wchar_t* title, const wchar_t* text) {
   wcsncpy_s(n.szInfo, text, _TRUNCATE);
   n.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
   Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+
+// A quota reached 80% or its limit: say so once, in the app's language. Plain
+// logical-order text: the tray balloon does its own right-to-left shaping.
+void ShowQuotaEvents() {
+  for (const auto& e : g_eng->takeQuotaEvents()) {
+    int lang;
+    {
+      std::lock_guard<std::mutex> lk(g_cfg.m);
+      lang = g_cfg.lang;
+    }
+    std::wstring who = e.app == "*" ? (lang ? L"\u0627\u0644\u062c\u0647\u0627\u0632 \u0643\u0644\u0647" : L"Whole PC") : Widen(e.app);
+    wchar_t buf[256];
+    unsigned long long usedMB = e.used / (1024ull * 1024ull), limMB = e.limit / (1024ull * 1024ull);
+    if (e.kind == quota::EventKind::Warn80) {
+      swprintf_s(buf, lang ? L"%ls: \u0627\u0633\u062a\u0647\u0644\u0643\u062a 80%% \u0645\u0646 \u0627\u0644\u062d\u0635\u0629 (%llu \u0645\u0646 %llu MB)" : L"%ls: 80%% of the quota used (%llu of %llu MB)", who.c_str(), usedMB, limMB);
+    } else {
+      const wchar_t* act = e.action == quota::Block ? (lang ? L"\u062a\u0645 \u0627\u0644\u0625\u064a\u0642\u0627\u0641" : L"blocked")
+                         : e.action == quota::Throttle ? (lang ? L"\u062a\u0645 \u0627\u0644\u062a\u0628\u0637\u064a\u0621" : L"slowed")
+                                                      : (lang ? L"\u062a\u0646\u0628\u064a\u0647 \u0641\u0642\u0637" : L"notice only");
+      swprintf_s(buf, lang ? L"%ls: \u062e\u0644\u0635\u062a \u0627\u0644\u062d\u0635\u0629 (%llu MB) - %ls" : L"%ls: quota reached (%llu MB) - %ls", who.c_str(), limMB, act);
+    }
+    Notify(lang ? L"FlowLock \u2013 \u0627\u0644\u062d\u0635\u0629" : L"FlowLock quota", buf);
+  }
 }
 
 void AddTrayIcon() {
@@ -137,6 +162,12 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
   j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
   {
+    nlohmann::json qs = nlohmann::json::array();
+    for (const auto& q : eng.quotaStatus())
+      qs.push_back({{"id", q.id}, {"app", q.app}, {"usedMB", q.used / (1024ull * 1024ull)}, {"limitMB", q.limit / (1024ull * 1024ull)}, {"reached", q.reached}, {"action", q.action}});
+    j["quotas"] = qs;
+  }
+  {
     nlohmann::json apps = nlohmann::json::array();
     for (const auto& r : eng.snapshot()) {
       if (r.downBps + r.upBps < 1024.0 && !r.throttled) continue;
@@ -218,6 +249,7 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         OsdTick(g_inst, g_cfg, *g_eng);
         OverlayTick(g_inst, g_cfg, *g_eng);
         if (g_eng) WriteStatus(g_cfg, *g_eng, true);
+        if (g_eng) ShowQuotaEvents();
         if (g_cfg.dirty) g_cfg.save();
       }
       return 0;
@@ -355,6 +387,11 @@ static int SelfTestPriority() {
 }
 
 // CI check of the line measurement: a real run against the speed endpoints.
+static int SelfTestQuota() {
+  std::ofstream f(DataDir() / L"quota-selftest.txt", std::ios::trunc);
+  return RunQuotaTests(f);
+}
+
 static int SelfTestLineMeasure() {
   std::ofstream f(DataDir() / L"linemeasure-selftest.txt", std::ios::trunc);
   linebw::Result r = linebw::Measure(5);
@@ -722,6 +759,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     std::wstring c0 = cmdLine ? cmdLine : L"";
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
     if (c0.find(L"--tunnelmask-selftest") != std::wstring::npos) return SelfTestTunnelMask();
+    if (c0.find(L"--quota-selftest") != std::wstring::npos) return SelfTestQuota();
     if (c0.find(L"--prio-selftest") != std::wstring::npos) return SelfTestPriority();
     if (c0.find(L"--linemeasure-test") != std::wstring::npos) return SelfTestLineMeasure();
     if (c0.find(L"--ping-selftest") != std::wstring::npos) return SelfTestPingGuard();
