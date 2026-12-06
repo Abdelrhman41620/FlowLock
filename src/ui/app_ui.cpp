@@ -1217,7 +1217,14 @@ void UiRuntime::drawVpn() {
     st_->vpnList = 0;
     ImGui::OpenPopup("##vpnlocpop");
   }
-  ImGui::SetNextWindowSizeConstraints(ImVec2(boxW, 0), ImVec2(boxW, 330 * scale_));
+  // The list drops down from the field and stops at the window edge, scrolling
+  // instead of running off it.
+  const float below = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() -
+                      (boxPos.y + boxH) - 16 * scale_;
+  const float maxH = below > 120 * scale_ ? (below < 330 * scale_ ? below : 330 * scale_)
+                                          : 120 * scale_;
+  ImGui::SetNextWindowPos(ImVec2(boxPos.x, boxPos.y + boxH + 6 * scale_));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(boxW, 0), ImVec2(boxW, maxH));
   if (ImGui::BeginPopup("##vpnlocpop")) {
     ImDrawList* pl = ImGui::GetWindowDrawList();
     if (rs.countries.empty()) {

@@ -116,7 +116,7 @@ bool Configured() { return ProblemKey()[0] == '\0'; }
 const char* ProblemKey() {
   const relays::Snapshot s = relays::Current();
   if (!s.have) return "vpn_e_nolist";
-  if (relays::SelectedCode().empty()) return "vpn_e_norelay";
+  if (relays::SelectedCode().empty()) return "vpn_e_nocountry";
   if (relays::MissingRelay()) return "vpn_e_norelay";
   return "";
 }
