@@ -150,8 +150,51 @@ void ReadProtoPort(const std::string& cfg, Relay& relay) {
 
 const char* Endpoint() { return "https://www.vpngate.net/api/iphone/"; }
 
-bool Fetch(std::string& body) {
+// Where else the same CSV can be had. The main site is HTTPS; the mirrors are
+// plain HTTP on non-standard ports, as the sites page publishes them, so they
+// are the fallback and not the first choice. Every entry here answered
+// /api/iphone/ with the #HostName header when it was added, and the build
+// probes each one so a dead mirror shows up as a test line, not as his problem.
+const std::vector<Source>& Sources() {
+  static const std::vector<Source> kSources = {
+      {"https://www.vpngate.net/api/iphone/", "vpngate.net", false},
+      {"http://119.201.132.108:24987/api/iphone/", "mirror, Korea", true},
+      {"http://153.226.56.61:6330/api/iphone/", "mirror, Japan", true},
+      {"http://182.171.9.34:10860/api/iphone/", "mirror, Japan", true},
+      {"http://223.204.196.223:14727/api/iphone/", "mirror, Thailand", true},
+      {"http://p13268029-ipxg46101marunouchi.tokyo.ocn.ne.jp:17080/api/iphone/",
+       "mirror, Japan", true},
+  };
+  return kSources;
+}
+
+// WinHTTP codes, in words a user can act on.
+std::string WhyFor(int code) {
+  switch (code) {
+    case 0: return "no reason given by Windows";
+    case ERROR_WINHTTP_TIMEOUT: return "timed out";
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED: return "the name did not resolve (DNS)";
+    case ERROR_WINHTTP_CANNOT_CONNECT: return "could not connect";
+    case ERROR_WINHTTP_CONNECTION_ERROR: return "the connection was reset";
+    case ERROR_WINHTTP_SECURE_FAILURE: return "the certificate was not accepted";
+    case ERROR_WINHTTP_INVALID_SERVER_RESPONSE: return "the server sent no usable answer";
+    case ERROR_WINHTTP_OPERATION_CANCELLED: return "cancelled";
+    default: return "Windows error " + std::to_string(code);
+  }
+}
+
+bool FetchOne(const std::string& url, bool direct, std::string& body, Attempt& a) {
   body.clear();
+  a = Attempt();
+  a.url = url;
+  a.proxy = !direct;
+  const uint64_t t0 = GetTickCount64();
+  auto done = [&](bool ok) {
+    a.ms = (long)(GetTickCount64() - t0);
+    a.bytes = body.size();
+    if (!ok && a.why.empty()) a.why = WhyFor(a.error);
+    return ok;
+  };
   URL_COMPONENTS uc{};
   uc.dwStructSize = sizeof(uc);
   wchar_t host[256] = {0};
@@ -160,68 +203,104 @@ bool Fetch(std::string& body) {
   uc.dwHostNameLength = 255;
   uc.lpszUrlPath = path;
   uc.dwUrlPathLength = 1023;
-  if (!WinHttpCrackUrl(Widen(Endpoint()).c_str(), 0, 0, &uc)) return false;
-  HINTERNET ses = WinHttpOpen(L"FlowLock/1.3", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!ses) return false;
-  WinHttpSetTimeouts(ses, 15000, 15000, 15000, 15000);
+  if (!WinHttpCrackUrl(Widen(url).c_str(), 0, 0, &uc)) {
+    a.why = "the address could not be read";
+    return done(false);
+  }
+  HINTERNET ses = WinHttpOpen(
+      L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) FlowLock/1.3.2",
+      direct ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!ses) {
+    a.error = (int)GetLastError();
+    return done(false);
+  }
+  // Short enough that a dead host does not hold the tab: a mirror that does not
+  // answer in eight seconds is not the one to use.
+  WinHttpSetTimeouts(ses, 8000, 8000, 10000, 20000);
   HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
   if (!con) {
+    a.error = (int)GetLastError();
     WinHttpCloseHandle(ses);
-    return false;
+    return done(false);
   }
   const DWORD flags = uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
   HINTERNET req = WinHttpOpenRequest(con, L"GET", path[0] ? path : L"/", nullptr,
                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
   bool ok = false;
-  if (req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0,
-                                0) &&
-      WinHttpReceiveResponse(req, nullptr)) {
-    DWORD status = 0, len = sizeof status;
-    WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &len, WINHTTP_NO_HEADER_INDEX);
-    if (status == 200) {
-      char buf[8192];
-      DWORD got = 0;
-      while (WinHttpReadData(req, buf, sizeof buf, &got) && got > 0) {
-        body.append(buf, got);
-        if (body.size() > 4 * 1024 * 1024) break;
+  if (!req) {
+    a.error = (int)GetLastError();
+  } else {
+    const wchar_t* hdrs = L"Accept: */*\r\nAccept-Language: en\r\n";
+    if (!WinHttpSendRequest(req, hdrs, (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+      a.error = (int)GetLastError();
+    } else if (!WinHttpReceiveResponse(req, nullptr)) {
+      a.error = (int)GetLastError();
+    } else {
+      DWORD status = 0, len = sizeof status;
+      WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &len, WINHTTP_NO_HEADER_INDEX);
+      a.status = (int)status;
+      if (status == 200) {
+        char buf[8192];
+        DWORD got = 0;
+        while (WinHttpReadData(req, buf, sizeof buf, &got) && got > 0) {
+          body.append(buf, got);
+          if (body.size() > 4 * 1024 * 1024) break;
+        }
+        ok = !body.empty();
+        if (!ok) a.why = "the answer was empty";
+      } else {
+        a.why = "HTTP " + std::to_string((int)status);
       }
-      ok = !body.empty();
     }
   }
   if (req) WinHttpCloseHandle(req);
   WinHttpCloseHandle(con);
   WinHttpCloseHandle(ses);
-  return ok;
+  return done(ok);
 }
 
-bool DecodeConfig(const std::string& b64, std::string& out) {
-  out.clear();
-  if (b64.size() < 32) return false;
-  auto val = [](char c) -> int {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+' || c == '-') return 62;
-    if (c == '/' || c == '_') return 63;
-    return -1;
-  };
-  int acc = 0, bits = 0;
-  for (char c : b64) {
-    if (c == '=' ) break;
-    if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
-    const int v = val(c);
-    if (v < 0) return false;
-    acc = (acc << 6) | v;
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      out.push_back((char)((acc >> bits) & 0xFF));
-    }
-    if (out.size() > 256 * 1024) break;
+bool Fetch(std::string& body, FetchInfo& info, const std::string& prefer) {
+  info = FetchInfo();
+  std::vector<const Source*> order;
+  for (const auto& src : Sources()) {
+    if (prefer == src.url) order.insert(order.begin(), &src);
   }
-  return !out.empty();
+  for (const auto& src : Sources())
+    if (prefer != src.url) order.push_back(&src);
+  for (const Source* src : order) {
+    for (int pass = 0; pass < 2; pass++) {
+      const bool direct = pass == 1;
+      Attempt a;
+      if (FetchOne(src->url, direct, body, a)) {
+        info.ok = true;
+        info.url = src->url;
+        info.plainHttp = src->plainHttp;
+        info.attempts.push_back(a);
+        return true;
+      }
+      info.attempts.push_back(a);
+      // A proxy that is set but broken is common on home PCs (antivirus and
+      // "internet accelerators" install one). One direct retry per host tells
+      // the two apart without guessing.
+      if (a.status != 0) break;  // the server answered; a proxy is not the issue
+    }
+  }
+  if (info.attempts.empty()) {
+    info.summary = "no address was tried";
+    return false;
+  }
+  const Attempt& last = info.attempts.back();
+  const std::string why = last.why.empty() ? "no answer" : last.why;
+  info.summary = "tried " + std::to_string(info.attempts.size()) + " addresses, last " +
+                 last.url + ": " + why;
+  return false;
+}
+
+bool Fetch(std::string& body) {
+  FetchInfo info;
+  return Fetch(body, info, std::string());
 }
 
 bool Parse(const std::string& body, std::vector<Relay>& out) {

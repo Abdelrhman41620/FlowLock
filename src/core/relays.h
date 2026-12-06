@@ -31,6 +31,12 @@ struct Snapshot {
 };
 
 std::string CachePathText();
+// Where the list came from last time ("" when nothing has answered yet), and
+// the plain sentence describing the last failed attempt, so the tab can say why
+// instead of "not loaded yet".
+std::string LastHost();
+std::string LastError();
+uint64_t LastTryUnix();
 
 Snapshot Current();   // loads the cache on first use
 void Tick();          // per frame: the 30-minute refresh timer

@@ -352,6 +352,8 @@ static int SelfTestVpnConnect(std::string code) {
   const relays::Snapshot list = relays::Current();
   f << "INFO list relays=" << list.relays << " countries=" << list.countries.size()
     << " stale=" << (list.stale ? "true" : "false") << "\n";
+  f << "INFO list-host " << (relays::LastHost().empty() ? "none" : relays::LastHost())
+    << " last-error=" << (relays::LastError().empty() ? "none" : relays::LastError()) << "\n";
   check("list", list.have && !list.countries.empty(), "live list loaded");
   relays::Select(code);
   check("configured", vpn::Configured(), std::string(vpn::ProblemKey()));
@@ -432,6 +434,28 @@ static int SelfTestVpnConnect(std::string code) {
   return fails ? 1 : 0;
 }
 
+// --vpn-hosts-test: asks every address the app knows about for the list, with
+// this app's own HTTP client on this machine, and prints what each one did. It
+// is the evidence for which hosts actually answer, which is why the mirror list
+// is not taken on trust.
+static int SelfTestVpnHosts() {
+  std::ofstream f(DataDir() / L"vpn-hosts.txt", std::ios::trunc);
+  int fails = 0;
+  for (const auto& src : vpngate::Sources()) {
+    std::string body;
+    vpngate::Attempt a;
+    const bool ok = vpngate::FetchOne(src.url, false, body, a);
+    const bool csv = ok && body.find("#HostName") != std::string::npos;
+    if (!csv) fails++;
+    f << (csv ? "PASS " : "FAIL ") << src.url << " where=" << src.where
+      << " bytes=" << a.bytes << " status=" << a.status << " err=" << a.error
+      << " ms=" << a.ms << (a.why.empty() ? "" : (" why=" + a.why)) << "\n";
+    f.flush();
+  }
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
 // --vpn-selftest: proves the VPN tab's rules without connecting anything. The
 // published list format parses (and a broken response is refused), countries and
 // counts come out right, the best relay is chosen from the config itself, a
@@ -507,6 +531,21 @@ static int SelfTestVpn() {
     } else {
       f << "INFO relay-live unavailable (no network or endpoint down); the cached list is used\n";
     }
+
+  // A failed fetch has to say why. This is the check that would have made his
+  // report actionable instead of "not loaded yet". It needs no network: the
+  // address cannot resolve.
+  {
+    std::string badBody;
+    vpngate::Attempt bad;
+    const bool badOk =
+        vpngate::FetchOne("https://no-such-host.invalid/api/iphone/", true, badBody, bad);
+    check("fetch-failure-reported", !badOk && bad.error != 0 && !bad.why.empty(),
+          badOk ? "a bad address was reported as working"
+                : ("error " + std::to_string(bad.error) + " " + bad.why));
+    check("fetch-hosts", vpngate::Sources().size() >= 2,
+          std::to_string(vpngate::Sources().size()) + " addresses, main site plus mirrors");
+  }
   }
 
   f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
@@ -524,6 +563,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
     if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
     if (c0.find(L"--vpn-selftest") != std::wstring::npos) return SelfTestVpn();
+    if (c0.find(L"--vpn-hosts-test") != std::wstring::npos) return SelfTestVpnHosts();
     {
       const size_t at = c0.find(L"--vpn-connect-test");
       if (at != std::wstring::npos) {

@@ -33,6 +33,43 @@ struct Country {
 // The published endpoint. One place to change if it moves.
 const char* Endpoint();
 
+// One host that can answer the list. VPNGate publishes its own mirrors at
+// https://www.vpngate.net/en/sites.aspx, and the main site is blocked or
+// throttled on some home connections (Egypt among them), so the list is tried
+// host by host instead of one URL being the only door. The mirrors are plain
+// HTTP and change over time: each one below answered the API when it was put
+// here, the build probes every one of them, and the one that answers is
+// remembered on disk and tried first next time.
+struct Source {
+  const char* url;    // full URL of the API on that host
+  const char* where;  // where it is, for the line the user reads
+  bool plainHttp;     // no TLS: the response could be altered on the way
+};
+const std::vector<Source>& Sources();
+
+// What one attempt at one host did. Every field is what the machine saw, not a
+// guess: an error code, an HTTP status, a byte count and how long it took.
+struct Attempt {
+  std::string url;
+  int error = 0;      // WinHTTP/Win32 code, 0 when a response arrived
+  int status = 0;     // HTTP status, 0 when there was no response
+  size_t bytes = 0;
+  long ms = 0;
+  bool proxy = false; // tried through the system proxy
+  std::string why;    // plain words for this failure ("" when it worked)
+};
+struct FetchInfo {
+  bool ok = false;
+  std::string url;                // the host that answered
+  bool plainHttp = false;
+  std::vector<Attempt> attempts;  // in the order they were tried
+  std::string summary;            // one plain sentence about the last failure
+};
+// Tries the remembered host first, then the rest. `prefer` may be empty.
+bool Fetch(std::string& body, FetchInfo& info, const std::string& prefer);
+// One URL, no fallback: used by the self-test to prove failures are reported.
+bool FetchOne(const std::string& url, bool direct, std::string& body, Attempt& attempt);
+
 // HTTPS GET of the endpoint. No token, no query, nothing logged.
 bool Fetch(std::string& body);
 

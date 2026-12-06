@@ -24,6 +24,9 @@ bool g_loaded = false;
 std::thread g_worker;
 std::atomic<bool> g_busy{false};
 uint64_t g_lastTryMs = 0;
+std::string g_host;        // the address that answered last time, guarded by g_m
+std::string g_lastError;   // the plain sentence about the last failed fetch
+uint64_t g_lastTryUnix = 0;
 
 const uint64_t kRefreshMs = 30ull * 60ull * 1000ull;  // 30 minutes
 const uint64_t kStaleAfterS = 24ull * 60ull * 60ull;  // a cache this old reads as stale
@@ -36,6 +39,8 @@ std::wstring DirW() {
 }
 std::wstring CacheW() { return DirW() + L"\\relays-cache.txt"; }
 std::wstring SelW() { return DirW() + L"\\country.txt"; }
+std::wstring HostW() { return DirW() + L"\\host.txt"; }
+std::wstring LogW() { return DirW() + L"\\fetch-log.txt"; }
 
 bool ReadText(const std::wstring& path, std::string& out) {
   HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
@@ -92,6 +97,19 @@ void Apply(const std::string& body, uint64_t fetchedAt, bool fromCache) {
   }
 }
 
+// One line per attempt, kept on disk: when the list will not load on a machine
+// we cannot see, this file is the evidence.
+void LogLine(const std::string& line) {
+  const std::wstring path = LogW();
+  HANDLE h = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return;
+  const std::string stamped = std::to_string((unsigned long long)time(nullptr)) + " " + line + "\n";
+  DWORD wrote = 0;
+  WriteFile(h, stamped.data(), (DWORD)stamped.size(), &wrote, nullptr);
+  CloseHandle(h);
+}
+
 void Load() {
   {
     std::lock_guard<std::mutex> lk(g_m);
@@ -103,6 +121,11 @@ void Load() {
     g_sel.clear();
     for (char c : sel)
       if (isalnum((unsigned char)c)) g_sel.push_back((char)toupper((unsigned char)c));
+  }
+  std::string host;
+  if (ReadText(HostW(), host)) {
+    std::lock_guard<std::mutex> lk(g_m);
+    g_host = host;
   }
   std::string text;
   if (!ReadText(CacheW(), text)) return;
@@ -141,16 +164,49 @@ bool RefreshNow() {
   Load();
   std::string body;
   std::vector<vpngate::Relay> list;
-  if (vpngate::Fetch(body) && vpngate::Parse(body, list)) {
+  std::string prefer;
+  {
+    std::lock_guard<std::mutex> lk(g_m);
+    prefer = g_host;
+  }
+  vpngate::FetchInfo info;
+  const bool got = vpngate::Fetch(body, info, prefer);
+  std::string why;
+  if (!got) {
+    why = info.summary.empty() ? "the list could not be fetched" : info.summary;
+  } else if (!vpngate::Parse(body, list)) {
+    why = "the answer from " + info.url + " was not a relay list (" +
+          std::to_string(body.size()) + " bytes)";
+  } else {
     const uint64_t now = (uint64_t)time(nullptr);
     WriteCache(body, now);
     Apply(body, now, false);
+    {
+      std::lock_guard<std::mutex> lk(g_m);
+      g_host = info.url;
+      g_lastError.clear();
+      g_lastTryUnix = now;
+    }
+    WriteText(HostW(), info.url);
+    LogLine("ok " + info.url + " bytes=" + std::to_string(body.size()) +
+            (info.plainHttp ? " plain-http" : ""));
     return true;
   }
   // The API is undocumented and will eventually answer with an error page or
-  // nothing: keep the last good list, and say that it is old.
-  std::lock_guard<std::mutex> lk(g_m);
-  if (g_snap.have) g_snap.stale = true;
+  // nothing: keep the last good list, say that it is old, and say why this try
+  // failed instead of leaving him with "not loaded yet".
+  {
+    std::lock_guard<std::mutex> lk(g_m);
+    if (g_snap.have) g_snap.stale = true;
+    g_lastError = why;
+    g_lastTryUnix = (uint64_t)time(nullptr);
+  }
+  LogLine("fail " + why);
+  for (const auto& a : info.attempts)
+    LogLine("  try " + a.url + (a.proxy ? " proxy" : " direct") +
+            " status=" + std::to_string(a.status) + " err=" + std::to_string(a.error) +
+            " bytes=" + std::to_string(a.bytes) + " ms=" + std::to_string(a.ms) +
+            (a.why.empty() ? "" : " " + a.why));
   return false;
 }
 
@@ -208,6 +264,24 @@ bool MissingRelay() {
   for (const auto& c : s.countries)
     if (c.code == code) return false;
   return true;
+}
+
+std::string LastHost() {
+  Load();
+  std::lock_guard<std::mutex> lk(g_m);
+  return g_host;
+}
+
+std::string LastError() {
+  Load();
+  std::lock_guard<std::mutex> lk(g_m);
+  return g_lastError;
+}
+
+uint64_t LastTryUnix() {
+  Load();
+  std::lock_guard<std::mutex> lk(g_m);
+  return g_lastTryUnix;
 }
 
 int TotalRelays() {

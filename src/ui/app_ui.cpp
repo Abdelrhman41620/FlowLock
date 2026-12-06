@@ -1291,6 +1291,31 @@ void UiRuntime::drawVpn() {
     ImGui::PopStyleColor();
   }
 
+  // When the list is not there, or is old, the tab says what happened and gives
+  // him the one thing he can do about it. A fetch that fails silently is what
+  // made the first report impossible to act on.
+  const std::string fetchWhy = relays::LastError();
+  const std::string fetchHost = relays::LastHost();
+  if (!rs.have || rs.stale) {
+    ImGui::Dummy(ImVec2(0, 6));
+    if (!fetchWhy.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+      char why[512];
+      snprintf(why, sizeof why, "%s %s", Tr("vpn_why", lang), fetchWhy.c_str());
+      ImGui::TextWrapped("%s", why);
+      ImGui::PopStyleColor();
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8 * scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(16 * scale_, 7 * scale_));
+    if (ImGui::Button(Lbl("vpn_retry", lang, "vpnretry").c_str())) relays::RefreshAsync();
+    ImGui::PopStyleVar(2);
+  } else if (fetchHost.rfind("http://", 0) == 0) {
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextWrapped("%s", Tr("vpn_mirror", lang));
+    ImGui::PopStyleColor();
+  }
+
   ImGui::Dummy(ImVec2(0, 10));
 
   // In a CI preview the demo state stands in for a configured provider, so the

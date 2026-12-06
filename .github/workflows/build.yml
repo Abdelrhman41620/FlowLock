@@ -346,6 +346,14 @@ jobs:
             $sstpTries++
           }
           Write-Host "PROBE done"
+      - name: VPNGate host probe (every address the app will try)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-hosts-test" -PassThru -Wait
+          Write-Host "TEST vpn-hosts exit=$($p.ExitCode) (0 = every listed address answered with the CSV)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-hosts.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST vpn-host $_" }
+
       - name: VPN connect test (real relay, watchdog, repair)
         shell: pwsh
         timeout-minutes: 14
@@ -773,7 +781,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/release/downloads | Out-Null
           $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
           if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
-          $version = "1.3.1"
+          $version = "1.3.2"
           # Spark rejects .exe uploads, so the file ships as .bin. The .exe name is
           # what the page offers; the publisher's 302 plus Content-Disposition names it.
           $bin = "FlowLock-$version-setup.bin"
@@ -806,8 +814,8 @@ jobs:
 
           Changed on the page: version, size and SHA-256 now come from the real installer; the download button points at
           /downloads/$bin and offers the name $exeName; the what's-new section describes $version; the install step names the
-          new file; the rollback links are 1.3.0 at /downloads/FlowLock-1.3.0-setup.bin and 1.2.0 at
-          /downloads/FlowLock-Setup-1.2.0-8ba3214b.bin.
+          new file; the rollback links are 1.3.1 at /downloads/FlowLock-1.3.1-setup.bin, 1.3.0 at
+          /downloads/FlowLock-1.3.0-setup.bin and 1.2.0 at /downloads/FlowLock-Setup-1.2.0-8ba3214b.bin.
 
           The .exe name is the publisher's job: its 302 from the .exe URL to the .bin with Content-Disposition is the POOF
           pattern, so no headers are shipped here. The button also carries download="$exeName".
