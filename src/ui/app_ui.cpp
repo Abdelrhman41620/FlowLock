@@ -5,7 +5,6 @@
 #include <winreg.h>
 #include <algorithm>
 #include <vector>
-#include <fstream>
 #include <filesystem>
 #include <string>
 #include <cfloat>
@@ -883,7 +882,8 @@ void UiRuntime::draw() {
   // on top of it and the empty half of the sheet read as a hole in the layout.
   // The page background belongs here, not a surface.
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-  ImGui::BeginChild("##content", ImVec2(contentW, bandH), ImGuiChildFlags_None);
+  ImGui::BeginChild("##content", ImVec2(contentW, bandH),
+                    rtl ? ImGuiChildFlags_AlwaysUseWindowPadding : ImGuiChildFlags_None);
   ImGui::PopStyleVar(3);
   switch (tab_) {
     case 0: drawApps(); break;
