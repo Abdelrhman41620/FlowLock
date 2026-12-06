@@ -1057,8 +1057,6 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
-          $env:FLOWLOCK_UIDEBUG = "1"
-          Remove-Item (Join-Path $dir "uidebug.txt") -Force -ErrorAction SilentlyContinue
           # Real decisions, so the tables are shot with something in them: one
           # blocked app and one limited app, then long enough for the engine's
           # 30 s flush to put them on disk.
@@ -1095,7 +1093,33 @@ jobs:
             Start-Sleep -Seconds 1
           }
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
-          Get-Content (Join-Path $dir "uidebug.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "UIDEBUG $_" }
+          # Every tab fits the window the shots run at, so a bar there would be
+          # wrong. Shrink the window until History cannot fit and shoot it again:
+          # the page must then show exactly one bar, on its reading side - left
+          # in Arabic, right in English - and the log rows must still be
+          # reachable by scrolling.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class FLMove {
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool repaint);
+          }
+          "@
+          foreach ($t in @(@("history-short",10,0,0),@("history-short-ar",10,0,1))) {
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3])" -PassThru
+            Start-Sleep -Seconds 6
+            $p.Refresh()
+            [FLMove]::MoveWindow($p.MainWindowHandle, 20, 20, 900, 380, $true) | Out-Null
+            Start-Sleep -Seconds 4
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("dist/shots/$($t[0]).png")
+            Write-Host "SMOKE $($t[0]) alive=$(-not $p.HasExited)"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
       - name: Service test (install, start, answer the window over the pipe, stop, internet survives)
         shell: pwsh
         timeout-minutes: 6
