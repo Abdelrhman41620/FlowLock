@@ -1,4 +1,5 @@
 #include "core/engine.h"
+#include "core/tunnelmask.h"
 #include "core/light.h"
 #include "util.h"
 #include <windows.h>
@@ -693,6 +694,7 @@ void Engine::countPacket(char* data, unsigned len, void* vaddr) {
   } else {
     return;
   }
+  if (ip && tunnelmask::IsOuter(WinDivertHelperNtohl(ip->SrcAddr), WinDivertHelperNtohl(ip->DstAddr))) return;
   bool outbound = addr->Outbound != 0;
   uint16_t lport = outbound ? src : dst;
   uint16_t rport = outbound ? dst : src;
@@ -720,6 +722,11 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
     src = WinDivertHelperNtohs(udp->SrcPort);
     dst = WinDivertHelperNtohs(udp->DstPort);
   } else {
+    sendPacket(data, len, addr);
+    return;
+  }
+  if (ip && tunnelmask::IsOuter(WinDivertHelperNtohl(ip->SrcAddr), WinDivertHelperNtohl(ip->DstAddr))) {
+    // The tunnel's own encrypted copy: not an app's traffic, never counted or shaped.
     sendPacket(data, len, addr);
     return;
   }
