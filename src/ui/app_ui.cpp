@@ -745,6 +745,11 @@ void UiRuntime::draw() {
   ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(1, 1, 1, 0.10f));
   ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(1, 1, 1, 0.18f));
   ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(1, 1, 1, 0.24f));
+  // The content child inherited the theme's card colour as its background,
+  // which put a full-height sheet behind every tab; on Apps the two panes sat
+  // on top of it and the empty half of the sheet read as a hole in the layout.
+  // The page background belongs here, not a surface.
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   ImGui::BeginChild("##content", ImVec2(contentW, bandH), ImGuiChildFlags_None);
   ImGui::PopStyleVar(3);
   switch (tab_) {
@@ -764,6 +769,7 @@ void UiRuntime::draw() {
   ImGui::Dummy(ImVec2(0, 16 * scale_));
   ImGui::EndChild();
   ImGui::PopStyleColor(4);
+  ImGui::PopStyleColor(1);
   if (rtl) {
     ImGui::SameLine(0, gap);
     drawRail(railW, bandH);
