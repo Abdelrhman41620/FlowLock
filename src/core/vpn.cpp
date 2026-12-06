@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "core/netguard.h"
 #include "core/relays.h"
@@ -51,8 +52,24 @@ void ConnectWorker(std::string code) {
     g_busy = false;
     return;
   }
+  // Not every published relay answers every transport, so up to three are tried
+  // in the country before the tab reports a failure.
+  std::vector<vpngate::Relay> tries{relay};
+  for (const auto& r : relays::Relays()) {
+    if (tries.size() >= 3) break;
+    if (r.countryCode != code || r.ip == relay.ip) continue;
+    tries.push_back(r);
+  }
   std::string errKey;
-  if (!tunnel::Up(relay, errKey)) {
+  bool up = false;
+  for (const auto& r : tries) {
+    if (g_cancel) break;
+    if (tunnel::Up(r, errKey)) {
+      up = true;
+      break;
+    }
+  }
+  if (!up) {
     tunnel::Down();
     std::string note;
     netguard::Repair(g_snap, note);

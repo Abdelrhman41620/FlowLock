@@ -103,8 +103,16 @@ bool Up(const vpngate::Relay& relay, std::string& errKey) {
     errKey = "vpn_e_install";
     return false;
   }
-  const std::wstring cmd = L"rasdial.exe \"" + std::wstring(kEntry) + L"\" vpn vpn";
-  const int code = Run(cmd, 45000);
+  // The dial's own words are the only honest explanation of a failure, so they
+  // are captured and kept with the setup output.
+  wchar_t tmp2[MAX_PATH] = {0};
+  GetTempPathW(MAX_PATH, tmp2);
+  const std::wstring dialLog = std::wstring(tmp2) + L"flowlock-vpn-dial.txt";
+  DeleteFileW(dialLog.c_str());
+  const std::wstring cmd = L"cmd.exe /c rasdial.exe \"" + std::wstring(kEntry) +
+                           L"\" vpn vpn > \"" + dialLog + L"\" 2>&1";
+  const int code = Run(cmd, 60000);
+  g_detail += " | dial exit=" + std::to_string(code) + " " + ReadFileText(dialLog);
   if (code != 0) {
     // 691 is a rejected credential, 868 an unreachable server, 720 no PPP.
     errKey = (code == 691) ? "vpn_e_auth" : "vpn_e_tunnel";
