@@ -907,7 +907,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/release/downloads | Out-Null
           $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
           if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
-          $version = "1.4.1"
+          $version = "1.4.2"
           # Spark rejects .exe uploads, so the file ships as .bin. The .exe name is
           # what the page offers; the publisher's 302 plus Content-Disposition names it.
           $bin = "FlowLock-$version-setup.bin"

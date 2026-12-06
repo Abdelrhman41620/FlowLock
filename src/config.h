@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#define FLOWLOCK_VERSION "1.4.1"
+#define FLOWLOCK_VERSION "1.4.2"
 #if __has_include("flowlock_build.h")
 #include "flowlock_build.h"
 #endif

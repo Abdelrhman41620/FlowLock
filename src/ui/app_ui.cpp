@@ -1033,7 +1033,8 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     const float bigH = ImGui::GetItemRectSize().y;
     ImGui::PopFont();
     const float smallH = ImGui::GetTextLineHeight();
-    ImGui::SameLine(0, 5 * scale_);
+    // 5px put "ms" against the digits; the scale's smallest step is 8.
+    ImGui::SameLine(0, 8 * scale_);
     // The unit sits on the number's baseline, not on its cap line. Moving the
     // cursor down inside the same line keeps it on that line; setting a screen
     // position above the line start made ImGui wrap it to the next one.
@@ -1072,7 +1073,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     // edge and grows leftwards, and SameLine only ever grows rightwards, which
     // pushed the second and third figure off the card.
     float lw[3], vw[3];
-    const float gapV = 5 * scale_, gapI = 20 * scale_;
+    const float gapV = 8 * scale_, gapI = 20 * scale_;
     float total = 0;
     for (int i = 0; i < 3; i++) {
       lw[i] = ImGui::CalcTextSize(kvs[i].label).x;
@@ -1844,13 +1845,13 @@ void UiRuntime::drawDoctor() {
       dl->AddCircle(ImVec2(x[i], cy), r, ImGui::ColorConvertFloat4ToU32(col(nodeSt[i])), 0, 3.5f * scale_);
       const char* nm = Tr(nameKeys[i], lang);
       float w = ImGui::CalcTextSize(nm).x;
-      dl->AddText(ImVec2(x[i] - w / 2, cy + r + 6 * scale_), ImGui::ColorConvertFloat4ToU32(t.text), nm);
+      dl->AddText(ImVec2(x[i] - w / 2, cy + r + 8 * scale_), ImGui::ColorConvertFloat4ToU32(t.text), nm);
     }
     const char* linkName = Tr(in.wifi ? "doc_n_wifi" : "doc_n_cable", lang);
     float lw = ImGui::CalcTextSize(linkName).x;
     float mx = (x[0] + x[1]) / 2;
     dl->AddText(ImVec2(mx - lw / 2, cy - r - 18 * scale_), ImGui::ColorConvertFloat4ToU32(t.dim), hasData ? linkName : "");
-    float ay = cy + r + 6 * scale_ + ImGui::GetTextLineHeight() + 4 * scale_;
+    float ay = cy + r + 8 * scale_ + ImGui::GetTextLineHeight() + 4 * scale_;
     if (capA[0]) {
       float w = ImGui::CalcTextSize(capA).x;
       dl->AddText(ImVec2(mx - w / 2, cy - r - 2 * scale_ - 0), ImGui::ColorConvertFloat4ToU32(col(segA)), "");

@@ -52,6 +52,9 @@ void ApplyTheme(int idx, float scale) {
   s.WindowPadding = ImVec2(18, 16);
   s.FramePadding = ImVec2(12, 8);
   s.ItemSpacing = ImVec2(12, 10);
+  // ImGui's default 4px put the tick box and the radio ring right against
+  // their labels; 8px matches the rest of the scale.
+  s.ItemInnerSpacing = ImVec2(8, 4);
   s.CellPadding = ImVec2(10, 9);
   s.ScrollbarSize = 12;
   // 1px borders: flat surfaces without strokes read as one floating panel.
