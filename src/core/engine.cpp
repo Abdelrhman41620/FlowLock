@@ -264,6 +264,7 @@ void Engine::stop() {
     if (t.joinable()) t.join();
   threads_.clear();
   if (measureThread_.joinable()) measureThread_.join();
+  if (was) saveQuotaUsage();
   if (netThread_.joinable()) netThread_.join();
   if (sniffThread_.joinable()) sniffThread_.join();
   // The light-mode thread removes its own firewall rules and QoS policies before
@@ -748,6 +749,23 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
   auto p = getProc(pid);
   if (p->blocked) return;  // dropped
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
+  {
+    // Quota budget on the packet path: past the room the quota left, the packet
+    // is dropped, so a fast line cannot run far over between two ticks. The
+    // game and the allowed apps never reach this code (they bypass the intercept).
+    bool over = false;
+    for (int b = 0; b < 3; b++) {
+      if (b == 1 && outbound) continue;
+      if (b == 2 && !outbound) continue;
+      int64_t room = p->qb[b].room.load(std::memory_order_relaxed);
+      if (room >= 0 && p->qb[b].spent.fetch_add(len, std::memory_order_relaxed) + len > (uint64_t)room) over = true;
+      int64_t mroom = mqb_[b].room.load(std::memory_order_relaxed);
+      if (mroom >= 0 && !p->neverNarrow.load(std::memory_order_relaxed) &&
+          mqb_[b].spent.fetch_add(len, std::memory_order_relaxed) + len > (uint64_t)mroom)
+        over = true;
+    }
+    if (over) return;
+  }
   uint64_t rate = (outbound ? p->limUp : p->limDown).load(std::memory_order_relaxed);
   if (rate == 0) {
     sendPacket(data, len, addr);
@@ -888,6 +906,18 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
       throttled = true;
     }
   }
+  // A reached quota. Never applies to the game, the allowed apps, FlowLock
+  // itself or anything protected, so a machine-wide quota cannot take the
+  // whole machine offline.
+  if (!protectedProc && !game && !allowlisted) {
+    if (p.quotaBlock.load(std::memory_order_relaxed)) blocked = true;
+    uint64_t qt = p.quotaThrottle.load(std::memory_order_relaxed);
+    if (qt > 0 && !blocked) {
+      down = minNZ(down, qt);
+      up = minNZ(up, qt);
+      throttled = true;
+    }
+  }
   if (pol.prioOn && !blocked && !protectedProc && !game && !allowlisted) {
     uint64_t pd = p.prioDown.load(std::memory_order_relaxed), pu = p.prioUp.load(std::memory_order_relaxed);
     if (pd > 0) { down = minNZ(down, pd); throttled = true; }
@@ -897,6 +927,94 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   p.limDown = down;
   p.limUp = up;
   p.blocked = blocked;
+}
+
+std::vector<quota::Status> Engine::quotaStatus() {
+  std::lock_guard<std::mutex> lk(quotaMu_);
+  return quota_.status();
+}
+
+std::vector<quota::Event> Engine::takeQuotaEvents() {
+  std::lock_guard<std::mutex> lk(quotaMu_);
+  std::vector<quota::Event> out;
+  out.swap(quotaEvents_);
+  return out;
+}
+
+void Engine::resetQuota(const std::string& id) {
+  std::lock_guard<std::mutex> lk(quotaMu_);
+  quota_.reset(id);
+}
+
+void Engine::saveQuotaUsage() {
+  std::string text;
+  {
+    std::lock_guard<std::mutex> lk(quotaMu_);
+    text = quota_.save();
+  }
+  std::error_code ec;
+  auto path = FlowLockDataDir() / L"quota-usage.txt";
+  auto tmp = FlowLockDataDir() / L"quota-usage.tmp";
+  {
+    std::ofstream f(tmp, std::ios::trunc);
+    if (!f) return;
+    f << text;
+  }
+  std::filesystem::rename(tmp, path, ec);
+}
+
+// Once per control tick: configure the tracker from the settings, roll periods,
+// raise events, and tell each process whether a reached quota covers it.
+void Engine::updateQuotas(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol, bool pingActive,
+                          double) {
+  std::vector<quota::Def> defs;
+  {
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    defs = cfg_.quotas;
+  }
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  quota::LocalTime lt;
+  lt.year = st.wYear; lt.month = st.wMonth; lt.day = st.wDay; lt.hour = st.wHour; lt.minute = st.wMinute;
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lk(quotaMu_);
+    if (!quotaLoaded_) {
+      quotaLoaded_ = true;
+      std::ifstream f(FlowLockDataDir() / L"quota-usage.txt");
+      if (f) {
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        quota_.load(text);
+      }
+    }
+    quota_.configure(defs);
+    for (auto& e : quota_.tick(lt)) quotaEvents_.push_back(e);
+    for (int b = 0; b < 3; b++) {
+      mqb_[b].room = quota_.blockRoom("*", b);
+      mqb_[b].spent = 0;
+    }
+    if (quotaEvents_.size() > 64) quotaEvents_.erase(quotaEvents_.begin(), quotaEvents_.end() - 64);
+    for (auto& p : list) {
+      for (int bi = 0; bi < 3; bi++) {
+        p->qb[bi].room = p->name == "unknown" ? -1 : quota_.blockRoom(p->name, bi);
+        p->qb[bi].spent = 0;
+      }
+      bool b = quota_.blocked(p->name);
+      uint64_t t = quota_.throttleBps(p->name);
+      if (p->quotaBlock.load() != b || p->quotaThrottle.load() != t) {
+        p->quotaBlock = b;
+        p->quotaThrottle = t;
+        changed = true;
+      }
+    }
+  }
+  if (changed)
+    for (auto& p : list) applyPolicy(*p, pol, pingActive);
+  auto now = Clock::now();
+  if (std::chrono::duration<double>(now - lastQuotaSave_).count() > 30.0) {
+    lastQuotaSave_ = now;
+    if (!defs.empty()) saveQuotaUsage();
+  }
 }
 
 int Engine::prioLevelOf(const std::string& exe) {
@@ -1165,9 +1283,17 @@ void Engine::controlLoop() {
       for (auto& kv : procs_) list.push_back(kv.second);
     }
     double td = 0, tu = 0;
+    uint64_t qDown = 0, qUp = 0;
+    std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>> qDeltas;
     for (auto& p : list) {
       applyPolicy(*p, *pol, pingActive);
       uint64_t u = p->up, d = p->down;
+      if (u > p->prevUp || d > p->prevDown) {
+        uint64_t du = u - p->prevUp, dd = d - p->prevDown;
+        qDeltas.push_back({p->name, {dd, du}});
+        qDown += dd;
+        qUp += du;
+      }
       double ub = (double)(u - p->prevUp) / dt, db = (double)(d - p->prevDown) / dt;
       p->prevUp = u;
       p->prevDown = d;
@@ -1179,6 +1305,12 @@ void Engine::controlLoop() {
     }
     totDown_ = td;
     totUp_ = tu;
+    {
+      std::lock_guard<std::mutex> ql(quotaMu_);
+      for (auto& q : qDeltas) quota_.add(q.first, q.second.first, q.second.second);
+      quota_.addMachine(qDown, qUp);
+    }
+    updateQuotas(list, *pol, pingActive, dt);
     updatePriorities(list, *pol, pingActive);
     // What the guard needs to know: was anything of ours sending while it was
     // slowing apps? If nothing was, slowing apps cannot be the fix.

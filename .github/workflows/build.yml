@@ -67,6 +67,14 @@ jobs:
           foreach ($k in @("router","cloudflare","google")) { $x = $j.$k; Write-Host "TEST doctor $k addr=$($x.addr) sent=$($x.sent) lost=$($x.lost) avg=$($x.avgMs)" }
           $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
           Write-Host "TEST doctor driver-service-present-after-run = $($null -ne $drv)"
+      - name: Quota logic self-test (fake clock, resets, actions, persistence)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--quota-selftest" -PassThru -Wait
+          Write-Host "TEST quota-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\quota-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST quota $_" }
+          if ($p.ExitCode -ne 0) { throw "quota self-test failed" }
       - name: Priority scheduler self-test (synthetic traffic, no driver)
         shell: pwsh
         timeout-minutes: 2
@@ -963,6 +971,37 @@ jobs:
           $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: Quota test (real traffic: an app is blocked once it passes its quota)
+        shell: pwsh
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
+          Remove-Item (Join-Path $dir "quota-usage.txt") -Force -ErrorAction SilentlyContinue
+          $q = Join-Path $env:TEMP "fl-quota.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $q -Force
+          $url = "https://speed.cloudflare.com/__down?bytes=200000000"
+          '{"quotas":[{"id":"q1","app":"fl-quota.exe","limitMB":5,"dir":0,"period":2,"resetDay":1,"resetHour":0,"action":2,"throttleKB":64,"enabled":true}]}' | Set-Content (Join-Path $dir "config.json")
+          $app = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 7
+          $out = Join-Path $env:TEMP "quota-1.txt"
+          $c = Start-Process $q -ArgumentList "-s","-o","NUL","--max-time","20","-w","%{size_download}",$url -PassThru -Wait -RedirectStandardOutput $out
+          $first = [double](Get-Content $out -Raw)
+          Write-Host "TEST quota first download (limit 5 MB, action block): $([math]::Round($first/1MB,1)) MB moved before it was cut"
+          Start-Sleep -Seconds 3
+          $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+          Write-Host "TEST quota status: $(($st.quotas | ForEach-Object { "$($_.id) used=$($_.usedMB)MB limit=$($_.limitMB)MB reached=$($_.reached)" }) -join '; ')"
+          $out2 = Join-Path $env:TEMP "quota-2.txt"
+          $c2 = Start-Process $q -ArgumentList "-s","-o","NUL","--max-time","10","-w","%{size_download}",$url -PassThru -Wait -RedirectStandardOutput $out2
+          $second = [double](Get-Content $out2 -Raw)
+          Write-Host "TEST quota second download after the limit: $([math]::Round($second/1MB,2)) MB"
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $saved = Get-Content (Join-Path $dir "quota-usage.txt") -ErrorAction SilentlyContinue
+          Write-Host "TEST quota usage file after stop: $saved"
+          Write-Host "TEST quota RESULT cut-near-limit=$($first -gt 4MB -and $first -lt 40MB) second-blocked=$($second -lt 0.5MB) saved=$([bool]$saved)"
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "quota-usage.txt") -Force -ErrorAction SilentlyContinue
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
         continue-on-error: true
