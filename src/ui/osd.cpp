@@ -1,6 +1,7 @@
 #include "ui/osd.h"
 #include <cstdio>
 #include <string>
+#include "ui/i18n.h"
 #include "ui/theme.h"
 #include "util.h"
 
@@ -55,10 +56,12 @@ void OsdShutdown() {
 void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
   bool on;
   int theme;
+  int lang;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     on = cfg.osd;
     theme = cfg.theme;
+    lang = cfg.lang;
   }
   if (!on) { OsdShutdown(); return; }
   const int W = 330, H = 38;
@@ -85,10 +88,13 @@ void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
   g_fg = C(t.text);
   wchar_t buf[160];
   double ping = eng.pingMs();
+  std::wstring down = Widen(Tr("down", lang)), up = Widen(Tr("up", lang));
   if (ping > 0)
-    swprintf(buf, 160, L"Down %ls   Up %ls   %.0f ms", Fmt(eng.totalDownBps()).c_str(), Fmt(eng.totalUpBps()).c_str(), ping);
+    swprintf(buf, 160, L"%ls %ls   %ls %ls   %.0f ms", down.c_str(), Fmt(eng.totalDownBps()).c_str(),
+             up.c_str(), Fmt(eng.totalUpBps()).c_str(), ping);
   else
-    swprintf(buf, 160, L"Down %ls   Up %ls", Fmt(eng.totalDownBps()).c_str(), Fmt(eng.totalUpBps()).c_str());
+    swprintf(buf, 160, L"%ls %ls   %ls %ls", down.c_str(), Fmt(eng.totalDownBps()).c_str(), up.c_str(),
+             Fmt(eng.totalUpBps()).c_str());
   g_text = buf;
   InvalidateRect(g_osd, nullptr, FALSE);
 }
