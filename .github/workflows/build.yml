@@ -67,6 +67,22 @@ jobs:
           foreach ($k in @("router","cloudflare","google")) { $x = $j.$k; Write-Host "TEST doctor $k addr=$($x.addr) sent=$($x.sent) lost=$($x.lost) avg=$($x.avgMs)" }
           $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
           Write-Host "TEST doctor driver-service-present-after-run = $($null -ne $drv)"
+      - name: Priority scheduler self-test (synthetic traffic, no driver)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--prio-selftest" -PassThru -Wait
+          Write-Host "TEST prio-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\prio-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST prio $_" }
+          if ($p.ExitCode -ne 0) { throw "priority self-test failed" }
+      - name: Line measurement (real HTTPS run against the speed endpoints)
+        shell: pwsh
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--linemeasure-test" -PassThru -Wait
+          Write-Host "TEST linemeasure exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\linemeasure-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST linemeasure $_" }
       - name: Tunnel mask self-test (relay packets are not an app's traffic)
         shell: pwsh
         timeout-minutes: 2
@@ -905,6 +921,47 @@ jobs:
           Start-Sleep -Seconds 6
           $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\c.bin -TimeoutSec 15; Write-Host "TEST block: download SUCCEEDED (bad)" } catch { Write-Host "TEST block: download failed as expected after $(((Get-Date)-$t0).TotalSeconds)s" }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: Priority test (real traffic through WinDivert, a Low app yields to a Critical one)
+        shell: pwsh
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
+          $hi = Join-Path $env:TEMP "fl-high.exe"; $lo = Join-Path $env:TEMP "fl-low.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $hi -Force
+          Copy-Item "$env:WINDIR\System32\curl.exe" $lo -Force
+          $url = "https://speed.cloudflare.com/__down?bytes=200000000"
+          # The line is set by hand to 3000 KB/s so the expected cap is the same on any runner.
+          '{"prioOn":true,"lineDownKB":3000,"lineUpKB":3000,"prio":{"fl-high.exe":0,"fl-low.exe":3}}' | Set-Content (Join-Path $dir "config.json")
+          $app = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 7
+          function Run-Low($label) {
+            $out = Join-Path $env:TEMP "prio-low-$label.txt"
+            $q = Start-Process $lo -ArgumentList "-s","-o","NUL","--max-time","9","-w","%{size_download}",$url -PassThru -RedirectStandardOutput $out
+            Start-Sleep -Seconds 5
+            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+            if ($st) { Write-Host "TEST prio $label status clamping=$($st.prioClamping) line=$($st.lineDownKBs)KB/s apps=$(($st.apps | ForEach-Object { "$($_.name):lvl$($_.level):down$([int]($_.downBps/1024)):thr$($_.throttled)" }) -join ' ')" }
+            $q.WaitForExit()
+            $bytes = [double](Get-Content $out -Raw)
+            return [math]::Round($bytes / 9 / 1024, 0)
+          }
+          $a = Run-Low "high-idle"
+          Write-Host "TEST prio low app, nothing above it sending: $a KB/s"
+          $h = Start-Process $hi -ArgumentList "-s","-o","NUL","--max-time","30","--limit-rate","1M",$url -PassThru
+          Start-Sleep -Seconds 6
+          $b = Run-Low "high-sending"
+          Write-Host "TEST prio low app, Critical app sending ~1 MB/s: $b KB/s (line 3000 KB/s, expected near 0.92*3000-1024 = 1736)"
+          Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 6
+          $c = Run-Low "released"
+          Write-Host "TEST prio low app after the Critical app stopped: $c KB/s"
+          $okB = ($b -gt 800) -and ($b -lt 2600)
+          $okA = $a -gt $b * 1.5
+          $okC = $c -gt $b * 1.5
+          Write-Host "TEST prio RESULT yields-while-critical-sends=$okB unlimited-when-alone=$okA released-after-stop=$okC"
+          $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
