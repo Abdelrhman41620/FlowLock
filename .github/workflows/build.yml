@@ -346,6 +346,16 @@ jobs:
             $sstpTries++
           }
           Write-Host "PROBE done"
+      - name: VPN connect test (real relay, watchdog, repair)
+        shell: pwsh
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP" -PassThru -Wait
+          Write-Host "TEST vpn-connect exit=$($p.ExitCode) (0 = connected through a relay, watchdog caught a hangup, internet back)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-connect.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST vpn-connect $_" }
+          # Leave nothing behind on the runner.
+          Start-Process rasdial.exe -ArgumentList '"FlowLock VPN"','/disconnect' -Wait -NoNewWindow -ErrorAction SilentlyContinue
       - name: Wizard tour (screenshot the setup pages)
         shell: pwsh
         timeout-minutes: 4

@@ -14,6 +14,8 @@
 #include "core/vpn.h"
 #include "core/relays.h"
 #include "core/vpngate.h"
+#include "core/netguard.h"
+#include "core/tunnel.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/voicefix.h"
@@ -330,6 +332,73 @@ static int SelfTestVoiceFix() {
   return fails ? 1 : 0;
 }
 
+// --vpn-connect-test=<CC>: the whole path on a real machine, in order. Loads
+// the live list, connects through the chosen country, proves traffic leaves from
+// the relay, then hangs the tunnel up behind the app's back and checks that the
+// watchdog notices and the normal connection comes back. Stops the tunnel and
+// checks the internet again. Leaves no VPN entry connected.
+static int SelfTestVpnConnect(std::string code) {
+  std::ofstream f(DataDir() / L"vpn-connect.txt", std::ios::trunc);
+  int fails = 0;
+  auto check = [&](const char* name, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
+    f.flush();
+  };
+  if (code.empty()) code = "JP";
+  const std::string before = netguard::PublicIp();
+  check("internet-before", !before.empty(), before.empty() ? "no internet at start" : before);
+  relays::RefreshNow();
+  const relays::Snapshot list = relays::Current();
+  f << "INFO list relays=" << list.relays << " countries=" << list.countries.size()
+    << " stale=" << (list.stale ? "true" : "false") << "\n";
+  check("list", list.have && !list.countries.empty(), "live list loaded");
+  relays::Select(code);
+  check("configured", vpn::Configured(), std::string(vpn::ProblemKey()));
+  const bool started = vpn::Start(code);
+  check("start", started, started ? "Start accepted" : "Start refused");
+  for (int i = 0; i < 90; i++) {
+    const vpn::State st = vpn::GetState();
+    if (st == vpn::State::Connected || st == vpn::State::Error) break;
+    Sleep(1000);
+  }
+  const vpn::State connected = vpn::GetState();
+  const std::string during = netguard::PublicIp();
+  f << "INFO connected state=" << (int)connected << " public-before=" << before
+    << " public-during=" << during << " error=" << vpn::ErrorKey() << "\n";
+  check("connected", connected == vpn::State::Connected, std::string(vpn::ErrorKey()));
+  check("leaves-from-relay", !during.empty() && during != before,
+        during.empty() ? "no HTTPS through the tunnel" : during);
+  if (connected == vpn::State::Connected) {
+    // Hang up behind the app's back: this is the "tunnel died unasked" case, and
+    // the watchdog plus the repair path have to survive it.
+    tunnel::Down();
+    for (int i = 0; i < 20; i++) {
+      if (vpn::GetState() == vpn::State::Error) break;
+      Sleep(1000);
+    }
+    const vpn::State dropped = vpn::GetState();
+    const std::string afterDrop = netguard::PublicIp();
+    f << "INFO dropped state=" << (int)dropped << " error=" << vpn::ErrorKey()
+      << " public-after=" << afterDrop << "\n";
+    check("drop-detected", dropped == vpn::State::Error &&
+                               std::string(vpn::ErrorKey()) == "vpn_e_dropped",
+          std::string(vpn::ErrorKey()));
+    check("internet-after-drop", !afterDrop.empty(), afterDrop.empty() ? "no internet" : afterDrop);
+  }
+  vpn::Stop();
+  for (int i = 0; i < 30; i++) {
+    const vpn::State st = vpn::GetState();
+    if (st == vpn::State::Ready || st == vpn::State::Error) break;
+    Sleep(1000);
+  }
+  const std::string after = netguard::PublicIp();
+  f << "INFO final state=" << (int)vpn::GetState() << " public-after=" << after << "\n";
+  check("internet-after-stop", !after.empty(), after.empty() ? "no internet after stop" : after);
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
 // --vpn-selftest: proves the VPN tab's rules without connecting anything. The
 // published list format parses (and a broken response is refused), countries and
 // counts come out right, the best relay is chosen from the config itself, a
@@ -422,6 +491,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
     if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
     if (c0.find(L"--vpn-selftest") != std::wstring::npos) return SelfTestVpn();
+    {
+      const size_t at = c0.find(L"--vpn-connect-test");
+      if (at != std::wstring::npos) {
+        std::wstring cc;
+        if (at + 18 < c0.size() && c0[at + 18] == L'=') cc = c0.substr(at + 19);
+        return SelfTestVpnConnect(Narrow(cc));
+      }
+    }
     if (c0.find(L"--purge-rules") != std::wstring::npos) {
       LightRules lr;
       std::string e;
