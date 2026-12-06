@@ -2156,7 +2156,6 @@ void UiRuntime::drawLimits() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
-  ImGui::BeginChild("##limscroll", ImVec2(0, 0));
   const float cardW = ImGui::GetContentRegionAvail().x;
 
   // Three pills: three surfaces on one page would squeeze each of them into a
@@ -2176,13 +2175,16 @@ void UiRuntime::drawLimits() {
 
   if (limitsPill_ == 0) {
     CardBeginAuto("##prio", cardW, t, scale_);
-    char meta[96];
-    std::snprintf(meta, sizeof meta, "%.0f / %.0f KB/s", eng->lineDownBps() / 1024.0, eng->lineUpBps() / 1024.0);
-    CardTitle(Tr("lim_prio", lang), meta, t, scale_);
+    CardTitle(Tr("lim_prio", lang), nullptr, t, scale_);
     if (ImGui::Button(Tr("lim_measure", lang))) eng->measureLineNow();
     ImGui::SameLine(0, 10 * scale_);
+    // The capacity belongs to the caption, not floating at the far edge: the
+    // sentence has to carry its own number or it reads as a stray phrase.
+    char line[128];
+    std::snprintf(line, sizeof line, "%s: %.0f / %.0f KB/s", Tr("lim_line", lang), eng->lineDownBps() / 1024.0,
+                  eng->lineUpBps() / 1024.0);
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    Txt(Tr("lim_line", lang));
+    Txt(line);
     ImGui::PopStyleColor();
     RowSep(scale_);
     auto rows = eng->snapshot();
@@ -2412,28 +2414,31 @@ void UiRuntime::drawLimits() {
     TxtWrap(Tr("f_fields", lang));
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleColor();
-    ImGui::SetNextItemWidth(150 * scale_);
+    // One row, one reading order: the five fields that describe the connection,
+    // then its two limits, then the block switch, then Add.
+    ImGui::SetNextItemWidth(118 * scale_);
     ImGui::InputTextWithHint("##nrapp", Tr("f_app", lang), nrApp_, sizeof nrApp_);
     ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(150 * scale_);
+    ImGui::SetNextItemWidth(118 * scale_);
     ImGui::InputTextWithHint("##nraddr", "1.2.3.0/24", nrAddr_, sizeof nrAddr_);
     ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(80 * scale_);
+    ImGui::SetNextItemWidth(52 * scale_);
     ImGui::InputInt("##nrport", &nrPort_, 0, 0);
     ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(80 * scale_);
+    ImGui::SetNextItemWidth(52 * scale_);
     ImGui::InputInt("##nrlocal", &nrLocal_, 0, 0);
     ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(70 * scale_);
+    ImGui::SetNextItemWidth(46 * scale_);
     ImGui::InputInt("##nrproto", &nrProto_, 0, 0);
-    ImGui::SetNextItemWidth(70 * scale_);
+    ImGui::SameLine(0, 6 * scale_);
+    ImGui::SetNextItemWidth(52 * scale_);
     ImGui::InputInt("##nrdown", &nrDown_, 0, 0);
     ImGui::SameLine(0, 6 * scale_);
-    ImGui::SetNextItemWidth(70 * scale_);
+    ImGui::SetNextItemWidth(52 * scale_);
     ImGui::InputInt("##nrup", &nrUp_, 0, 0);
-    ImGui::SameLine(0, 6 * scale_);
+    ImGui::SameLine(0, 8 * scale_);
     Toggle("##nrblk", &nrBlock_, t);
-    ImGui::SameLine(0, 6 * scale_);
+    ImGui::SameLine(0, 8 * scale_);
     if (ImGui::Button(Tr("f_add", lang))) {
       connlimit::Rule r;
       r.app = LowerName(nrApp_);
@@ -2464,7 +2469,6 @@ void UiRuntime::drawLimits() {
     ImGui::PopStyleColor();
     CardEnd();
   }
-  ImGui::EndChild();
 }
 // --------------------------------------------------------------- History tab
 namespace {
@@ -2512,7 +2516,6 @@ void UiRuntime::drawHistory() {
   }
   const Theme& t = GetTheme(theme);
   const double now = ImGui::GetTime();
-  ImGui::BeginChild("##histscroll", ImVec2(0, 0));
   const float cardW = ImGui::GetContentRegionAvail().x;
 
   // ---- Long-term stats: one bar per day, and the days under it as a table.
@@ -2708,7 +2711,6 @@ void UiRuntime::drawHistory() {
     ImGui::PopStyleColor();
   }
   CardEnd();
-  ImGui::EndChild();
 }
 
 void UiRuntime::drawAbout() {
