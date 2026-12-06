@@ -137,6 +137,22 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
               IM_COL32(255, 255, 255, 26), 1.0f);
 }
 
+// A card that grows with its contents: used where a screen is a stack of
+// groups rather than two panes side by side.
+void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
+  ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 16 * scale);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 16 * scale));
+  ImGui::BeginChild(id, ImVec2(w, 0), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImVec2 p = ImGui::GetWindowPos();
+  float ww = ImGui::GetWindowWidth();
+  dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + ww - 18 * scale, p.y + 0.5f),
+              IM_COL32(255, 255, 255, 26), 1.0f);
+}
+
 void CardEnd() {
   ImGui::EndChild();
   ImGui::PopStyleVar(3);
@@ -851,6 +867,9 @@ void UiRuntime::drawGame() {
   bool engaged = st_->eng->engaged();
 
   ImGui::BeginChild("##gamescroll", ImVec2(0, 0));
+  const float cardW = ImGui::GetContentRegionAvail().x;
+  const float gap = 12 * scale_;
+  CardBeginAuto("##gmstate", cardW, t, scale_);
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(Tr("game_toggle", lang));
   ImGui::SameLine(0, 16 * scale_);
@@ -893,7 +912,9 @@ void UiRuntime::drawGame() {
     ImGui::PopStyleColor();
   }
 
-  ImGui::Dummy(ImVec2(0, 8));
+  CardEnd();
+  ImGui::Dummy(ImVec2(0, gap));
+  CardBeginAuto("##gmmode", cardW, t, scale_);
   ImGui::TextUnformatted(Tr("mode_title", lang));
   // Ring radios: a 1px frame around the circle, filled dot for the selected.
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
@@ -914,7 +935,9 @@ void UiRuntime::drawGame() {
   ImGui::TextUnformatted(Tr("gm_hotkey", lang));
   ImGui::PopStyleColor();
 
-  ImGui::Dummy(ImVec2(0, 8));
+  CardEnd();
+  ImGui::Dummy(ImVec2(0, gap));
+  CardBeginAuto("##gmgames", cardW, t, scale_);
   ImGui::TextUnformatted(Tr("allow_list", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr("allow_hint", lang));
@@ -982,6 +1005,7 @@ void UiRuntime::drawGame() {
     changed = true;
   }
   if (removeIdx >= 0) { games.erase(games.begin() + removeIdx); changed = true; }
+  CardEnd();
   ImGui::EndChild();
 
   if (changed) {
@@ -1066,6 +1090,11 @@ void UiRuntime::drawDoctor() {
   DoctorSnapshot s = doctor_.snapshot();
   const DoctorInput& in = s.in;
   bool hasData = s.running || s.done;
+  const float gap = 12 * scale_;
+  const float availW = ImGui::GetContentRegionAvail().x;
+  const float availH = ImGui::GetContentRegionAvail().y;
+  const float pathH = std::max(270 * scale_, availH * 0.55f);
+  CardBegin("##docpath", ImVec2(availW, pathH), t, scale_);
 
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr("doc_intro", lang));
@@ -1114,7 +1143,7 @@ void UiRuntime::drawDoctor() {
     ImVec2 p = ImGui::GetCursorScreenPos();
     float W = ImGui::GetContentRegionAvail().x;
     float H = 112 * scale_;
-    dl->AddRectFilled(p, ImVec2(p.x + W, p.y + H), ImGui::ColorConvertFloat4ToU32(t.card), 14 * scale_);
+    dl->AddRectFilled(p, ImVec2(p.x + W, p.y + H), ImGui::ColorConvertFloat4ToU32(t.cardHi), 14 * scale_);
     const int N = 4;
     float pad = 70 * scale_;
     float x[N];
@@ -1157,7 +1186,10 @@ void UiRuntime::drawDoctor() {
   }
   ImGui::Dummy(ImVec2(0, 6));
 
+  CardEnd();
+  ImGui::Dummy(ImVec2(0, gap));
   // ---- verdict card ----
+  CardBegin("##docverdict", ImVec2(availW, availH - pathH - gap), t, scale_);
   Verdict v = s.verdict;
   const char* vk = VerdictKey(v);
   ImVec4 vc = (v == Verdict::Healthy) ? t.good
@@ -1223,6 +1255,7 @@ void UiRuntime::drawDoctor() {
     }
     ImGui::Dummy(ImVec2(0, 4));
   }
+  CardEnd();
 
 }
 
@@ -1238,6 +1271,9 @@ void UiRuntime::drawSettings() {
   lk.unlock();
   const Theme& t = GetTheme(theme);
   bool changed = false;
+  const float cardW = ImGui::GetContentRegionAvail().x;
+  const float gap = 12 * scale_;
+  CardBeginAuto("##setlook", cardW, t, scale_);
   ImGui::TextUnformatted(Tr("theme", lang));
   ImGui::SetNextItemWidth(300 * scale_);
   if (ImGui::BeginCombo("##theme", GetTheme(theme).name)) {
@@ -1252,7 +1288,9 @@ void UiRuntime::drawSettings() {
   std::string arLbl = std::string(Tr("language", 1)) + "###arbtn";
   std::string arName = ShapeArabicUtf8("العربية") + "###arbtn2";
   if (ImGui::Button(arName.c_str())) { lang = 1; changed = true; }
-  ImGui::Dummy(ImVec2(0, 10));
+  CardEnd();
+  ImGui::Dummy(ImVec2(0, gap));
+  CardBeginAuto("##setstart", cardW, t, scale_);
   ImGui::AlignTextToFramePadding();
   if (Toggle("##as", &auto_, t)) { changed = true; SetAutostart(auto_); }
   ImGui::SameLine();
@@ -1283,6 +1321,9 @@ void UiRuntime::drawSettings() {
   ImGui::TextWrapped("%s", Tr("nodrv_hint", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 10));
+  CardEnd();
+  ImGui::Dummy(ImVec2(0, gap));
+  CardBeginAuto("##setpanic", cardW, t, scale_);
   bool panic = st_->eng->panic();
   if (Toggle("##panic", &panic, t)) st_->eng->setPanic(panic);
   ImGui::SameLine();
@@ -1293,6 +1334,7 @@ void UiRuntime::drawSettings() {
   ImGui::Dummy(ImVec2(0, 6));
   ImGui::TextWrapped("%s", Tr("tray_hint", lang));
   ImGui::PopStyleColor();
+  CardEnd();
   if (changed) {
     lk.lock();
     cfg.theme = theme;
