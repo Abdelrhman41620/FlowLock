@@ -947,7 +947,7 @@ jobs:
           $h = Start-Process $hi -ArgumentList "-s","-o","NUL","--max-time","30","--limit-rate","1M",$url -PassThru
           Start-Sleep -Seconds 6
           $b = Run-Low "high-sending"
-          Write-Host "TEST prio low app, Critical app sending ~1 MB/s: $b KB/s (line 3000 KB/s, expected near 0.92*3000-1024 = 1736)"
+          Write-Host "TEST prio low app, Critical app sending ~1 MB/s: $b KB/s (line 3000 KB/s, expected near 0.85*3000-1024 = 1526)"
           Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 6
           $c = Run-Low "released"

@@ -16,7 +16,7 @@ using Clock = std::chrono::steady_clock;
 constexpr int kStreams = 4;
 
 // One HTTPS stream. Counts the bytes that moved until the deadline.
-void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* bytes) {
+void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* bytes, const std::atomic<bool>* go) {
   HINTERNET ses = WinHttpOpen(L"FlowLock-LineMeasure/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
   if (!ses) return;
   WinHttpSetTimeouts(ses, 4000, 4000, 4000, 4000);
@@ -31,14 +31,14 @@ void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* byte
                                      upload ? total : 0, 0);
       if (sent && upload) {
         std::vector<char> chunk(64 * 1024, 0);
-        while (Clock::now() < deadline) {
+        while (Clock::now() < deadline && (!go || go->load())) {
           DWORD w = 0;
           if (!WinHttpWriteData(req, chunk.data(), (DWORD)chunk.size(), &w) || w == 0) break;
           bytes->fetch_add(w);
         }
       } else if (sent && WinHttpReceiveResponse(req, nullptr)) {
         std::vector<char> buf(64 * 1024);
-        while (Clock::now() < deadline) {
+        while (Clock::now() < deadline && (!go || go->load())) {
           DWORD r = 0;
           if (!WinHttpReadData(req, buf.data(), (DWORD)buf.size(), &r) || r == 0) break;
           bytes->fetch_add(r);
@@ -51,12 +51,12 @@ void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* byte
   WinHttpCloseHandle(ses);
 }
 
-double Run(bool upload, int seconds) {
+double Run(bool upload, int seconds, const std::atomic<bool>* go) {
   std::atomic<uint64_t> bytes{0};
   auto t0 = Clock::now();
   auto deadline = t0 + std::chrono::seconds(seconds);
   std::vector<std::thread> th;
-  for (int i = 0; i < kStreams; i++) th.emplace_back(Stream, upload, deadline, &bytes);
+  for (int i = 0; i < kStreams; i++) th.emplace_back(Stream, upload, deadline, &bytes, go);
   for (auto& t : th) t.join();
   double dt = std::chrono::duration<double>(Clock::now() - t0).count();
   // The first second is connection setup and TCP slow start; it is not the line.
@@ -66,11 +66,11 @@ double Run(bool upload, int seconds) {
 
 }  // namespace
 
-Result Measure(int seconds) {
+Result Measure(int seconds, const std::atomic<bool>* go) {
   Result r;
   seconds = std::clamp(seconds, 3, 15);
-  r.downBps = Run(false, seconds);
-  r.upBps = Run(true, seconds);
+  r.downBps = Run(false, seconds, go);
+  if (!go || go->load()) r.upBps = Run(true, seconds, go);
   r.ok = r.downBps > 0 || r.upBps > 0;
   return r;
 }
