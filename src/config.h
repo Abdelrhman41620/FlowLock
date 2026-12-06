@@ -1,9 +1,13 @@
 #pragma once
 #include <atomic>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <string>
 #include <vector>
+
+#include "core/quota.h"
+#include "core/connlimit.h"
 
 #define FLOWLOCK_VERSION "1.4.2"
 #if __has_include("flowlock_build.h")
@@ -18,6 +22,12 @@ struct Rule {
   int upKB = 0;
   bool block = false;
 };
+
+// %APPDATA%\FlowLock, created if missing. When the engine runs as a Windows
+// service this is C:\ProgramData\FlowLock instead, because LocalSystem has a
+// different %APPDATA% than the person logged in and both sides must agree.
+std::filesystem::path FlowLockDataDir();
+void UseMachineStorage(bool on);
 
 struct Config {
   std::mutex m;
@@ -42,6 +52,15 @@ struct Config {
   bool noDriver = false;                   // start without the WinDivert driver (Connection Doctor only)
   bool lightMode = false;                  // no driver: Windows Firewall blocks + QoS upload limits
   bool vpnHttpsOnly = false;               // VPN list: only fetch over HTTPS, never a plain-HTTP mirror
+  // Priorities (0 Critical, 1 High, 2 Normal, 3 Low). An app not listed is Normal.
+  bool prioOn = false;
+  std::map<std::string, int> prio;         // key: lowercase exe name
+  int lineDownKB = 0;                      // line capacity typed in by the user, 0 = detect it
+  int lineUpKB = 0;
+  int autoDownKB = 0;                      // what the app learned or measured (KB/s), kept between runs
+  int autoUpKB = 0;
+  std::vector<quota::Def> quotas;          // data quotas (stage 3)
+  std::vector<connlimit::Rule> connRules;  // per-connection limits (stage 4)
   std::string pingTarget = "1.1.1.1";
   int pingThreshold = 15;                  // ms above baseline
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting
@@ -49,4 +68,9 @@ struct Config {
 
   void load();
   void save();
+  // The same parse and the same JSON, from and to text. The window asks the
+  // service for its settings instead of reading its own copy, and sends a
+  // change back the same way, so one file decides what both sides run.
+  void loadText(const std::string& text);
+  std::string saveText();
 };

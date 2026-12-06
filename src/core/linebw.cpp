@@ -1,0 +1,78 @@
+#include "core/linebw.h"
+
+#include <windows.h>
+#include <winhttp.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <vector>
+
+namespace linebw {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr int kStreams = 4;
+
+// One HTTPS stream. Counts the bytes that moved until the deadline.
+void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* bytes, const std::atomic<bool>* go) {
+  HINTERNET ses = WinHttpOpen(L"FlowLock-LineMeasure/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+  if (!ses) return;
+  WinHttpSetTimeouts(ses, 4000, 4000, 4000, 4000);
+  HINTERNET con = WinHttpConnect(ses, L"speed.cloudflare.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+  if (con) {
+    const wchar_t* path = upload ? L"/__up" : L"/__down?bytes=200000000";
+    HINTERNET req = WinHttpOpenRequest(con, upload ? L"POST" : L"GET", path, nullptr, WINHTTP_NO_REFERER,
+                                       WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    if (req) {
+      const DWORD total = 200u * 1000u * 1000u;
+      BOOL sent = WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0,
+                                     upload ? total : 0, 0);
+      if (sent && upload) {
+        std::vector<char> chunk(64 * 1024, 0);
+        while (Clock::now() < deadline && (!go || go->load())) {
+          DWORD w = 0;
+          if (!WinHttpWriteData(req, chunk.data(), (DWORD)chunk.size(), &w) || w == 0) break;
+          bytes->fetch_add(w);
+        }
+      } else if (sent && WinHttpReceiveResponse(req, nullptr)) {
+        std::vector<char> buf(64 * 1024);
+        while (Clock::now() < deadline && (!go || go->load())) {
+          DWORD r = 0;
+          if (!WinHttpReadData(req, buf.data(), (DWORD)buf.size(), &r) || r == 0) break;
+          bytes->fetch_add(r);
+        }
+      }
+      WinHttpCloseHandle(req);
+    }
+    WinHttpCloseHandle(con);
+  }
+  WinHttpCloseHandle(ses);
+}
+
+double Run(bool upload, int seconds, const std::atomic<bool>* go) {
+  std::atomic<uint64_t> bytes{0};
+  auto t0 = Clock::now();
+  auto deadline = t0 + std::chrono::seconds(seconds);
+  std::vector<std::thread> th;
+  for (int i = 0; i < kStreams; i++) th.emplace_back(Stream, upload, deadline, &bytes, go);
+  for (auto& t : th) t.join();
+  double dt = std::chrono::duration<double>(Clock::now() - t0).count();
+  // The first second is connection setup and TCP slow start; it is not the line.
+  if (dt <= 1.0) return 0;
+  return (double)bytes.load() / dt;
+}
+
+}  // namespace
+
+Result Measure(int seconds, const std::atomic<bool>* go) {
+  Result r;
+  seconds = std::clamp(seconds, 3, 15);
+  r.downBps = Run(false, seconds, go);
+  if (!go || go->load()) r.upBps = Run(true, seconds, go);
+  r.ok = r.downBps > 0 || r.upBps > 0;
+  return r;
+}
+
+}  // namespace linebw

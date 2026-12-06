@@ -1,5 +1,6 @@
 #include "config.h"
 #include "util.h"
+#include <algorithm>
 #include <fstream>
 #include <shlobj.h>
 #include <filesystem>
@@ -7,10 +8,15 @@
 
 using nlohmann::json;
 
+static std::atomic<bool> g_machineStorage{false};
+
+void UseMachineStorage(bool on) { g_machineStorage.store(on); }
+
 static std::filesystem::path ConfigPath() {
   PWSTR p = nullptr;
   std::filesystem::path dir;
-  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) {
+  const KNOWNFOLDERID folder = g_machineStorage.load() ? FOLDERID_ProgramData : FOLDERID_RoamingAppData;
+  if (SUCCEEDED(SHGetKnownFolderPath(folder, 0, nullptr, &p))) {
     dir = std::filesystem::path(p) / L"FlowLock";
     CoTaskMemFree(p);
   } else {
@@ -21,7 +27,18 @@ static std::filesystem::path ConfigPath() {
   return dir / L"config.json";
 }
 
+std::filesystem::path FlowLockDataDir() { return ConfigPath().parent_path(); }
+
 void Config::load() {
+  std::string text;
+  {
+    std::ifstream f(ConfigPath());
+    if (f) text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  }
+  loadText(text);
+}
+
+void Config::loadText(const std::string& text) {
   std::lock_guard<std::mutex> lk(m);
   games = {"valorant-win64-shipping.exe", "valorant.exe", "cs2.exe", "dota2.exe",
            "fortniteclient-win64-shipping.exe", "overwatch.exe", "r5apex.exe", "leagueoflegends.exe",
@@ -31,10 +48,8 @@ void Config::load() {
            "thefinals.exe", "bf2042.exe", "bf6.exe", "fc25.exe", "eafc25.exe", "minecraft.windows.exe",
            "gta5.exe", "gtav.exe", "warframe.x64.exe", "apex_legends.exe"};
   allow = {"discord.exe", "discordcanary.exe", "discordptb.exe"};
-  std::ifstream f(ConfigPath());
-  if (!f) return;
   try {
-    json j = json::parse(f, nullptr, true, true);
+    json j = json::parse(text, nullptr, true, true);
     theme = j.value("theme", theme);
     lang = j.value("lang", lang);
     gameMode = j.value("gameMode", gameMode);
@@ -51,6 +66,59 @@ void Config::load() {
     noDriver = j.value("noDriver", noDriver);
     lightMode = j.value("lightMode", lightMode);
     vpnHttpsOnly = j.value("vpnHttpsOnly", vpnHttpsOnly);
+    prioOn = j.value("prioOn", prioOn);
+    lineDownKB = j.value("lineDownKB", lineDownKB);
+    lineUpKB = j.value("lineUpKB", lineUpKB);
+    autoDownKB = j.value("autoDownKB", autoDownKB);
+    autoUpKB = j.value("autoUpKB", autoUpKB);
+    if (j.contains("prio") && j["prio"].is_object()) {
+      for (auto it = j["prio"].begin(); it != j["prio"].end(); ++it) {
+        int v = it.value().is_number_integer() ? it.value().get<int>() : 2;
+        if (v >= 0 && v <= 3 && v != 2) prio[Lower(it.key())] = v;
+      }
+    }
+    if (j.contains("quotas") && j["quotas"].is_array()) {
+      quotas.clear();
+      for (auto& q : j["quotas"]) {
+        quota::Def d;
+        d.id = q.value("id", std::string());
+        d.app = Lower(q.value("app", std::string("*")));
+        if (d.id.empty()) continue;
+        d.limitBytes = (uint64_t)std::max<long long>(0, q.value("limitMB", 0LL)) * 1024ull * 1024ull;
+        d.dir = std::clamp(q.value("dir", 0), 0, 2);
+        d.period = std::clamp(q.value("period", 2), 0, 2);
+        d.resetDay = q.value("resetDay", 1);
+        d.resetHour = std::clamp(q.value("resetHour", 0), 0, 23);
+        d.action = std::clamp(q.value("action", 0), 0, 2);
+        d.throttleBps = (uint64_t)std::max(1, q.value("throttleKB", 64)) * 1024ull;
+        d.enabled = q.value("enabled", true);
+        d.extraBytes = (uint64_t)std::max<long long>(0, q.value("extraMB", 0LL)) * 1024ull * 1024ull;
+        quotas.push_back(d);
+      }
+    }
+    if (j.contains("connRules") && j["connRules"].is_array()) {
+      connRules.clear();
+      for (auto& c : j["connRules"]) {
+        connlimit::Rule r;
+        r.app = Lower(c.value("app", std::string()));
+        {
+          uint32_t a = 0;
+          uint8_t bits = 0;
+          if (connlimit::ParseCidr(c.value("remote", std::string()), a, bits)) {
+            r.remoteV4 = a;
+            r.prefixBits = bits;
+          }
+        }
+        r.remotePort = (uint16_t)std::clamp(c.value("port", 0), 0, 65535);
+        r.localPort = (uint16_t)std::clamp(c.value("localPort", 0), 0, 65535);
+        r.proto = (uint8_t)std::clamp(c.value("proto", 0), 0, 17);
+        r.downBps = (uint64_t)std::max(0, c.value("downKB", 0)) * 1024ull;
+        r.upBps = (uint64_t)std::max(0, c.value("upKB", 0)) * 1024ull;
+        r.block = c.value("block", false);
+        r.enabled = c.value("enabled", true);
+        connRules.push_back(r);
+      }
+    }
     pingTarget = j.value("pingTarget", pingTarget);
     pingThreshold = j.value("pingThreshold", pingThreshold);
     bgLimitKB = j.value("bgLimitKB", bgLimitKB);
@@ -78,7 +146,7 @@ void Config::load() {
   }
 }
 
-void Config::save() {
+std::string Config::saveText() {
   json j;
   {
     std::lock_guard<std::mutex> lk(m);
@@ -98,6 +166,36 @@ void Config::save() {
     j["noDriver"] = noDriver;
     j["lightMode"] = lightMode;
     j["vpnHttpsOnly"] = vpnHttpsOnly;
+    j["prioOn"] = prioOn;
+    j["lineDownKB"] = lineDownKB;
+    j["lineUpKB"] = lineUpKB;
+    j["autoDownKB"] = autoDownKB;
+    j["autoUpKB"] = autoUpKB;
+    {
+      json pr = json::object();
+      for (auto& kv : prio)
+        if (kv.second != 2) pr[kv.first] = kv.second;
+      j["prio"] = pr;
+    }
+    {
+      json qa = json::array();
+      for (auto& d : quotas)
+        qa.push_back({{"id", d.id}, {"app", d.app}, {"limitMB", (long long)(d.limitBytes / (1024ull * 1024ull))},
+                      {"dir", d.dir}, {"period", d.period}, {"resetDay", d.resetDay}, {"resetHour", d.resetHour},
+                      {"action", d.action}, {"throttleKB", (int)(d.throttleBps / 1024ull)}, {"enabled", d.enabled},
+                      {"extraMB", (long long)(d.extraBytes / (1024ull * 1024ull))}});
+      j["quotas"] = qa;
+    }
+    {
+      json ca = json::array();
+      for (auto& r : connRules)
+        ca.push_back({{"app", r.app},
+                      {"remote", r.prefixBits == 0 ? std::string() : connlimit::ToText(r.remoteV4) + "/" + std::to_string((int)r.prefixBits)},
+                      {"port", r.remotePort}, {"localPort", r.localPort},
+                      {"proto", r.proto}, {"downKB", (int)(r.downBps / 1024ull)}, {"upKB", (int)(r.upBps / 1024ull)},
+                      {"block", r.block}, {"enabled", r.enabled}});
+      j["connRules"] = ca;
+    }
     j["pingTarget"] = pingTarget;
     j["pingThreshold"] = pingThreshold;
     j["bgLimitKB"] = bgLimitKB;
@@ -112,7 +210,12 @@ void Config::save() {
     }
     j["rules"] = r;
   }
+  return j.dump(2);
+}
+
+void Config::save() {
+  const std::string text = saveText();
   std::ofstream f(ConfigPath(), std::ios::trunc);
-  if (f) f << j.dump(2);
+  if (f) f << text;
   dirty = false;
 }

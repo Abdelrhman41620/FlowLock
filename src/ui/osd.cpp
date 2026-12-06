@@ -339,9 +339,8 @@ void OsdShutdown() {
   for (HFONT* f : fs) { if (*f) { DeleteObject(*f); *f = nullptr; } }
 }
 
-void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
-  bool forced, inGame;
-  int layout, corner, mask, othm;
+void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
+  bool on;
   int theme;
   {
     std::lock_guard<std::mutex> lk(cfg.m);

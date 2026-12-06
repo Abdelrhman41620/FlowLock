@@ -1,0 +1,133 @@
+#pragma once
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include "config.h"
+#include "core/engine.h"
+#include "core/quota.h"
+#include "core/stats.h"
+
+// One object the window draws from, whichever side owns the engine.
+//
+// Two shapes behind one name:
+//   - local: the window started its own engine, and every answer is that
+//     engine's, with nothing copied in between;
+//   - remote: the service owns the engine, and every answer is the last thing
+//     the service said over the pipe, refreshed on a poll thread.
+// The window calls the same names either way, so no drawing code has to know
+// which one it is talking to.
+class Backend {
+ public:
+  // nullptr means the service owns the engine.
+  explicit Backend(Engine* eng);
+  ~Backend();
+  Backend(const Backend&) = delete;
+  Backend& operator=(const Backend&) = delete;
+
+  bool remote() const { return eng_ == nullptr; }
+  // Remote only: the pipe dropped, so what is on screen is the last thing the
+  // service sent. The window says so rather than drawing it as current.
+  bool connected() const { return connected_.load(); }
+  std::string lastError() const;
+
+  // Settings. Local: this machine's file. Remote: the service's file, through
+  // config.set, so one file decides what both sides run.
+  void loadConfig(Config& cfg);
+  void saveConfig(Config& cfg);
+
+  // Live numbers.
+  std::vector<ProcRow> snapshot();
+  double totalDownBps() const;
+  double totalUpBps() const;
+  double lineDownBps() const;
+  double lineUpBps() const;
+  bool prioClamping() const;
+  bool measureLineNow();
+  bool measuringLine() const;
+  bool running() const;
+  bool panic() const;
+  void setPanic(bool on);
+  bool engaged() const;
+  std::string engagedGame() const;
+  std::string detectedGame() const;
+  bool detectedForeground() const;
+  bool launcherRunning() const;
+  void engage(const std::string& game, bool autoMode = false);
+  // True when game mode was turned on by the detector, not by a press: that mode
+  // only ever slows other apps, it never cuts them off.
+  bool autoEngaged() const;
+  void disengage();
+  bool pingGuardActive() const;
+  double pingMs() const;
+  double pingBaseline() const;
+  int pingState() const;
+  double pingLossPct() const;
+  double pingJitterMs() const;
+  std::vector<float> pingHistory();
+  bool interceptOn() const;
+  bool sniffOn() const;
+  int blockedApps() const;
+  int throttledApps() const;
+  std::vector<std::string> blockedNames();
+  bool light() const;
+  int lightBlocked() const;
+  int lightThrottled() const;
+  std::string lightError();
+  std::string lightWantList();
+  size_t connTracked() const;
+
+  // Limits, quotas, history.
+  std::vector<quota::Status> quotaStatus();
+  std::vector<quota::Event> takeQuotaEvents();
+  void resetQuota(const std::string& id);
+  std::vector<stats::Day> appHistory(const std::string& app);
+  std::vector<std::string> historyApps();
+  std::vector<stats::Entry> recentConnections(size_t max);
+  // Both CSVs into `dir`. When the service owns the data it writes the files
+  // itself, because the window cannot read them.
+  bool exportTo(const std::string& dir, std::string& err);
+
+ private:
+  struct Remote {
+    double down = 0, up = 0, lineDown = 0, lineUp = 0;
+    bool prioClamping = false, panic = false, engaged = false, pingGuard = false;
+    bool intercept = false, sniff = false, lightOn = false, running = false;
+    bool detectedForeground = false, launcher = false, autoEngaged = false;
+    std::string engagedGame, detectedGame, lightError, lightWant;
+    double pingMs = 0, pingBase = 0, pingLoss = 0, pingJitter = 0;
+    int pingState = 0;
+    std::vector<float> pingHist;
+    int blocked = 0, throttled = 0, lightBlocked = 0, lightThrottled = 0;
+    std::vector<std::string> blockedNames;
+    size_t connTracked = 0;
+    std::vector<quota::Status> quotas;
+  };
+
+  void pollLoop();
+  bool call(const std::string& cmd, const std::string& args, std::string& reply);
+  void applyStatus(const std::string& reply);
+  double nowSec() const;
+
+  Engine* eng_ = nullptr;
+  // One lock for the pipe and for the cache behind it: the service answers one
+  // client at a time, so two calls in flight would only queue anyway.
+  mutable std::mutex mu_;
+  Remote r_;
+  std::vector<ProcRow> rows_;
+  std::vector<stats::Day> hist_;
+  std::string histApp_;
+  std::vector<std::string> histApps_;
+  double histAppsAt_ = -1;  // one timer each: a shared one starved the app list
+  double histAppAt_ = -1;
+  std::vector<stats::Entry> conns_;
+  double connsAt_ = -1;
+  std::vector<quota::Event> events_;
+  double eventsAt_ = -1;
+  std::atomic<bool> connected_{false};
+  std::atomic<bool> stop_{false};
+  mutable std::mutex errMu_;
+  std::string err_;
+  std::thread poll_;
+};

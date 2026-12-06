@@ -2,6 +2,7 @@
 #include <shellapi.h>
 #include <psapi.h>
 #include <shlobj.h>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -17,6 +18,17 @@
 #include "core/vpngate.h"
 #include "core/netguard.h"
 #include "core/tunnel.h"
+#include "core/tunnelmask.h"
+#include "core/priority.h"
+#include "core/priority_selftest.h"
+#include "core/quota_selftest.h"
+#include "core/connlimit_selftest.h"
+#include "core/stats_selftest.h"
+#include "core/ipc.h"
+#include "core/ipc_selftest.h"
+#include "service.h"
+#include "backend.h"
+#include "core/linebw.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/voicefix.h"
@@ -35,7 +47,7 @@ constexpr int HOTKEY_GAME = 2;
 enum { ID_OPEN = 100, ID_PANIC, ID_QUIT, ID_GAME };
 
 Config g_cfg;
-Engine* g_eng = nullptr;
+Backend* g_back = nullptr;
 AppState g_state;
 UiRuntime g_ui;
 HINSTANCE g_inst;
@@ -50,6 +62,36 @@ void Notify(const wchar_t* title, const wchar_t* text) {
   wcsncpy_s(n.szInfo, text, _TRUNCATE);
   n.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
   Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+
+// A quota reached 80% or its limit: say so once, in the app's language. Plain
+// logical-order text: the tray balloon does its own right-to-left shaping.
+void ShowQuotaEvents() {
+  for (const auto& e : g_back->takeQuotaEvents()) {
+    int lang;
+    {
+      std::lock_guard<std::mutex> lk(g_cfg.m);
+      lang = g_cfg.lang;
+    }
+    std::wstring who = e.app == "*" ? (lang ? L"\u0627\u0644\u062c\u0647\u0627\u0632 \u0643\u0644\u0647" : L"Whole PC") : Widen(e.app);
+    wchar_t buf[256];
+    unsigned long long usedMB = e.used / (1024ull * 1024ull), limMB = e.limit / (1024ull * 1024ull);
+    if (e.kind == quota::EventKind::Warn) {
+      // Percent, not a fixed 80: 75, 90 and 98 each say something different
+      // about how much of the bundle is left.
+      if (lang)
+        swprintf_s(buf, L"%ls: \u0627\u0633\u062a\u0647\u0644\u0643\u062a %d%% \u0645\u0646 \u0627\u0644\u062d\u0635\u0629 (%llu \u0645\u0646 %llu MB)",
+                   who.c_str(), e.pct, usedMB, limMB);
+      else
+        swprintf_s(buf, L"%ls: %d%% of the quota used (%llu of %llu MB)", who.c_str(), e.pct, usedMB, limMB);
+    } else {
+      const wchar_t* act = e.action == quota::Block ? (lang ? L"\u062a\u0645 \u0627\u0644\u0625\u064a\u0642\u0627\u0641" : L"blocked")
+                         : e.action == quota::Throttle ? (lang ? L"\u062a\u0645 \u0627\u0644\u062a\u0628\u0637\u064a\u0621" : L"slowed")
+                                                      : (lang ? L"\u062a\u0646\u0628\u064a\u0647 \u0641\u0642\u0637" : L"notice only");
+      swprintf_s(buf, lang ? L"%ls: \u062e\u0644\u0635\u062a \u0627\u0644\u062d\u0635\u0629 (%llu MB) - %ls" : L"%ls: quota reached (%llu MB) - %ls", who.c_str(), limMB, act);
+    }
+    Notify(lang ? L"FlowLock \u2013 \u0627\u0644\u062d\u0635\u0629" : L"FlowLock quota", buf);
+  }
 }
 
 void AddTrayIcon() {
@@ -76,8 +118,8 @@ void HideUi() {
 }
 
 void TogglePanic() {
-  bool on = !g_eng->panic();
-  g_eng->setPanic(on);
+  bool on = !g_back->panic();
+  g_back->setPanic(on);
   int lang;
   {
     std::lock_guard<std::mutex> lk(g_cfg.m);
@@ -88,7 +130,7 @@ void TogglePanic() {
 
 // A small machine-readable state file, so what the app thinks can be checked from
 // outside (tests, support, a screenshot run) without reading the interface.
-void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
+void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   static DWORD last = 0;
   DWORD now = GetTickCount();
   if (last && now - last < 900) return;
@@ -105,6 +147,10 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["version"] = FLOWLOCK_VERSION;
   j["build"] = FLOWLOCK_BUILD;
   j["engineOk"] = engineOk;
+  // Which side owns the engine, and whether the window can still reach it. A
+  // test outside the app can then tell a client from a second engine.
+  j["serviceMode"] = eng.remote();
+  j["serviceConnected"] = eng.connected();
   j["interceptOn"] = eng.interceptOn();
   j["sniffOn"] = eng.sniffOn();
   j["detectedGame"] = eng.detectedGame();
@@ -129,6 +175,24 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["lightError"] = eng.lightError();
   j["lightWant"] = eng.lightWantList();
   j["pid"] = (int)GetCurrentProcessId();
+  j["prioClamping"] = eng.prioClamping();
+  j["connTracked"] = (long long)eng.connTracked();
+  j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
+  j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
+  {
+    nlohmann::json qs = nlohmann::json::array();
+    for (const auto& q : eng.quotaStatus())
+      qs.push_back({{"id", q.id}, {"app", q.app}, {"usedMB", q.used / (1024ull * 1024ull)}, {"limitMB", q.limit / (1024ull * 1024ull)}, {"reached", q.reached}, {"action", q.action}});
+    j["quotas"] = qs;
+  }
+  {
+    nlohmann::json apps = nlohmann::json::array();
+    for (const auto& r : eng.snapshot()) {
+      if (r.downBps + r.upBps < 1024.0 && !r.throttled) continue;
+      apps.push_back({{"name", r.name}, {"downBps", r.downBps}, {"upBps", r.upBps}, {"level", r.level}, {"throttled", r.throttled}});
+    }
+    j["apps"] = apps;
+  }
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     j["allowed"] = cfg.allow;
@@ -142,23 +206,23 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
 }
 
 void ToggleGameMode() {
-  if (!g_eng) return;
+  if (!g_back) return;
   int lang;
   {
     std::lock_guard<std::mutex> lk(g_cfg.m);
     lang = g_cfg.lang;
   }
-  if (g_eng->engaged()) {
-    g_eng->disengage();
+  if (g_back->engaged()) {
+    g_back->disengage();
     Notify(L"FlowLock", Widen(Tr("game_off", lang)).c_str());
     return;
   }
-  std::string det = g_eng->detectedGame();
+  std::string det = g_back->detectedGame();
   if (det.empty()) {
     Notify(L"FlowLock", Widen(Tr("no_game_notify", lang)).c_str());
     return;
   }
-  g_eng->engage(det);
+  g_back->engage(det);
   Notify(L"FlowLock", Widen(Tr("game_on", lang)).c_str());
 }
 
@@ -170,8 +234,8 @@ void TrayMenu() {
     lang = g_cfg.lang;
   }
   AppendMenuW(m, MF_STRING, ID_OPEN, Widen(Tr("open", lang)).c_str());
-  AppendMenuW(m, MF_STRING | (g_eng->engaged() ? MF_CHECKED : 0), ID_GAME, L"Game mode (Ctrl+Alt+G)");
-  AppendMenuW(m, MF_STRING | (g_eng->panic() ? MF_CHECKED : 0), ID_PANIC, L"Panic Mute (Ctrl+Alt+M)");
+  AppendMenuW(m, MF_STRING | (g_back->engaged() ? MF_CHECKED : 0), ID_GAME, L"Game mode (Ctrl+Alt+G)");
+  AppendMenuW(m, MF_STRING | (g_back->panic() ? MF_CHECKED : 0), ID_PANIC, L"Panic Mute (Ctrl+Alt+M)");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, ID_QUIT, L"Quit");
   POINT pt;
@@ -200,29 +264,32 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       return 0;
     case WM_TIMER:
       if (w == TIMER_TICK) {
-        OsdTick(g_inst, g_cfg, *g_eng);
-        OverlayTick(g_inst, g_cfg, *g_eng);
+        OsdTick(g_inst, g_cfg, *g_back);
+        OverlayTick(g_inst, g_cfg, *g_back);
         // Smart game mode: when a game the detector is sure about owns the
         // screen, game mode comes on by itself. It only ever engages for a
         // foreground process that is really presenting frames, never for a
-        // background app, and Ctrl+Alt+G still turns it off.
-        if (g_eng && g_cfg.autoGameMode && g_cfg.gameMode && !g_eng->engaged()) {
+        // background app, and an automatic engagement only slows other apps
+        // (it never cuts them off), so a wrong guess cannot cost the line.
+        // Ctrl+Alt+G still turns it off.
+        if (g_back && g_cfg.autoGameMode && g_cfg.gameMode && !g_back->engaged()) {
           static DWORD lastTry = 0;
           DWORD nowTick = GetTickCount();
           if (lastTry == 0 || nowTick - lastTry > 4000) {
-            std::string d = g_eng->detectedGame();
-            if (!d.empty() && g_eng->detectedForeground()) {
+            std::string d = g_back->detectedGame();
+            if (!d.empty() && g_back->detectedForeground()) {
               lastTry = nowTick;
-              g_eng->engage(d, true);
+              g_back->engage(d, true);
             }
           }
         }
-        if (g_eng) WriteStatus(g_cfg, *g_eng, true);
-        if (g_cfg.dirty) g_cfg.save();
+        if (g_back) WriteStatus(g_cfg, *g_back, true);
+        if (g_back) ShowQuotaEvents();
+        if (g_cfg.dirty && g_back) g_back->saveConfig(g_cfg);
       }
       return 0;
     case WM_ENDSESSION:
-      if (w) { g_cfg.save(); }
+      if (w && g_back) g_back->saveConfig(g_cfg);
       return 0;
   }
   return DefWindowProcW(h, m, w, l);
@@ -321,6 +388,258 @@ static int RunDoctorHeadless(int seconds) {
   std::ofstream f(DataDir() / L"doctor-result.json", std::ios::trunc);
   f << DoctorJson(s);
   return 0;
+}
+
+// CI check of the tunnel mask: the relay's own packets are recognised, apps' are not.
+static int SelfTestTunnelMask() {
+  std::ofstream f(DataDir() / L"tunnelmask-selftest.txt", std::ios::trunc);
+  int fails = 0;
+  auto check = [&](const char* name, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
+  };
+  const uint32_t relay = (203u << 24) | (0u << 16) | (113u << 8) | 7u;
+  const uint32_t lan = (192u << 24) | (168u << 16) | (1u << 8) | 20u;
+  const uint32_t site = (1u << 24) | (1u << 16) | (1u << 8) | 1u;
+  tunnelmask::Clear();
+  check("no-tunnel-nothing-masked", !tunnelmask::IsOuter(lan, relay), "relay unset");
+  check("parse-good", tunnelmask::ParseV4("203.0.113.7") == relay, "203.0.113.7");
+  check("parse-rejects-name", tunnelmask::ParseV4("public-vpn-136") == 0, "host label");
+  check("parse-rejects-range", tunnelmask::ParseV4("300.1.1.1") == 0, "300.1.1.1");
+  check("parse-rejects-short", tunnelmask::ParseV4("1.2.3") == 0, "1.2.3");
+  tunnelmask::Set("203.0.113.7");
+  check("to-relay-masked", tunnelmask::IsOuter(lan, relay), "outbound copy");
+  check("from-relay-masked", tunnelmask::IsOuter(relay, lan), "inbound copy");
+  check("app-traffic-not-masked", !tunnelmask::IsOuter(lan, site) && !tunnelmask::IsOuter(site, lan), "lan<->site");
+  tunnelmask::Clear();
+  check("cleared-after-stop", !tunnelmask::IsOuter(lan, relay), "relay cleared");
+  return fails ? 1 : 0;
+}
+
+static int SelfTestPriority() {
+  std::ofstream f(DataDir() / L"prio-selftest.txt", std::ios::trunc);
+  return RunPriorityTests(f);
+}
+
+// CI check of the line measurement: a real run against the speed endpoints.
+static int SelfTestConn() {
+  std::ofstream f(DataDir() / L"conn-selftest.txt", std::ios::trunc);
+  return RunConnTests(f);
+}
+
+static int SelfTestIpc() {
+  std::ofstream f(DataDir() / L"ipc-selftest.txt", std::ios::trunc);
+  return RunIpcTests(f);
+}
+
+// Asks the service for its status over the pipe, the same way the window will.
+// Prints the reply and exits 0 only when the service answered with ok.
+static int ProbeService() {
+  std::wstring err;
+  std::string reply;
+  nlohmann::json req{{"id", 1}, {"cmd", ipc::cmd::kStatus}};
+  if (!svc::Call(req.dump(), reply, err)) {
+    printf("probe: %ls\n", err.c_str());
+    return 1;
+  }
+  printf("probe: %s\n", reply.c_str());
+  auto j = nlohmann::json::parse(reply, nullptr, false);
+  return (!j.is_discarded() && j.value("ok", false)) ? 0 : 1;
+}
+
+// Reads the service's config over the pipe, writes it back unchanged, and reads
+// it again: the config path a window will use, proven end to end.
+static int ProbeServiceConfig() {
+  std::wstring err;
+  auto call = [&](const nlohmann::json& req, nlohmann::json& out) {
+    std::string reply;
+    if (!svc::Call(req.dump(), reply, err)) {
+      printf("config-probe: %ls\n", err.c_str());
+      return false;
+    }
+    out = nlohmann::json::parse(reply, nullptr, false);
+    if (out.is_discarded()) {
+      printf("config-probe: reply is not JSON: %s\n", reply.c_str());
+      return false;
+    }
+    if (!out.value("ok", false)) {
+      printf("config-probe: refused: %s\n", reply.c_str());
+      return false;
+    }
+    return true;
+  };
+
+  nlohmann::json first;
+  if (!call({{"id", 1}, {"cmd", ipc::cmd::kGetConfig}}, first)) return 1;
+  std::string cfgText = first.value("config", std::string());
+  if (cfgText.size() < 10) {
+    printf("config-probe: the service returned no config\n");
+    return 1;
+  }
+  printf("config-probe: got %zu bytes of config\n", cfgText.size());
+
+  // Write the same text back: this exercises the write path without changing
+  // anything the person running it would notice.
+  nlohmann::json setOut;
+  if (!call({{"id", 2}, {"cmd", ipc::cmd::kSetConfig}, {"args", {{"config", cfgText}}}}, setOut)) return 1;
+
+  nlohmann::json second;
+  if (!call({{"id", 3}, {"cmd", ipc::cmd::kGetConfig}}, second)) return 1;
+  std::string back = second.value("config", std::string());
+  printf("config-probe: read back %zu bytes, identical=%d\n", back.size(), (int)(back == cfgText));
+  return back == cfgText ? 0 : 1;
+}
+
+// The settings the tabs will edit have to survive a save and a reload. This
+// exists because one of them did not: a filter's local port was written and
+// never read back, so it silently became "any port" on the next start.
+static int ConfigRoundTrip() {
+  auto path = DataDir() / L"config.json";
+  std::string original;
+  bool hadFile = std::filesystem::exists(path);
+  if (hadFile) {
+    std::ifstream f(path, std::ios::binary);
+    original.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  }
+  int fails = 0;
+  auto check = [&](const char* n, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    printf("%s %s %s\n", ok ? "PASS" : "FAIL", n, d.c_str());
+  };
+  {
+    Config c1;
+    {
+      std::lock_guard<std::mutex> lk(c1.m);
+      c1.prio.clear();
+      c1.prio["chrome.exe"] = 3;
+      c1.prioOn = true;
+      c1.quotas.clear();
+      quota::Def q;
+      q.id = "rt-quota";
+      q.app = "steam.exe";
+      q.limitBytes = 500ull * 1024 * 1024;
+      q.dir = 0;
+      q.period = 2;
+      q.resetDay = 5;
+      q.resetHour = 7;
+      q.action = 1;
+      q.throttleBps = 128ull * 1024;
+      q.enabled = true;
+      q.extraBytes = 50ull * 1024 * 1024;
+      c1.quotas.push_back(q);
+      c1.connRules.clear();
+      connlimit::Rule r;
+      r.app = "game.exe";
+      r.remoteV4 = connlimit::ParseV4("192.168.0.0");
+      r.prefixBits = 16;
+      r.remotePort = 443;
+      r.localPort = 6881;
+      r.proto = 6;
+      r.downBps = 100ull * 1024;
+      r.upBps = 20ull * 1024;
+      r.block = false;
+      r.enabled = true;
+      c1.connRules.push_back(r);
+    }
+    c1.save();
+    Config c2;
+    c2.load();
+    std::lock_guard<std::mutex> lk(c2.m);
+    check("prio-survives", c2.prioOn && c2.prio.count("chrome.exe") && c2.prio["chrome.exe"] == 3, "Low");
+    check("quota-count", c2.quotas.size() == 1, std::to_string(c2.quotas.size()));
+    if (c2.quotas.size() == 1) {
+      const quota::Def& d = c2.quotas[0];
+      check("quota-fields", d.id == "rt-quota" && d.app == "steam.exe" && d.limitBytes == 500ull * 1024 * 1024 &&
+                                d.period == 2 && d.resetDay == 5 && d.resetHour == 7 && d.action == 1 &&
+                                d.throttleBps == 128ull * 1024 && d.enabled,
+            "limit, period, day, hour, action, throttle");
+      check("quota-topup-survives", d.extraBytes == 50ull * 1024 * 1024, "extra 50 MB");
+    }
+    check("rule-count", c2.connRules.size() == 1, std::to_string(c2.connRules.size()));
+    if (c2.connRules.size() == 1) {
+      const connlimit::Rule& r = c2.connRules[0];
+      check("rule-address", r.app == "game.exe" && r.remoteV4 == connlimit::ParseV4("192.168.0.0") && r.prefixBits == 16,
+            "192.168.0.0/16");
+      check("rule-ports", r.remotePort == 443 && r.localPort == 6881, "443 from 6881");
+      check("rule-proto-rate", r.proto == 6 && r.downBps == 100ull * 1024 && r.upBps == 20ull * 1024, "tcp, 100/20");
+    }
+  }
+  // Put the machine's own settings back, whatever happened above.
+  if (hadFile) {
+    std::ofstream f(path, std::ios::trunc | std::ios::binary);
+    if (f) f << original;
+  } else {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+  }
+  return fails ? 1 : 0;
+}
+
+static int SelfTestStats() {
+  std::ofstream f(DataDir() / L"stats-selftest.txt", std::ios::trunc);
+  return RunStatsTests(f);
+}
+
+// Export what the app has recorded: the daily history as one CSV, and every
+// connection decision as another, into the folder the user picks.
+static int ExportStats(const std::wstring& dir) {
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  stats::History h;
+  {
+    std::ifstream f(DataDir() / L"stats.txt");
+    if (f) {
+      std::string t((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      h.load(t);
+    }
+  }
+  {
+    std::ofstream out(std::filesystem::path(dir) / L"flowlock-history.csv", std::ios::trunc);
+    if (!out) return 2;
+    out << h.csv();
+  }
+  {
+    std::ofstream out(std::filesystem::path(dir) / L"flowlock-connections.csv", std::ios::trunc);
+    if (!out) return 2;
+    out << "\xEF\xBB\xBF" << "time,app,remote,remote_port,protocol,verdict,rule\n";
+    std::vector<std::filesystem::path> logs;
+    for (auto& e : std::filesystem::directory_iterator(DataDir(), ec)) {
+      std::wstring n = e.path().filename().wstring();
+      if (n.rfind(L"conn-log-", 0) == 0 && e.path().extension() == L".txt") logs.push_back(e.path());
+    }
+    std::sort(logs.begin(), logs.end());
+    for (auto& p : logs) {
+      std::ifstream in(p);
+      std::string line;
+      while (std::getline(in, line)) {
+        stats::Entry en;
+        if (!stats::ParseEntry(line, &en)) continue;
+        SYSTEMTIME st;
+        time_t tt = (time_t)en.ts;
+        struct tm tmv {};
+        localtime_s(&tmv, &tt);
+        char when[32];
+        snprintf(when, sizeof(when), "%04d-%02d-%02d %02d:%02d:%02d", tmv.tm_year + 1900, tmv.tm_mon + 1,
+                 tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+        out << when << "," << stats::CsvCell(en.app) << "," << stats::CsvCell(en.remote) << ","
+            << en.remotePort << "," << (en.proto == 6 ? "tcp" : en.proto == 17 ? "udp" : "other") << ","
+            << stats::VerdictName(en.verdict) << "," << stats::CsvCell(en.rule) << "\n";
+      }
+    }
+  }
+  return 0;
+}
+
+static int SelfTestQuota() {
+  std::ofstream f(DataDir() / L"quota-selftest.txt", std::ios::trunc);
+  return RunQuotaTests(f);
+}
+
+static int SelfTestLineMeasure() {
+  std::ofstream f(DataDir() / L"linemeasure-selftest.txt", std::ios::trunc);
+  linebw::Result r = linebw::Measure(5);
+  f << "MEASURE ok=" << r.ok << " downKBs=" << (long long)(r.downBps / 1024) << " upKBs=" << (long long)(r.upBps / 1024) << "\n";
+  return r.ok ? 0 : 1;
 }
 
 // CI check of Ping Guard's decisions: synthetic probes in, expected state out.
@@ -679,9 +998,47 @@ static int SelfTestVpn() {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_inst = inst;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  // The service is the one shaping traffic when it is installed and running, so
+  // the window becomes its client instead of starting a second engine over the
+  // same packets. A run with a "--" switch is a test and keeps its own engine.
+  const bool remoteMode =
+      svc::ServiceRunning() && !(cmdLine && std::wstring(cmdLine).find(L"--") != std::wstring::npos);
   {
     std::wstring c0 = cmdLine ? cmdLine : L"";
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
+    if (c0.find(L"--tunnelmask-selftest") != std::wstring::npos) return SelfTestTunnelMask();
+    if (c0.find(L"--conn-selftest") != std::wstring::npos) return SelfTestConn();
+    if (c0.find(L"--quota-selftest") != std::wstring::npos) return SelfTestQuota();
+    if (c0.find(L"--stats-selftest") != std::wstring::npos) return SelfTestStats();
+    if (c0.find(L"--ipc-selftest") != std::wstring::npos) return SelfTestIpc();
+    if (c0.find(L"--config-roundtrip") != std::wstring::npos) return ConfigRoundTrip();
+    if (c0.find(L"--service-probe") != std::wstring::npos) return ProbeService();
+    if (c0.find(L"--service-config-probe") != std::wstring::npos) return ProbeServiceConfig();
+    if (c0.find(L"--service-install") != std::wstring::npos) {
+      std::wstring err;
+      if (!svc::Install(err)) {
+        printf("service-install: %ls\n", err.c_str());
+        return 1;
+      }
+      printf("service-install: installed\n");
+      return 0;
+    }
+    if (c0.find(L"--service-uninstall") != std::wstring::npos) {
+      std::wstring err;
+      if (!svc::Uninstall(err)) {
+        printf("service-uninstall: %ls\n", err.c_str());
+        return 1;
+      }
+      printf("service-uninstall: removed\n");
+      return 0;
+    }
+    if (c0.find(L"--service") != std::wstring::npos) return svc::Run();
+    {
+      size_t ep = c0.find(L"--export-stats=");
+      if (ep != std::wstring::npos) return ExportStats(c0.substr(ep + 15));
+    }
+    if (c0.find(L"--prio-selftest") != std::wstring::npos) return SelfTestPriority();
+    if (c0.find(L"--linemeasure-test") != std::wstring::npos) return SelfTestLineMeasure();
     if (c0.find(L"--ping-selftest") != std::wstring::npos) return SelfTestPingGuard();
     size_t dp = c0.find(L"--doctor-run=");
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
@@ -734,6 +1091,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.demoDoctor = num(L"--doctor-demo=", 0);
     g_state.vpnDemo = num(L"--vpn-demo=", 0);
     g_state.vpnList = num(L"--vpn-list=", 0);
+    g_state.limitsDemo = num(L"--limits=", 0);
     if (c.find(L"--relay-demo") != std::wstring::npos) relays::UseDemoList();
     if (c.find(L"--vf-confirm") != std::wstring::npos) g_state.vfPreview = 2;
     if (c.find(L"--vf-downloading") != std::wstring::npos) g_state.vfPreview = 4;
@@ -749,9 +1107,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
   }
   Engine engine(g_cfg);
-  g_eng = &engine;
+  Backend back(remoteMode ? nullptr : &engine);
+  g_back = &back;
   g_state.cfg = &g_cfg;
-  g_state.eng = &engine;
+  g_state.eng = &back;
+  // Remote: the settings are the service's, read through the pipe, so the window
+  // and the service can never disagree about what is being enforced.
+  if (remoteMode) back.loadConfig(g_cfg);
   g_state.driverOff = g_cfg.noDriver;
   g_state.lightMode = g_cfg.lightMode && !g_cfg.noDriver;
   // Anything a previous run left behind (a crash, a killed process) is cleared
@@ -764,13 +1126,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       stale.close();
     }
   }
-  if (g_state.driverOff)
+  if (remoteMode) {
+    g_state.engineOk = true;  // the service is the engine; the window only asks
+  } else if (g_state.driverOff) {
     g_state.engineOk = false;
-  else if (g_state.lightMode)
+  } else if (g_state.lightMode) {
     g_state.engineOk = engine.startLight(g_state.engineErr);
-  else
+  } else {
     g_state.engineOk = engine.start(g_state.engineErr);
-  if (!engageArg.empty()) engine.engage(engageArg);
+  }
+  if (!engageArg.empty()) back.engage(engageArg);
   // Test hook: pin the guard's decision so a measurement can compare the same
   // traffic with and without the clamp. Not reachable from the interface.
   if (std::wstring(cmdLine ? cmdLine : L"").find(L"--ping-force") != std::wstring::npos)

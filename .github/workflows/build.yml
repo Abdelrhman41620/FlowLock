@@ -67,6 +67,86 @@ jobs:
           foreach ($k in @("router","cloudflare","google")) { $x = $j.$k; Write-Host "TEST doctor $k addr=$($x.addr) sent=$($x.sent) lost=$($x.lost) avg=$($x.avgMs)" }
           $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
           Write-Host "TEST doctor driver-service-present-after-run = $($null -ne $drv)"
+      - name: Per-connection limits self-test (matching order, rate, one bucket per connection)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--conn-selftest" -PassThru -Wait
+          Write-Host "TEST conn-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\conn-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST conn $_" }
+          if ($p.ExitCode -ne 0) { throw "per-connection self-test failed" }
+      - name: Quota logic self-test (fake clock, resets, actions, persistence)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--quota-selftest" -PassThru -Wait
+          Write-Host "TEST quota-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\quota-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST quota $_" }
+      - name: History and connection log self-test (days, prune, save/load, CSV, log cap)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--stats-selftest" -PassThru -Wait
+          Write-Host "TEST stats-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\stats-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST stats $_" }
+          if ($p.ExitCode -ne 0) { throw "history and connection log self-test failed" }
+      - name: Settings round-trip (priorities, quotas with a top-up, filter ports survive a save and reload)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--config-roundtrip" -PassThru -Wait -RedirectStandardOutput "$env:TEMP\cfgrt.txt"
+          Get-Content "$env:TEMP\cfgrt.txt" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST config $_" }
+          Write-Host "TEST config-roundtrip exit=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "settings did not survive a save and reload" }
+      - name: Pipe framing self-test (split reads, two in one read, absurd length)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--ipc-selftest" -PassThru -Wait
+          Write-Host "TEST ipc-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\ipc-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST ipc $_" }
+          if ($p.ExitCode -ne 0) { throw "pipe framing self-test failed" }
+      - name: Export writes both CSV files
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $d = Join-Path $env:TEMP "fl-stats-export"
+          if (Test-Path $d) { Remove-Item $d -Recurse -Force }
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--export-stats=$d" -PassThru -Wait
+          Write-Host "TEST export-stats exit=$($p.ExitCode)"
+          $h = Join-Path $d "flowlock-history.csv"
+          $c = Join-Path $d "flowlock-connections.csv"
+          Write-Host "TEST export history-csv=$([bool](Test-Path $h)) connections-csv=$([bool](Test-Path $c))"
+          if ($p.ExitCode -ne 0) { throw "export failed" }
+          if (-not (Test-Path $h)) { throw "history csv missing" }
+          if (-not (Test-Path $c)) { throw "connections csv missing" }
+          Write-Host "TEST export history-header=$(Get-Content $h -TotalCount 1)"
+          Write-Host "TEST export connections-header=$(Get-Content $c -TotalCount 1)"
+          if ($p.ExitCode -ne 0) { throw "quota self-test failed" }
+      - name: Priority scheduler self-test (synthetic traffic, no driver)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--prio-selftest" -PassThru -Wait
+          Write-Host "TEST prio-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\prio-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST prio $_" }
+          if ($p.ExitCode -ne 0) { throw "priority self-test failed" }
+      - name: Line measurement (real HTTPS run against the speed endpoints)
+        shell: pwsh
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--linemeasure-test" -PassThru -Wait
+          Write-Host "TEST linemeasure exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\linemeasure-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST linemeasure $_" }
+      - name: Tunnel mask self-test (relay packets are not an app's traffic)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tunnelmask-selftest" -PassThru -Wait
+          Write-Host "TEST tunnelmask-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\tunnelmask-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST tunnelmask $_" }
+          if ($p.ExitCode -ne 0) { throw "tunnel mask self-test failed" }
       - name: Ping Guard logic self-test (synthetic probes, no driver)
         shell: pwsh
         timeout-minutes: 2
@@ -206,8 +286,7 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("game-osd",1,0,0),@("game-osd-ar",1,0,1),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("voicefix-eye",4,0,0),@("vpn-eye",5,0,0),@("settings-eye",6,0,0),@("features-eye",7,0,0),@("about-eye",8,0,0),
-                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("doctor-ar",3,0,1),@("voicefix-ar",4,0,1),@("voicefix-ready",4,0,0),@("vpn-ar",5,0,1),@("vpn-ready",5,0,0),@("vpn-connected",5,0,0),@("vpn-connected-ar",5,0,1),@("vpn-list",5,0,0),@("vpn-list-ar",5,0,1),@("settings-ar",6,0,1),@("features-ar",7,0,1),@("about-ar",8,0,1),
+          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("voicefix-eye",4,0,0),@("vpn-eye",5,0,0),@("settings-eye",6,0,0),@("features-eye",7,0,0),@("about-eye",8,0,0),@("limits-eye",9,0,0),@("history-eye",10,0,0),@("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("doctor-ar",3,0,1),@("voicefix-ar",4,0,1),@("voicefix-ready",4,0,0),@("vpn-ar",5,0,1),@("vpn-ready",5,0,0),@("vpn-connected",5,0,0),@("vpn-connected-ar",5,0,1),@("vpn-list",5,0,0),@("vpn-list-ar",5,0,1),@("settings-ar",6,0,1),@("features-ar",7,0,1),@("about-ar",8,0,1),@("limits-ar",9,0,1),@("history-ar",10,0,1),@("game-osd",1,0,0),@("game-osd-ar",1,0,1)
                     @("apps-light",0,1,0),@("about-light",8,1,0),@("apps-nebula",0,4,0),
                     @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1),
                     @("shell-apps",0,7,0),@("shell-game",1,7,0),@("shell-ping",2,7,0),@("shell-doctor",3,7,0),@("shell-voicefix",4,7,0),@("shell-vpn",5,7,0),@("shell-settings",6,7,0),@("shell-features",7,7,0),@("shell-about",8,7,0),
@@ -898,6 +977,228 @@ jobs:
           $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\c.bin -TimeoutSec 15; Write-Host "TEST block: download SUCCEEDED (bad)" } catch { Write-Host "TEST block: download failed as expected after $(((Get-Date)-$t0).TotalSeconds)s" }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: Priority test (real traffic through WinDivert, a Low app yields to a Critical one)
+        shell: pwsh
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
+          $hi = Join-Path $env:TEMP "fl-high.exe"; $lo = Join-Path $env:TEMP "fl-low.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $hi -Force
+          Copy-Item "$env:WINDIR\System32\curl.exe" $lo -Force
+          $url = "https://speed.cloudflare.com/__down?bytes=200000000"
+          # The line is set by hand to 3000 KB/s so the expected cap is the same on any runner.
+          '{"prioOn":true,"lineDownKB":3000,"lineUpKB":3000,"prio":{"fl-high.exe":0,"fl-low.exe":3}}' | Set-Content (Join-Path $dir "config.json")
+          $app = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 7
+          function Run-Low($label) {
+            $out = Join-Path $env:TEMP "prio-low-$label.txt"
+            $q = Start-Process $lo -ArgumentList "-s","-o","NUL","--max-time","9","-w","%{size_download}",$url -PassThru -RedirectStandardOutput $out
+            Start-Sleep -Seconds 5
+            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+            if ($st) { Write-Host "TEST prio $label status clamping=$($st.prioClamping) line=$($st.lineDownKBs)KB/s apps=$(($st.apps | ForEach-Object { "$($_.name):lvl$($_.level):down$([int]($_.downBps/1024)):thr$($_.throttled)" }) -join ' ')" }
+            $q.WaitForExit()
+            $bytes = [double](Get-Content $out -Raw)
+            return [math]::Round($bytes / 9 / 1024, 0)
+          }
+          $a = Run-Low "high-idle"
+          Write-Host "TEST prio low app, nothing above it sending: $a KB/s"
+          $h = Start-Process $hi -ArgumentList "-s","-o","NUL","--max-time","30","--limit-rate","1M",$url -PassThru
+          Start-Sleep -Seconds 6
+          $b = Run-Low "high-sending"
+          Write-Host "TEST prio low app, Critical app sending ~1 MB/s: $b KB/s (line 3000 KB/s, expected near 0.85*3000-1024 = 1526)"
+          Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 6
+          $c = Run-Low "released"
+          Write-Host "TEST prio low app after the Critical app stopped: $c KB/s"
+          $okB = ($b -gt 800) -and ($b -lt 2600)
+          $okA = $a -gt $b * 1.5
+          $okC = $c -gt $b * 1.5
+          Write-Host "TEST prio RESULT yields-while-critical-sends=$okB unlimited-when-alone=$okA released-after-stop=$okC"
+          $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: "Quota test (real traffic: an app is blocked once it passes its quota)"
+        shell: pwsh
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
+          Remove-Item (Join-Path $dir "quota-usage.txt") -Force -ErrorAction SilentlyContinue
+          $q = Join-Path $env:TEMP "fl-quota.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $q -Force
+          $url = "https://speed.cloudflare.com/__down?bytes=200000000"
+          '{"quotas":[{"id":"q1","app":"fl-quota.exe","limitMB":5,"dir":0,"period":2,"resetDay":1,"resetHour":0,"action":2,"throttleKB":64,"enabled":true}]}' | Set-Content (Join-Path $dir "config.json")
+          $app = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 7
+          $out = Join-Path $env:TEMP "quota-1.txt"
+          $c = Start-Process $q -ArgumentList "-s","-o","NUL","--max-time","20","-w","%{size_download}",$url -PassThru -Wait -RedirectStandardOutput $out
+          $first = [double](Get-Content $out -Raw)
+          Write-Host "TEST quota first download (limit 5 MB, action block): $([math]::Round($first/1MB,1)) MB moved before it was cut"
+          Start-Sleep -Seconds 3
+          $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+          Write-Host "TEST quota status: $(($st.quotas | ForEach-Object { "$($_.id) used=$($_.usedMB)MB limit=$($_.limitMB)MB reached=$($_.reached)" }) -join '; ')"
+          $out2 = Join-Path $env:TEMP "quota-2.txt"
+          $c2 = Start-Process $q -ArgumentList "-s","-o","NUL","--max-time","10","-w","%{size_download}",$url -PassThru -Wait -RedirectStandardOutput $out2
+          $second = [double](Get-Content $out2 -Raw)
+          Write-Host "TEST quota second download after the limit: $([math]::Round($second/1MB,2)) MB"
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $saved = Get-Content (Join-Path $dir "quota-usage.txt") -ErrorAction SilentlyContinue
+          Write-Host "TEST quota usage file after stop: $saved"
+          Write-Host "TEST quota RESULT cut-near-limit=$($first -gt 4MB -and $first -lt 40MB) second-blocked=$($second -lt 0.5MB) saved=$([bool]$saved)"
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "quota-usage.txt") -Force -ErrorAction SilentlyContinue
+      - name: Parity shots (Limits and History, after real traffic has made real rows)
+        shell: pwsh
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
+          # Real decisions, so the tables are shot with something in them: one
+          # blocked app and one limited app, then long enough for the engine's
+          # 30 s flush to put them on disk.
+          $blk = Join-Path $env:TEMP "fl-blocked.exe"; $lim = Join-Path $env:TEMP "fl-limited.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $blk -Force
+          Copy-Item "$env:WINDIR\System32\curl.exe" $lim -Force
+          # A quota as well, so the Quotas card is shot with a real bar and the
+          # log is shot with a quota-blocked verdict, not just a limited one.
+          # A saved filter rule too, so the rule row (handle, spec, two rates, two switches) is shot in both languages instead of only the empty state.
+          '{"rules":{"fl-blocked.exe":{"downKB":0,"upKB":0,"block":true},"fl-limited.exe":{"downKB":300,"upKB":0,"block":false}},"quotas":[{"id":"q1","app":"fl-limited.exe","limitMB":2,"dir":0,"period":2,"resetDay":1,"resetHour":0,"action":2,"throttleKB":64,"enabled":true}],"connRules":[{"app":"fl-limited.exe","remote":"162.150.140.220/32","port":443,"localPort":0,"proto":6,"downKB":50,"upKB":0,"block":false,"enabled":true}]}' | Set-Content (Join-Path $dir "config.json")
+          $app = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 6
+          $url = "https://speed.cloudflare.com/__down?bytes=3000000"
+          Start-Process $blk -ArgumentList "-s","-o","NUL","--max-time","10",$url -Wait -ErrorAction SilentlyContinue | Out-Null
+          Start-Process $lim -ArgumentList "-s","-o","NUL","--max-time","10",$url -Wait -ErrorAction SilentlyContinue | Out-Null
+          Start-Sleep -Seconds 34
+          Get-ChildItem $dir -Filter "conn-log-*.txt" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST parity log $($_.Name) lines=$((Get-Content $_.FullName).Count)" }
+          Write-Host "TEST parity stats-file=$([bool](Test-Path (Join-Path $dir 'stats.txt')))"
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $shots = @(@("limits-prio",9,0,0,""),@("limits-quota",9,0,0," --limits=1"),@("limits-filters",9,0,0," --limits=2"),
+                     @("limits-prio-ar",9,0,1,""),@("limits-quota-ar",9,0,1," --limits=1"),@("limits-filters-ar",9,0,1," --limits=2"),
+                     @("history",10,0,0,""),@("history-ar",10,0,1,""),@("history-light",10,1,0,""))
+          foreach ($t in $shots) {
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3])$($t[4])" -PassThru
+            Start-Sleep -Seconds 8
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("dist/shots/$($t[0]).png")
+            Write-Host "SMOKE $($t[0]) alive=$(-not $p.HasExited)"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: Service test (install, start, answer the window over the pipe, stop, internet survives)
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = "dist/FlowLock/FlowLock.exe"
+          try {
+            $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
+            Write-Host "TEST service install-exit=$($i.ExitCode)"
+            if ($i.ExitCode -ne 0) { throw "service install failed" }
+            $s = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
+            Write-Host "TEST service present=$($null -ne $s)"
+            if (-not $s) { throw "the service is not registered" }
+            Start-Service FlowLockSvc
+            $deadline = (Get-Date).AddSeconds(45)
+            do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
+            Write-Host "TEST service state=$($s.Status)"
+            if ($s.Status -ne "Running") { throw "the service did not reach Running" }
+            $probeOut = Join-Path $env:TEMP "service-probe.txt"
+            $pr = Start-Process -FilePath $exe -ArgumentList "--service-probe" -PassThru -Wait -RedirectStandardOutput $probeOut
+            Get-Content $probeOut -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST service probe $_" }
+            Write-Host "TEST service probe-exit=$($pr.ExitCode)"
+            if ($pr.ExitCode -ne 0) { throw "the service did not answer the window" }
+            $cfgOut = Join-Path $env:TEMP "service-config-probe.txt"
+            $cr = Start-Process -FilePath $exe -ArgumentList "--service-config-probe" -PassThru -Wait -RedirectStandardOutput $cfgOut
+            Get-Content $cfgOut -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST service $_" }
+            Write-Host "TEST service config-probe-exit=$($cr.ExitCode)"
+            if ($cr.ExitCode -ne 0) { throw "the service did not take a config write and give it back" }
+            # While it runs, traffic must still flow: a service that enforces by
+            # cutting the line is the failure this whole stage exists to avoid.
+            $during = $false
+            for ($k = 0; $k -lt 3 -and -not $during; $k++) {
+              try { $r = Invoke-WebRequest "https://www.cloudflare.com/cdn-cgi/trace" -TimeoutSec 15 -UseBasicParsing; $during = $r.StatusCode -eq 200 } catch { Start-Sleep -Seconds 2 }
+            }
+            Write-Host "TEST service https-while-running=$during"
+            if (-not $during) { throw "the machine could not reach the internet while the service was running" }
+            Stop-Service FlowLockSvc
+            Start-Sleep -Seconds 3
+            $s.Refresh()
+            Write-Host "TEST service state-after-stop=$($s.Status)"
+            # ICMP is blocked on these runners (the doctor step shows 8 of 8 lost
+            # even to the gateway), so it cannot answer this question. Ask over
+            # HTTPS and TCP instead, and give the stack a few seconds to settle.
+            $online = $false
+            for ($k = 0; $k -lt 5 -and -not $online; $k++) {
+              try { $r = Invoke-WebRequest "https://www.cloudflare.com/cdn-cgi/trace" -TimeoutSec 15 -UseBasicParsing; $online = $r.StatusCode -eq 200 } catch { Start-Sleep -Seconds 2 }
+            }
+            $tcp = $false
+            try { $tcp = (Test-NetConnection 1.1.1.1 -Port 443 -InformationLevel Quiet -WarningAction SilentlyContinue) } catch { $tcp = $false }
+            $icmp = Test-Connection 1.1.1.1 -Count 2 -Quiet
+            Write-Host "TEST service https-after-stop=$online tcp443-after-stop=$tcp icmp-after-stop=$icmp (icmp is blocked here either way)"
+            if (-not $online) { throw "the machine lost internet when the service stopped" }
+            if (-not $tcp) { throw "TCP to 1.1.1.1:443 failed after the service stopped" }
+          } finally {
+            $u = Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait
+            Write-Host "TEST service uninstall-exit=$($u.ExitCode)"
+          }
+      - name: Window as a service client (it shows the service's numbers, and says so when the service goes)
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $exe = "dist/FlowLock/FlowLock.exe"
+          $status = Join-Path $env:APPDATA "FlowLock\status.json"
+          try {
+            $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
+            if ($i.ExitCode -ne 0) { throw "service install failed" }
+            Start-Service FlowLockSvc
+            $s = Get-Service FlowLockSvc
+            $deadline = (Get-Date).AddSeconds(45)
+            do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
+            if ($s.Status -ne "Running") { throw "the service did not reach Running" }
+            Remove-Item $status -Force -ErrorAction SilentlyContinue
+            # No switches at all: the window has to find the service by itself.
+            $w = Start-Process -FilePath $exe -PassThru
+            Start-Sleep -Seconds 12
+            Write-Host "TEST client window-alive=$(-not $w.HasExited)"
+            if ($w.HasExited) { throw "the window exited instead of connecting to the service" }
+            $st = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+            if (-not $st) { throw "the window did not write a status file" }
+            Write-Host "TEST client serviceMode=$($st.serviceMode) connected=$($st.serviceConnected) engineOk=$($st.engineOk) down=$($st.downBps) up=$($st.upBps) apps=$(@($st.apps).Count) quotas=$(@($st.quotas).Count)"
+            if (-not $st.serviceMode) { throw "the window did not switch to service mode" }
+            if (-not $st.serviceConnected) { throw "the window could not talk to the service over the pipe" }
+            # The app list is empty when nothing on the runner is moving more than
+            # a kilobyte a second, which is not a failure; live bytes are the proof
+            # that the answer came from the service and not from a cache.
+            if (($st.downBps + $st.upBps) -le 0) { throw "the window got no live numbers from the service" }
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("dist/shots/service-client.png")
+            # The service goes away under the open window: it must say so rather
+            # than keep drawing the last numbers as if they were live.
+            Stop-Service FlowLockSvc
+            Start-Sleep -Seconds 5
+            $st2 = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+            Write-Host "TEST client after-service-stop connected=$($st2.serviceConnected) mode=$($st2.serviceMode) alive=$(-not $w.HasExited)"
+            if ($st2.serviceConnected) { throw "the window still claims a connection after the service stopped" }
+            if ($w.HasExited) { throw "the window died when the service stopped" }
+            $bmp2 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+            $g2.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp2.Save("dist/shots/service-client-stopped.png")
+            Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue
+          } finally {
+            Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
+          }
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
         continue-on-error: true

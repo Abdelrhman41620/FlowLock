@@ -12,7 +12,7 @@
 // game and no hooks, and no hooks. Behaviour under anti-cheat is untested on a real session.
 namespace {
 HWND g_w = nullptr;
-Engine* g_eng = nullptr;
+Backend* g_eng = nullptr;
 Config* g_cfg = nullptr;
 HINSTANCE g_inst = nullptr;
 HFONT g_f1 = nullptr, g_f2 = nullptr;
@@ -208,7 +208,7 @@ void OverlayShutdown() {
   g_lang = -1;
 }
 
-void OverlayTick(HINSTANCE inst, Config& cfg, Engine& eng) {
+void OverlayTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   g_inst = inst;
   g_eng = &eng;
   g_cfg = &cfg;

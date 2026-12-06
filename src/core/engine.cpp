@@ -1,4 +1,6 @@
 #include "core/engine.h"
+#include "core/tunnelmask.h"
+#include "core/linebw.h"
 #include "core/light.h"
 #include "core/sensors.h"
 #include "util.h"
@@ -14,6 +16,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <shlobj.h>
 #include "windivert.h"
@@ -38,6 +41,24 @@ bool IsDesktopDrawer(const std::string& n) {
     if (n == x) return true;
   return false;
 }
+namespace {
+// The driver refuses an open for a moment after it has been replaced or its
+// service restarted (error 1072, "marked for deletion"), and briefly after a
+// hard reset (31). Giving up on the first refusal leaves the machine unshaped
+// without telling anyone, so wait a moment and ask again.
+HANDLE OpenWithRetry(const char* filter, WINDIVERT_LAYER layer, INT16 prio, UINT64 flags, DWORD& last) {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  for (int attempt = 0; attempt < 5; attempt++) {
+    h = WinDivertOpen(filter, layer, prio, flags);
+    if (h != INVALID_HANDLE_VALUE) return h;
+    last = GetLastError();
+    if (last != 1072 && last != 31) return h;
+    Sleep(200);
+  }
+  return h;
+}
+}  // namespace
+
 
 #ifndef PROCESS_POWER_THROTTLING_EXECUTION_SPEED
 #define PROCESS_POWER_THROTTLING_EXECUTION_SPEED 0x1
@@ -156,6 +177,19 @@ Engine::Engine(Config& cfg) : cfg_(cfg) {
 }
 Engine::~Engine() { stop(); }
 
+// True for addresses that never cross the ISP link: loopback, LAN, link-local,
+// multicast. A quota is about what the connection is billed for, so these are
+// not counted even though they are real traffic on the machine.
+static bool IsLanV4(uint32_t a) {
+  if ((a >> 24) == 127 || (a >> 24) == 10 || (a >> 24) == 0) return true;
+  if ((a >> 20) == (172u << 4) + 1) return true;                 // 172.16/12
+  if ((a >> 16) == (192u << 8) + 168) return true;               // 192.168/16
+  if ((a >> 16) == (169u << 8) + 254) return true;               // link-local
+  if ((a >> 28) == 14) return true;                              // multicast 224/4
+  if (a == 0xffffffffu) return true;                             // broadcast
+  return false;
+}
+
 bool IsEssentialName(const std::string& name) {
   // Windows core, shell, networking and security-product processes. Blocking
   // one of these breaks the machine's networking or its antivirus, so the
@@ -210,10 +244,11 @@ bool IsGameCompanion(const std::string& name) {
 }
 
 bool Engine::start(std::string& err) {
-  HANDLE f = WinDivertOpen("true", WINDIVERT_LAYER_FLOW, -1000,
-                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY);
+  DWORD openErr = 0;
+  HANDLE f = OpenWithRetry("true", WINDIVERT_LAYER_FLOW, -1000,
+                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY, openErr);
   if (f == INVALID_HANDLE_VALUE) {
-    DWORD e = GetLastError();
+    DWORD e = openErr;
     err = "WinDivertOpen(flow) failed, error " + std::to_string(e) +
           (e == 5 ? " (run as Administrator)" : e == 2 ? " (WinDivert64.sys missing next to the exe)" : "");
     return false;
@@ -222,10 +257,10 @@ bool Engine::start(std::string& err) {
   // never wait for FlowLock here, so an idle app cannot add ping. The
   // intercept handle opens only while there is narrowing to enforce (game
   // mode pressed, an app blocked or limited, ping guard actively clamping).
-  HANDLE s = WinDivertOpen("!loopback and (tcp or udp)", WINDIVERT_LAYER_NETWORK, -999,
-                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY);
+  HANDLE s = OpenWithRetry("!loopback and (tcp or udp)", WINDIVERT_LAYER_NETWORK, -999,
+                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY, openErr);
   if (s == INVALID_HANDLE_VALUE) {
-    DWORD e = GetLastError();
+    DWORD e = openErr;
     WinDivertClose(f);
     err = "WinDivertOpen(network) failed, error " + std::to_string(e);
     return false;
@@ -265,15 +300,21 @@ void Engine::stop() {
   while (activeSends_.load() > 0) Sleep(0);
   {
     std::lock_guard<std::mutex> tk(tapMu_);
+    // Shut the handles down before closing them: a thread sitting in
+    // WinDivertRecv must be released first, or the stop waits on a handle that
+    // is still intercepting packets. That wait is the machine losing internet.
     if (net_) {
+      WinDivertShutdown((HANDLE)net_, WINDIVERT_SHUTDOWN_BOTH);
       WinDivertClose((HANDLE)net_);
       net_ = nullptr;
     }
     if (sniff_) {
+      WinDivertShutdown((HANDLE)sniff_, WINDIVERT_SHUTDOWN_BOTH);
       WinDivertClose((HANDLE)sniff_);
       sniff_ = nullptr;
     }
     if (flow_) {
+      WinDivertShutdown((HANDLE)flow_, WINDIVERT_SHUTDOWN_BOTH);
       WinDivertClose((HANDLE)flow_);
       flow_ = nullptr;
     }
@@ -281,6 +322,14 @@ void Engine::stop() {
   for (auto& t : threads_)
     if (t.joinable()) t.join();
   threads_.clear();
+  {
+    std::lock_guard<std::mutex> lk(measureMu_);
+    if (measureThread_.joinable()) measureThread_.join();
+  }
+  if (was) {
+    saveQuotaUsage();
+    flushStats();
+  }
   if (netThread_.joinable()) netThread_.join();
   if (sniffThread_.joinable()) sniffThread_.join();
   // The light-mode thread removes its own firewall rules and QoS policies before
@@ -595,7 +644,8 @@ void Engine::openInterceptLocked(const std::string& filter) {
     net_ = nullptr;
   }
   if (netThread_.joinable()) netThread_.join();
-  HANDLE n = WinDivertOpen(filter.c_str(), WINDIVERT_LAYER_NETWORK, 0, 0);
+  DWORD openErr2 = 0;
+  HANDLE n = OpenWithRetry(filter.c_str(), WINDIVERT_LAYER_NETWORK, 0, 0, openErr2);
   if (n == INVALID_HANDLE_VALUE && filter != kPlainFilter)
     n = WinDivertOpen(kPlainFilter, WINDIVERT_LAYER_NETWORK, 0, 0);  // fall back to the full filter
   if (n == INVALID_HANDLE_VALUE) return;  // fail open: traffic untouched
@@ -713,6 +763,7 @@ void Engine::countPacket(char* data, unsigned len, void* vaddr) {
   } else {
     return;
   }
+  if (ip && tunnelmask::IsOuter(WinDivertHelperNtohl(ip->SrcAddr), WinDivertHelperNtohl(ip->DstAddr))) return;
   bool outbound = addr->Outbound != 0;
   uint16_t lport = outbound ? src : dst;
   uint16_t rport = outbound ? dst : src;
@@ -721,6 +772,8 @@ void Engine::countPacket(char* data, unsigned len, void* vaddr) {
   if (pid <= 4 || pid == selfPid_) return;
   auto p = getProc(pid);
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
+  bool lan = ip && IsLanV4(WinDivertHelperNtohl(ip->SrcAddr)) && IsLanV4(WinDivertHelperNtohl(ip->DstAddr));
+  if (!lan) (outbound ? p->qUp : p->qDown).fetch_add(len, std::memory_order_relaxed);
 }
 
 void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
@@ -743,6 +796,11 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
     sendPacket(data, len, addr);
     return;
   }
+  if (ip && tunnelmask::IsOuter(WinDivertHelperNtohl(ip->SrcAddr), WinDivertHelperNtohl(ip->DstAddr))) {
+    // The tunnel's own encrypted copy: not an app's traffic, never counted or shaped.
+    sendPacket(data, len, addr);
+    return;
+  }
   bool outbound = addr->Outbound != 0;
   uint16_t lport = outbound ? src : dst;
   uint16_t rport = outbound ? dst : src;
@@ -758,7 +816,66 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
   }
   auto p = getProc(pid);
   if (p->blocked) return;  // dropped
+  if (ip) {
+    // Remember where this connection goes, for the connection log. No lock and
+    // no allocation here: one atomic store into a fixed slot.
+    uint64_t fk = ((uint64_t)proto << 32) | ((uint64_t)lport << 16) | rport;
+    size_t slot = (size_t)((fk * 11400714819323198485ull) >> 52) & (kRemoteSlots - 1);
+    remoteAddrs_[slot].store(WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr),
+                             std::memory_order_relaxed);
+    remoteKeys_[slot].store(fk, std::memory_order_release);
+  }
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
+  {
+    bool lan = ip && IsLanV4(WinDivertHelperNtohl(ip->SrcAddr)) && IsLanV4(WinDivertHelperNtohl(ip->DstAddr));
+    if (!lan) (outbound ? p->qUp : p->qDown).fetch_add(len, std::memory_order_relaxed);
+  }
+  {
+    // Quota budget on the packet path: past the room the quota left, the packet
+    // is dropped, so a fast line cannot run far over between two ticks. The
+    // game and the allowed apps never reach this code (they bypass the intercept).
+    bool over = false;
+    for (int b = 0; b < 3; b++) {
+      if (b == 1 && outbound) continue;
+      if (b == 2 && !outbound) continue;
+      int64_t room = p->qb[b].room.load(std::memory_order_relaxed);
+      if (room >= 0 && p->qb[b].spent.fetch_add(len, std::memory_order_relaxed) + len > (uint64_t)room) over = true;
+      int64_t mroom = mqb_[b].room.load(std::memory_order_relaxed);
+      if (mroom >= 0 && !p->neverNarrow.load(std::memory_order_relaxed) &&
+          mqb_[b].spent.fetch_add(len, std::memory_order_relaxed) + len > (uint64_t)mroom)
+        over = true;
+    }
+    if (over) return;
+  }
+  {
+    // Per-connection limits: one rule per connection, matched on the remote
+    // address, port and protocol. A game, an allowed app or anything protected
+    // is never touched here.
+    std::shared_ptr<const Policy> pol;
+    {
+      std::lock_guard<std::mutex> lk(polMu_);
+      pol = policy_;
+    }
+    if (pol && !pol->conn.empty() && !p->neverNarrow.load(std::memory_order_relaxed)) {
+      connlimit::Key k;
+      k.remote = ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0;
+      k.remotePort = rport;
+      k.localPort = lport;
+      k.proto = proto;
+      int ri = connlimit::MatchIndex(pol->conn, p->name, k);
+      if (ri >= 0) {
+        const connlimit::Rule& r = pol->conn[(size_t)ri];
+        if (r.block) return;
+        uint64_t cap = outbound ? r.upBps : r.downBps;
+        if (cap > 0) {
+          double nowS = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+          std::lock_guard<std::mutex> cl(connMu_);
+          // One budget per rule, shared by every connection it catches.
+          if (connBuckets_.over((uint32_t)ri, cap, len, outbound, nowS)) return;
+        }
+      }
+    }
+  }
   uint64_t rate = (outbound ? p->limUp : p->limDown).load(std::memory_order_relaxed);
   if (rate == 0) {
     sendPacket(data, len, addr);
@@ -780,7 +897,12 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
     sendPacket(data, len, addr);
     return;
   }
-  size_t maxQ = std::max<size_t>(64 * 1024, (size_t)(rate * 0.3));
+  // How long a packet may wait. Sending can wait a little (it smooths bursts
+  // without hurting anyone); receiving cannot: a held inbound packet is latency
+  // the game feels, so the queue is 25 ms of traffic and the rest is dropped so
+  // the sender's TCP backs off.
+  size_t maxQ = outbound ? std::max<size_t>(64 * 1024, (size_t)(rate * 0.3))
+                         : std::max<size_t>(8 * 1024, (size_t)(rate * 0.025));
   if (L.qbytes + len > maxQ) return;  // tail drop, TCP backs off
   Pkt pk;
   pk.data.assign(data, data + len);
@@ -899,10 +1021,450 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
       throttled = true;
     }
   }
+  // A reached quota. Never applies to the game, the allowed apps, FlowLock
+  // itself or anything protected, so a machine-wide quota cannot take the
+  // whole machine offline.
+  if (!protectedProc && !game && !allowlisted) {
+    if (p.quotaBlock.load(std::memory_order_relaxed)) blocked = true;
+    uint64_t qt = p.quotaThrottle.load(std::memory_order_relaxed);
+    if (qt > 0 && !blocked) {
+      down = minNZ(down, qt);
+      up = minNZ(up, qt);
+      throttled = true;
+    }
+  }
+  if (pol.prioOn && !blocked && !protectedProc && !game && !allowlisted) {
+    uint64_t pd = p.prioDown.load(std::memory_order_relaxed), pu = p.prioUp.load(std::memory_order_relaxed);
+    if (pd > 0) { down = minNZ(down, pd); throttled = true; }
+    if (pu > 0) { up = minNZ(up, pu); throttled = true; }
+  }
   p.throttled = throttled;
   p.limDown = down;
   p.limUp = up;
   p.blocked = blocked;
+}
+
+std::vector<quota::Status> Engine::quotaStatus() {
+  std::lock_guard<std::mutex> lk(quotaMu_);
+  return quota_.status();
+}
+
+std::vector<quota::Event> Engine::takeQuotaEvents() {
+  std::lock_guard<std::mutex> lk(quotaMu_);
+  std::vector<quota::Event> out;
+  out.swap(quotaEvents_);
+  return out;
+}
+
+void Engine::resetQuota(const std::string& id) {
+  std::lock_guard<std::mutex> lk(quotaMu_);
+  quota_.reset(id);
+}
+
+void Engine::updateStats(const std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>>& deltas) {
+  if (deltas.empty()) return;
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  int64_t day = stats::DayNumber(st.wYear, st.wMonth, st.wDay);
+  std::lock_guard<std::mutex> lk(statsMu_);
+  for (auto& d : deltas) statsHist_.add(d.first, day, d.second.first, d.second.second);
+  if (day != lastStatsDay_) {
+    lastStatsDay_ = day;
+    statsHist_.prune(day, 90);  // weeks of history, not a lifetime of it
+  }
+}
+
+// One line per connection decision, written only when a connection is first
+// seen or when what happens to it changes, so the log stays readable.
+void Engine::logDecisions(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol) {
+  std::unordered_map<uint32_t, std::shared_ptr<Proc>> byPid;
+  for (auto& p : list) byPid[p->pid] = p;
+  std::unordered_map<uint64_t, uint32_t> flows;
+  {
+    std::lock_guard<std::mutex> lk(flowMu_);
+    flows = flows_;
+  }
+  if (flows.empty()) return;
+  std::vector<stats::Entry> fresh;
+  for (auto& f : flows) {
+    auto pit = byPid.find(f.second);
+    if (pit == byPid.end()) continue;
+    Proc& p = *pit->second;
+    if (p.name == "flowlock.exe" || p.name == "unknown") continue;
+    stats::Verdict v = stats::Verdict::Allowed;
+    std::string rule;
+    if (p.blocked.load()) {
+      if (p.quotaBlock.load()) {
+        v = stats::Verdict::QuotaBlocked;
+        rule = "quota";
+      } else if (panic_) {
+        v = stats::Verdict::Panic;
+        rule = "panic mute";
+      } else if (pol.engaged && !p.allowed && !p.isGame) {
+        v = stats::Verdict::GameMode;
+        rule = "game mode";
+      } else {
+        v = stats::Verdict::Blocked;
+        rule = "rule:" + p.name;
+      }
+    } else if (p.quotaThrottle.load() > 0) {
+      v = stats::Verdict::Limited;
+      rule = "quota throttle";
+    } else if (p.prioDown.load() > 0 || p.prioUp.load() > 0) {
+      v = stats::Verdict::Limited;
+      rule = "priority";
+    } else if (p.limDown.load() > 0 || p.limUp.load() > 0) {
+      v = stats::Verdict::Limited;
+      rule = "rule:" + p.name;
+    }
+    if (v == stats::Verdict::Allowed) continue;  // the log is about decisions, not everything
+    std::string tag = std::string(stats::VerdictName(v)) + "|" + rule;
+    auto it = loggedFlows_.find(f.first);
+    if (it != loggedFlows_.end() && it->second == tag) continue;
+    loggedFlows_[f.first] = tag;
+    stats::Entry e;
+    e.ts = (int64_t)std::chrono::duration_cast<std::chrono::seconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+               .count();
+    e.app = p.name;
+    size_t slot = (size_t)((f.first * 11400714819323198485ull) >> 52) & (kRemoteSlots - 1);
+    if (remoteKeys_[slot].load(std::memory_order_acquire) == f.first)
+      e.remote = connlimit::ToText(remoteAddrs_[slot].load(std::memory_order_relaxed));
+    e.remotePort = (uint16_t)(f.first & 0xffff);
+    e.proto = (uint8_t)(f.first >> 32);
+    e.verdict = v;
+    e.rule = rule;
+    fresh.push_back(e);
+  }
+  if (loggedFlows_.size() > 4096) loggedFlows_.clear();
+  if (fresh.empty()) return;
+  std::lock_guard<std::mutex> lk(statsMu_);
+  for (auto& e : fresh) connLogBuf_ += stats::FormatEntry(e);
+}
+
+void Engine::flushStats() {
+  std::string histText, logText;
+  {
+    std::lock_guard<std::mutex> lk(statsMu_);
+    histText = statsHist_.save();
+    logText.swap(connLogBuf_);
+  }
+  std::error_code ec;
+  {
+    std::ofstream f(FlowLockDataDir() / L"stats.txt", std::ios::trunc);
+    if (f) f << histText;
+  }
+  if (!logText.empty()) {
+    auto path = FlowLockDataDir() / connLogPath().c_str();
+    // The line count is kept in memory: reading the whole log back on every
+    // flush is what made a 30 second flush cost more as the log grew.
+    const std::string today = connLogPath();
+    if (logPath_ != today) {
+      logPath_ = today;
+      logLines_ = 0;
+      std::ifstream in(path, std::ios::binary);
+      if (in) {
+        std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        for (char ch : s)
+          if (ch == '\n') logLines_++;
+      }
+    }
+    for (char ch : logText)
+      if (ch == '\n') logLines_++;
+    if (logLines_ > 20000) {
+      // Only rewrite the file when it has actually outgrown its cap: appending
+      // is one small write, rewriting the whole file is not.
+      std::string existing;
+      {
+        std::ifstream in(path, std::ios::binary);
+        if (in) existing.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      }
+      existing += logText;
+      existing = stats::TrimLog(existing, 20000);
+      std::ofstream out(path, std::ios::trunc);
+      if (out) out << existing;
+      logLines_ = 0;
+      for (char ch : existing)
+        if (ch == '\n') logLines_++;
+    } else {
+      std::ofstream out(path, std::ios::app);
+      if (out) out << logText;
+    }
+  }
+}
+
+std::string Engine::connLogPath() {
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  char buf[32];
+  snprintf(buf, sizeof(buf), "conn-log-%04d%02d%02d.txt", st.wYear, st.wMonth, st.wDay);
+  return buf;
+}
+
+std::vector<stats::Day> Engine::appHistory(const std::string& app) {
+  std::lock_guard<std::mutex> lk(statsMu_);
+  return statsHist_.app(app);
+}
+
+std::vector<std::string> Engine::historyApps() {
+  std::lock_guard<std::mutex> lk(statsMu_);
+  return statsHist_.apps();
+}
+
+std::string Engine::exportHistoryCsv() {
+  std::lock_guard<std::mutex> lk(statsMu_);
+  return statsHist_.csv();
+}
+
+std::vector<stats::Entry> Engine::recentConnections(size_t max) {
+  std::vector<stats::Entry> out;
+  std::ifstream in(FlowLockDataDir() / connLogPath().c_str(), std::ios::binary);
+  if (!in) return out;
+  std::vector<std::string> lines;
+  std::string line;
+  while (std::getline(in, line)) lines.push_back(line);
+  for (size_t i = lines.size(); i > 0 && out.size() < max; i--) {
+    stats::Entry e;
+    if (stats::ParseEntry(lines[i - 1], &e)) out.push_back(e);
+  }
+  return out;
+}
+
+size_t Engine::connTracked() {
+  std::lock_guard<std::mutex> lk(connMu_);
+  return connBuckets_.size();
+}
+
+void Engine::saveQuotaUsage() {
+  std::string text;
+  {
+    std::lock_guard<std::mutex> lk(quotaMu_);
+    text = quota_.save();
+  }
+  std::error_code ec;
+  auto path = FlowLockDataDir() / L"quota-usage.txt";
+  auto tmp = FlowLockDataDir() / L"quota-usage.tmp";
+  {
+    std::ofstream f(tmp, std::ios::trunc);
+    if (!f) return;
+    f << text;
+  }
+  std::filesystem::rename(tmp, path, ec);
+}
+
+// Once per control tick: configure the tracker from the settings, roll periods,
+// raise events, and tell each process whether a reached quota covers it.
+void Engine::updateQuotas(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol, bool pingActive,
+                          double) {
+  std::vector<quota::Def> defs;
+  {
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    defs = cfg_.quotas;
+  }
+  SYSTEMTIME st;
+  GetLocalTime(&st);
+  static bool statsLoaded = false;
+  if (!statsLoaded) {
+    statsLoaded = true;
+    std::ifstream f(FlowLockDataDir() / L"stats.txt");
+    if (f) {
+      std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      std::lock_guard<std::mutex> lk(statsMu_);
+      statsHist_.load(text);
+    }
+  }
+  quota::LocalTime lt;
+  lt.year = st.wYear; lt.month = st.wMonth; lt.day = st.wDay; lt.hour = st.wHour; lt.minute = st.wMinute;
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lk(quotaMu_);
+    if (!quotaLoaded_) {
+      quotaLoaded_ = true;
+      std::ifstream f(FlowLockDataDir() / L"quota-usage.txt");
+      if (f) {
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        quota_.load(text);
+      }
+    }
+    quota_.configure(defs);
+    for (auto& e : quota_.tick(lt)) quotaEvents_.push_back(e);
+    for (int b = 0; b < 3; b++) {
+      mqb_[b].room = quota_.blockRoom("*", b);
+      mqb_[b].spent = 0;
+    }
+    if (quotaEvents_.size() > 64) quotaEvents_.erase(quotaEvents_.begin(), quotaEvents_.end() - 64);
+    for (auto& p : list) {
+      for (int bi = 0; bi < 3; bi++) {
+        p->qb[bi].room = p->name == "unknown" ? -1 : quota_.blockRoom(p->name, bi);
+        p->qb[bi].spent = 0;
+      }
+      bool b = quota_.blocked(p->name);
+      uint64_t t = quota_.throttleBps(p->name);
+      if (p->quotaBlock.load() != b || p->quotaThrottle.load() != t) {
+        p->quotaBlock = b;
+        p->quotaThrottle = t;
+        changed = true;
+      }
+    }
+  }
+  if (changed)
+    for (auto& p : list) applyPolicy(*p, pol, pingActive);
+  auto now = Clock::now();
+  if (std::chrono::duration<double>(now - lastQuotaSave_).count() > 30.0) {
+    lastQuotaSave_ = now;
+    if (!defs.empty()) saveQuotaUsage();
+  }
+}
+
+int Engine::prioLevelOf(const std::string& exe) {
+  std::shared_ptr<const Policy> pol;
+  {
+    std::lock_guard<std::mutex> lk(polMu_);
+    pol = policy_;
+  }
+  if (!pol) return prio::Normal;
+  if (pol->games.count(exe) && !IsLauncherName(exe)) return prio::Critical;
+  auto it = pol->prio.find(exe);
+  return it != pol->prio.end() ? std::clamp(it->second, 0, 3) : (int)prio::Normal;
+}
+
+bool Engine::measureLineNow() {
+  if (measuring_.exchange(true)) return false;
+  // Two threads can ask at once (the window and the service pipe), and moving or
+  // joining a running thread outside a lock is undefined behaviour.
+  std::lock_guard<std::mutex> lk(measureMu_);
+  if (measureThread_.joinable()) measureThread_.join();
+  lastMeasure_ = Clock::now();
+  measureThread_ = std::thread([this]() {
+    linebw::Result r = linebw::Measure(6, &running_);
+    if (r.ok && running_) setLineMeasured(r.downBps, r.upBps);
+    measuring_ = false;
+  });
+  return true;
+}
+
+// A measurement is the best evidence there is, so it replaces the stored value
+// (a line can get slower as well as faster). Passive learning only raises it.
+void Engine::setLineMeasured(double d, double u) {
+  if (d > 0) {
+    learnedDown_ = d;
+    measuredDown_ = d;
+  }
+  if (u > 0) {
+    learnedUp_ = u;
+    measuredUp_ = u;
+  }
+  if (d > 0 || u > 0) {
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    cfg_.autoDownKB = (int)(learnedDown_.load() / 1024.0);
+    cfg_.autoUpKB = (int)(learnedUp_.load() / 1024.0);
+    cfg_.dirty = true;
+  }
+}
+
+// Runs once per control tick after the speeds are fresh: learns the line's
+// capacity, asks the scheduler who must wait, and applies the answer.
+void Engine::updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol,
+                              bool pingActive) {
+  auto now = Clock::now();
+  // Capacity: typed in wins; otherwise the best the app has seen or measured.
+  // The passive part only ever raises it: a quiet evening must not shrink it.
+  double manualD = 0, manualU = 0;
+  {
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    manualD = (double)cfg_.lineDownKB * 1024.0;
+    manualU = (double)cfg_.lineUpKB * 1024.0;
+    if (learnedDown_ == 0 && cfg_.autoDownKB > 0) learnedDown_ = (double)cfg_.autoDownKB * 1024.0;
+    if (learnedUp_ == 0 && cfg_.autoUpKB > 0) learnedUp_ = (double)cfg_.autoUpKB * 1024.0;
+  }
+  idleNow_ = totDown_.load() < 32.0 * 1024 && totUp_.load() < 32.0 * 1024;
+  // With no capacity known, or a stale one, measure it while the line is idle:
+  // first run, and again after a day. Never while a game is engaged.
+  if (pol.prioOn && manualD <= 0 && manualU <= 0 && idleNow_ && !engaged_ && !measuring_ && !pingActive) {
+    bool never = lastMeasure_.time_since_epoch().count() == 0;
+    bool unknown = learnedDown_ == 0 || learnedUp_ == 0;
+    double since = never ? 1e9 : std::chrono::duration<double>(now - lastMeasure_).count();
+    if (never || (unknown && since > 120.0) || since > 86400.0) measureLineNow();
+  }
+  avgDown_ = avgDown_ * 0.8 + totDown_.load() * 0.2;
+  avgUp_ = avgUp_ * 0.8 + totUp_.load() * 0.2;
+  // Only trust a peak that was reached with nothing slowed by us.
+  bool slowed = false;
+  for (auto& p : list)
+    if (p->limDown.load() > 0 || p->limUp.load() > 0) { slowed = true; break; }
+  if (!slowed) {
+    if (avgDown_ > learnedDown_) learnedDown_ = avgDown_;
+    if (avgUp_ > learnedUp_) learnedUp_ = avgUp_;
+  }
+  // A passive peak only ever rose, which lets one ISP burst inflate the
+  // estimate for good and switch shaping off. It now fades 2% a day toward the
+  // last real measurement and can never sit more than 10% above it.
+  double dtSec = std::max(0.05, std::chrono::duration<double>(now - lastLineDecay_).count());
+  lastLineDecay_ = now;
+  if (measuredDown_ > 0 || measuredUp_ > 0) {
+    if (measuredDown_ > 0) {
+      double d = learnedDown_.load() * (1.0 - 0.02 * std::min(dtSec, 3600.0) / 86400.0);
+      learnedDown_ = std::min(d, measuredDown_ * 1.10);
+    }
+    if (measuredUp_ > 0) {
+      double u = learnedUp_.load() * (1.0 - 0.02 * std::min(dtSec, 3600.0) / 86400.0);
+      learnedUp_ = std::min(u, measuredUp_ * 1.10);
+    }
+  }
+  lineDown_ = manualD > 0 ? manualD : learnedDown_.load();
+  lineUp_ = manualU > 0 ? manualU : learnedUp_.load();
+  if (std::chrono::duration<double>(now - lastSaveLine_).count() > 60.0) {
+    lastSaveLine_ = now;
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    int d = (int)(learnedDown_.load() / 1024.0), u = (int)(learnedUp_.load() / 1024.0);
+    if (d != cfg_.autoDownKB || u != cfg_.autoUpKB) {
+      cfg_.autoDownKB = d;
+      cfg_.autoUpKB = u;
+      cfg_.dirty = true;
+    }
+  }
+
+  std::vector<prio::App> apps;
+  std::vector<std::shared_ptr<Proc>> byIdx;
+  if (pol.prioOn) {
+    for (auto& p : list) {
+      prio::App a;
+      a.id = p->pid;
+      if (p->isGame && !IsLauncherName(p->name)) {
+        a.level = prio::Critical;
+      } else {
+        auto it = pol.prio.find(p->name);
+        a.level = it != pol.prio.end() ? std::clamp(it->second, 0, 3) : (int)prio::Normal;
+      }
+      p->level = a.level;
+      a.eligible = !p->neverNarrow.load() && !p->blocked.load();
+      a.down = p->downBps;
+      a.up = p->upBps;
+      a.idleSec = std::chrono::duration<double>(now - p->lastActive).count();
+      apps.push_back(a);
+      byIdx.push_back(p);
+    }
+  }
+  std::unordered_map<uint32_t, prio::Caps> caps;
+  if (pol.prioOn) {
+    double t = std::chrono::duration<double>(now.time_since_epoch()).count();
+    caps = sched_.update(t, lineDown_, lineUp_, apps);
+  } else {
+    sched_.reset();
+  }
+  prioClamp_ = pol.prioOn && (sched_.clampOn(0) || sched_.clampOn(1));
+  bool changed = false;
+  for (auto& p : list) {
+    auto it = caps.find(p->pid);
+    uint64_t d = it != caps.end() ? it->second.down : 0, u = it != caps.end() ? it->second.up : 0;
+    if (p->prioDown.load() != d || p->prioUp.load() != u) {
+      p->prioDown = d;
+      p->prioUp = u;
+      changed = true;
+    }
+  }
+  if (changed)
+    for (auto& p : list) applyPolicy(*p, pol, pingActive);
 }
 
 void Engine::controlLoop() {
@@ -933,6 +1495,9 @@ void Engine::controlLoop() {
       // Fail safe: engaged with no identified game narrows nothing.
       pol->engaged = engaged_ && !pol->engagedGame.empty();
       pol->pingGuard = cfg_.pingGuard;
+      pol->prioOn = cfg_.prioOn;
+      pol->conn = cfg_.connRules;
+      for (auto& kv : cfg_.prio) pol->prio[kv.first] = kv.second;
       pol->bgBytes = (uint64_t)std::max(1, cfg_.bgLimitKB) * 1024ull;
       pol->pingTarget = cfg_.pingTarget;
       pol->threshold = cfg_.pingThreshold;
@@ -1076,9 +1641,22 @@ void Engine::controlLoop() {
       for (auto& kv : procs_) list.push_back(kv.second);
     }
     double td = 0, tu = 0;
+    uint64_t qDown = 0, qUp = 0;
+    std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>> qDeltas;
     for (auto& p : list) {
       applyPolicy(*p, *pol, pingActive);
       uint64_t u = p->up, d = p->down;
+      // The quota counts what the connection is billed for: everything except
+      // traffic that never leaves the machine or the LAN.
+      uint64_t qu = p->qUp, qd = p->qDown;
+      if (qu > p->prevQUp || qd > p->prevQDown) {
+        uint64_t du = qu - p->prevQUp, dd = qd - p->prevQDown;
+        qDeltas.push_back({p->name, {dd, du}});
+        qDown += dd;
+        qUp += du;
+      }
+      p->prevQUp = qu;
+      p->prevQDown = qd;
       double ub = (double)(u - p->prevUp) / dt, db = (double)(d - p->prevDown) / dt;
       p->prevUp = u;
       p->prevDown = d;
@@ -1090,6 +1668,25 @@ void Engine::controlLoop() {
     }
     totDown_ = td;
     totUp_ = tu;
+    {
+      std::lock_guard<std::mutex> ql(quotaMu_);
+      for (auto& q : qDeltas) quota_.add(q.first, q.second.first, q.second.second);
+      quota_.addMachine(qDown, qUp);
+    }
+    updateStats(qDeltas);
+    logDecisions(list, *pol);
+    updateQuotas(list, *pol, pingActive, dt);
+    if (std::chrono::duration<double>(now - lastStatsFlush_).count() > 30.0) {
+      lastStatsFlush_ = now;
+      flushStats();
+    }
+    if (std::chrono::duration<double>(now - lastConnPrune_).count() > 30.0) {
+      lastConnPrune_ = now;
+      double nowS = std::chrono::duration<double>(now.time_since_epoch()).count();
+      std::lock_guard<std::mutex> cl(connMu_);
+      connBuckets_.prune(nowS, 300.0);
+    }
+    updatePriorities(list, *pol, pingActive);
     // What the guard needs to know: was anything of ours sending while it was
     // slowing apps? If nothing was, slowing apps cannot be the fix.
     double bgNow = 0;
@@ -1229,6 +1826,7 @@ std::vector<ProcRow> Engine::snapshot() {
       r.throttled = r.throttled || p.throttled;
       r.isGame = r.isGame || p.isGame;
       r.allowed = r.allowed || p.allowed;
+      r.level = r.instances == 1 ? p.level : std::min(r.level, p.level);
     }
   }
   std::vector<ProcRow> out;

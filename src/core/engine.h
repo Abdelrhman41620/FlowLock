@@ -13,6 +13,10 @@
 #include <vector>
 #include "config.h"
 #include "core/pingguard.h"
+#include "core/priority.h"
+#include "core/quota.h"
+#include "core/connlimit.h"
+#include "core/stats.h"
 
 class LightRules;
 
@@ -25,6 +29,7 @@ struct ProcRow {
   bool throttled = false;
   bool isGame = false;
   bool allowed = false;
+  int level = 2;  // priority level 0..3
 };
 
 // True for Windows and security-product processes that must never be blocked
@@ -87,6 +92,31 @@ class Engine {
   double totalDownBps() const { return totDown_; }
   double totalUpBps() const { return totUp_; }
   bool running() const { return running_; }
+  // Priorities. lineDownBps/lineUpBps: the capacity the scheduler works with
+  // (typed in, else measured or learned; 0 = not known yet, nothing is slowed).
+  double lineDownBps() const { return lineDown_; }
+  double lineUpBps() const { return lineUp_; }
+  bool prioClamping() const { return prioClamp_; }
+  int prioLevelOf(const std::string& exe);
+  // The result of an active measurement of the line, bytes/second.
+  void setLineMeasured(double downBps, double upBps);
+  // Starts a measurement now (the Measure button). False when one is already running.
+  bool measureLineNow();
+  bool measuringLine() const { return measuring_; }
+  // Quotas: usage per quota, events to show the user, manual reset.
+  std::vector<quota::Status> quotaStatus();
+  std::vector<quota::Event> takeQuotaEvents();
+  void resetQuota(const std::string& id);
+  // Per-connection limits: how many connections are being tracked right now.
+  size_t connTracked();
+  // Long-term stats and the connection log (stage 6).
+  std::vector<stats::Day> appHistory(const std::string& app);
+  std::vector<std::string> historyApps();
+  std::string exportHistoryCsv();
+  std::vector<stats::Entry> recentConnections(size_t max);
+  std::string connLogPath();
+  size_t logLines_ = 0;      // lines already in today's connection log
+  std::string logPath_;      // which day that count belongs to
   // The intercept handle is the only thing that can add latency: packets wait
   // for the app while it is open. It exists only while there is narrowing to
   // enforce. At idle the app keeps a passive tap instead, which copies packets
@@ -113,16 +143,26 @@ class Engine {
     std::string name;
     std::string path;  // full exe path, for the firewall rules
     std::atomic<uint64_t> up{0}, down{0};
+    std::atomic<uint64_t> qUp{0}, qDown{0};  // billable bytes only (no LAN, no loopback)
     std::atomic<uint64_t> limUp{0}, limDown{0};  // bytes per second, 0 = unlimited
     std::atomic<bool> blocked{false};
     bool throttled = false;
     bool isGame = false;
     bool allowed = false;
+    int level = 2;                                   // priority level, set by controlLoop
+    struct Budget {
+      std::atomic<int64_t> room{-1};   // bytes left before a Block quota is reached, -1 = none
+      std::atomic<uint64_t> spent{0};  // bytes seen since the last tick
+    };
+    Budget qb[3];                                    // 0 both directions, 1 down, 2 up
+    std::atomic<bool> quotaBlock{false};             // a reached Block quota covers this process
+    std::atomic<uint64_t> quotaThrottle{0};          // bytes/second from reached Throttle quotas, 0 = none
+    std::atomic<uint64_t> prioDown{0}, prioUp{0};    // caps from the priority scheduler, 0 = none
     std::atomic<bool> neverNarrow{false};  // game/companion/essential/unknown/allowed: driver fast-path
     std::mutex qm;
     Limiter lim[2];  // 0 = down (inbound), 1 = up (outbound)
     bool pending = false;
-    uint64_t prevUp = 0, prevDown = 0;
+    uint64_t prevUp = 0, prevDown = 0, prevQUp = 0, prevQDown = 0;
     double upBps = 0, downBps = 0;
     std::chrono::steady_clock::time_point lastActive{};
   };
@@ -130,6 +170,9 @@ class Engine {
     std::unordered_map<std::string, Rule> rules;
     std::unordered_set<std::string> games;
     std::unordered_set<std::string> allow;
+    std::unordered_map<std::string, int> prio;
+    std::vector<connlimit::Rule> conn;
+    bool prioOn = false;
     bool gameMode = true, pingGuard = false, strictCut = true, engaged = false;
     std::string engagedGame;
     uint64_t bgBytes = 64 * 1024;
@@ -192,6 +235,51 @@ class Engine {
   std::atomic<bool> forceGuard_{false};
   PingGuard guard_;
   std::atomic<double> totDown_{0}, totUp_{0};
+  struct MachineBudget {
+    std::atomic<int64_t> room{-1};
+    std::atomic<uint64_t> spent{0};
+  };
+  MachineBudget mqb_[3];
+  stats::History statsHist_;
+  std::mutex statsMu_;
+  std::string connLogBuf_;
+  std::unordered_map<uint64_t, std::string> loggedFlows_;  // flow key -> "verdict|rule"
+  // Where each connection goes, recorded from the packet path with no lock:
+  // a fixed table of (key, address) slots written and read with atomics. A
+  // collision just loses a log line's address, never a packet or a decision.
+  static constexpr size_t kRemoteSlots = 4096;
+  std::unique_ptr<std::atomic<uint64_t>[]> remoteKeys_{new std::atomic<uint64_t>[kRemoteSlots]};
+  std::unique_ptr<std::atomic<uint32_t>[]> remoteAddrs_{new std::atomic<uint32_t>[kRemoteSlots]};
+  std::chrono::steady_clock::time_point lastStatsFlush_{};
+  int64_t lastStatsDay_ = 0;
+  void updateStats(const std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>>& deltas);
+  void logDecisions(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol);
+  void flushStats();
+  connlimit::Buckets connBuckets_;
+  std::mutex connMu_;
+  std::chrono::steady_clock::time_point lastConnPrune_{};
+  quota::Tracker quota_;
+  std::mutex quotaMu_;
+  std::vector<quota::Event> quotaEvents_;
+  std::chrono::steady_clock::time_point lastQuotaSave_{};
+  bool quotaLoaded_ = false;
+  void updateQuotas(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol, bool pingActive,
+                    double dtSec);
+  void saveQuotaUsage();
+  prio::Scheduler sched_;
+  std::atomic<double> lineDown_{0}, lineUp_{0};        // the capacity in use
+  std::atomic<double> learnedDown_{0}, learnedUp_{0};  // best seen or measured
+  std::atomic<double> measuredDown_{0}, measuredUp_{0};  // last real measurement
+  std::chrono::steady_clock::time_point lastLineDecay_{};
+  std::atomic<bool> prioClamp_{false};
+  std::atomic<bool> measuring_{false};
+  std::thread measureThread_;
+  std::mutex measureMu_;  // the thread handle moves between the pipe and control threads
+  std::chrono::steady_clock::time_point lastMeasure_{};
+  std::atomic<bool> idleNow_{false};
+  double avgDown_ = 0, avgUp_ = 0;                     // controlLoop only
+  std::chrono::steady_clock::time_point lastSaveLine_{};
+  void updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol, bool pingActive);
   uint32_t selfPid_ = 0;
 
   mutable std::mutex detMu_;
