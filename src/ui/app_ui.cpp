@@ -5,7 +5,6 @@
 #include <winreg.h>
 #include <algorithm>
 #include <vector>
-#include <fstream>
 #include <filesystem>
 #include <string>
 #include <cfloat>
@@ -901,17 +900,6 @@ void UiRuntime::draw() {
   // A little air under the last card so a scrolled tab does not end flush
   // against the window edge.
   ImGui::Dummy(ImVec2(0, 16 * scale_));
-  if (std::getenv("FLOWLOCK_UIDEBUG")) {
-    static int dbgN = 0;
-    if (dbgN++ < 3) {
-      std::ofstream f(FlowLockDataDir() / "uidebug.txt", std::ios::app);
-      f << "tab=" << tab_ << " rtl=" << rtl << " maxY=" << ImGui::GetScrollMaxY()
-        << " cursorY=" << ImGui::GetCursorPosY() << " winH=" << ImGui::GetWindowSize().y
-        << " winW=" << ImGui::GetWindowSize().x << " pos=" << ImGui::GetWindowPos().x << ","
-        << ImGui::GetWindowPos().y << " crm=" << ImGui::GetWindowContentRegionMin().x << ","
-        << ImGui::GetWindowContentRegionMin().y << "\n";
-    }
-  }
   if (rtl) DrawReadingScrollbar(scale_);
   ImGui::EndChild();
   ImGui::PopStyleColor(4);
