@@ -40,7 +40,8 @@ class UiRuntime {
 
  private:
   void draw();
-  void drawHeader();
+  void drawTopBar();
+  void drawRail(float w, float h);
   void drawApps();
   void drawGame();
   void drawPing();

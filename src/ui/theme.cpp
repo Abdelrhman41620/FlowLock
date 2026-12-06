@@ -22,6 +22,12 @@ static const Theme kThemes[kThemeCount] = {
      H(0x2F4A50), H(0xDC8F8F), H(0x8ED6A8)},
     {"Midnight Cyber", H(0x0F1624), H(0x172236), H(0x1F2D46), H(0xD3DDE9), H(0x8494AB), H(0x5EC6D6), H(0x6F8FE0),
      H(0x26364F), H(0xDC8F9A), H(0x8DD0AE)},
+    // Stealth Glass: layered charcoal, sage for what is working and sand for
+    // what needs a look. Chosen as the default look - the shell draws its
+    // panes with a light top edge so this palette reads as glass, not as a
+    // flat dark rectangle.
+    {"Stealth Glass", H(0x0E1013), H(0x171B1F), H(0x1F242A), H(0xE8E6E1), H(0x8A8F98), H(0xA9BFA0), H(0xD9C7A7),
+     H(0x252A30), H(0xC98B8B), H(0x9DBE9C)},
 };
 
 const Theme& GetTheme(int idx) {

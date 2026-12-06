@@ -95,6 +95,54 @@ void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
   ImGui::Dummy(sz);
 }
 
+// One row of the nav rail. Drawn by hand instead of with ImGui::Button so the
+// label can hug the reading edge (right in Arabic) and the dot can sit on the
+// opposite side, which is what makes the rail read as mirrored rather than
+// translated.
+bool RailItem(const char* label, bool sel, const Theme& t, float scale, bool rtl) {
+  const float h = 42 * scale;
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  float w = ImGui::GetContentRegionAvail().x;
+  ImGui::InvisibleButton(label, ImVec2(w, h));
+  bool hovered = ImGui::IsItemHovered();
+  bool hit = ImGui::IsItemClicked();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImVec4 bg = sel ? Mix(t.card, t.accent, 0.13f) : (hovered ? Mix(t.card, t.accent, 0.06f) : ImVec4(0, 0, 0, 0));
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(bg), 10 * scale);
+  if (sel)
+    dl->AddLine(ImVec2(p.x + 12 * scale, p.y + 0.5f), ImVec2(p.x + w - 12 * scale, p.y + 0.5f),
+                IM_COL32(255, 255, 255, 30), 1.0f);
+  ImVec2 ts = ImGui::CalcTextSize(label);
+  float tx = rtl ? (p.x + w - 16 * scale - ts.x) : (p.x + 16 * scale);
+  dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(sel ? t.text : t.dim), label);
+  float cx = rtl ? (p.x + 16 * scale) : (p.x + w - 16 * scale);
+  dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), 3.2f * scale,
+                      ImGui::ColorConvertFloat4ToU32(sel ? t.accent : Mix(t.dim, t.card, 0.45f)));
+  return hit;
+}
+
+// A pane of glass: rounded, hairline border, and a 1px light line along its top
+// edge so the surface reads as lit from above instead of as a flat rectangle.
+void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
+  ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 16 * scale);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 18 * scale));
+  ImGui::BeginChild(id, size, ImGuiChildFlags_AlwaysUseWindowPadding);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  ImVec2 p = ImGui::GetWindowPos();
+  float w = ImGui::GetWindowWidth();
+  dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + w - 18 * scale, p.y + 0.5f),
+              IM_COL32(255, 255, 255, 26), 1.0f);
+}
+
+void CardEnd() {
+  ImGui::EndChild();
+  ImGui::PopStyleVar(3);
+  ImGui::PopStyleColor(2);
+}
+
 void SpeedCell(double bps, double scaleMax, const Theme& t) {
   std::string s = Rate(bps);
   ImVec2 p = ImGui::GetCursorScreenPos();
@@ -314,16 +362,44 @@ void UiRuntime::draw() {
     rows_ = std::move(merged);
     lastRows_ = now;
   }
+  int lang = 0, theme = 0;
+  {
+    std::lock_guard<std::mutex> lk(st_->cfg->m);
+    lang = st_->cfg->lang;
+    theme = st_->cfg->theme;
+  }
+  const Theme& t = GetTheme(theme);
   ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(vp->Pos);
   ImGui::SetNextWindowSize(vp->Size);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * scale_, 14 * scale_));
   ImGui::Begin("##root", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                    ImGuiWindowFlags_NoBringToFrontOnFocus);
-  ImGui::PopStyleVar();
-  drawHeader();
-  ImGui::BeginChild("##content", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+  ImGui::PopStyleVar(2);
+  // Layered surface: a lighter wash at the top of the window fading into the
+  // base colour, so the shell has depth without a single flat fill.
+  {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 a = vp->Pos, b = ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y);
+    ImU32 top = ImGui::ColorConvertFloat4ToU32(Mix(t.bg, t.cardHi, 0.55f));
+    ImU32 bot = ImGui::ColorConvertFloat4ToU32(t.bg);
+    dl->AddRectFilledMultiColor(a, b, top, top, bot, bot);
+  }
+  drawTopBar();
+  ImGui::Dummy(ImVec2(0, 8 * scale_));
+  const float railW = 186 * scale_;
+  const float gap = 14 * scale_;
+  const float bandH = ImGui::GetContentRegionAvail().y;
+  const float contentW = ImGui::GetContentRegionAvail().x - railW - gap;
+  const bool rtl = lang == 1;
+  // The rail sits on the reading start side: left in English, right in Arabic.
+  if (!rtl) {
+    drawRail(railW, bandH);
+    ImGui::SameLine(0, gap);
+  }
+  CardBegin("##content", ImVec2(contentW, bandH), t, scale_);
   switch (tab_) {
     case 0: drawApps(); break;
     case 1: drawGame(); break;
@@ -335,12 +411,54 @@ void UiRuntime::draw() {
     default: drawVoiceFix(); break;
   }
   // Bottom padding: the last element must never sit clipped at the panel edge.
-  ImGui::Dummy(ImVec2(0, 24 * scale_));
-  ImGui::EndChild();
+  ImGui::Dummy(ImVec2(0, 18 * scale_));
+  CardEnd();
+  if (rtl) {
+    ImGui::SameLine(0, gap);
+    drawRail(railW, bandH);
+  }
   ImGui::End();
 }
 
-void UiRuntime::drawHeader() {
+void UiRuntime::drawRail(float w, float h) {
+  int lang = 0, theme = 0;
+  {
+    std::lock_guard<std::mutex> lk(st_->cfg->m);
+    lang = st_->cfg->lang;
+    theme = st_->cfg->theme;
+  }
+  const Theme& t = GetTheme(theme);
+  const bool rtl = lang == 1;
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * scale_, 4 * scale_));
+  ImGui::BeginChild("##rail", ImVec2(w, h), ImGuiChildFlags_None);
+  // Four views are the product. Everything else is secondary and sits at the
+  // bottom of the rail, out of the way of the daily ones.
+  static const struct { const char* key; int tab; } kPrimary[] = {
+      {"apps", 0}, {"game", 1}, {"ping", 2}, {"doctor", 3}};
+  static const struct { const char* key; int tab; } kSecondary[] = {
+      {"voicefix", 7}, {"settings", 4}, {"features", 5}, {"about", 6}};
+  const float itemH = (42 + 6) * scale_;
+  for (const auto& it : kPrimary) {
+    std::string lbl = Lbl(it.key, lang, it.key);
+    if (RailItem(lbl.c_str(), tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
+  }
+  float spacer = ImGui::GetContentRegionAvail().y - itemH * 4 - 10 * scale_;
+  if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
+  {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + 14 * scale_, p.y), ImVec2(p.x + w - 22 * scale_, p.y),
+                                        ImGui::ColorConvertFloat4ToU32(t.border), 1.0f);
+    ImGui::Dummy(ImVec2(0, 10 * scale_));
+  }
+  for (const auto& it : kSecondary) {
+    std::string lbl = Lbl(it.key, lang, it.key);
+    if (RailItem(lbl.c_str(), tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
+  }
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+}
+
+void UiRuntime::drawTopBar() {
   int lang;
   int theme;
   {
@@ -349,13 +467,7 @@ void UiRuntime::drawHeader() {
     theme = st_->cfg->theme;
   }
   const Theme& t = GetTheme(theme);
-  ImGui::AlignTextToFramePadding();
-  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-  ImGui::SetWindowFontScale(1.45f);
-  ImGui::TextUnformatted("FlowLock");
-  ImGui::SetWindowFontScale(1.0f);
-  ImGui::PopStyleColor();
-  ImGui::SameLine(0, 24 * scale_);
+  const bool rtl = lang == 1;
   // status pill
   const char* msg;
   ImVec4 col = Mix(t.card, t.good, 0.25f);
@@ -367,36 +479,54 @@ void UiRuntime::drawHeader() {
   else if (!st_->eng->detectedGame().empty()) { msg = Tr("game_detected", lang); col = Mix(t.card, t.accent, 0.3f); }
   else if (st_->eng->pingGuardActive()) { msg = Tr("ping_on", lang); col = Mix(t.card, t.accent2, 0.3f); }
   else msg = Tr("protected", lang);
-  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2);
-  Pill(msg, col, t.text);
-  // right side: totals as small counter pills, down in sage, up in accent2
+  // Command bar: wordmark and state on the reading start side, the two live
+  // counters on the far side. In Arabic the whole order flips.
   char db[48], ub[48];
   std::snprintf(db, sizeof db, "%s  %s", Tr("down", lang), Rate(st_->eng->totalDownBps()).c_str());
   std::snprintf(ub, sizeof ub, "%s  %s", Tr("up", lang), Rate(st_->eng->totalUpBps()).c_str());
-  float s = ImGui::GetFontSize() / 17.f;
-  float pw = ImGui::CalcTextSize(db).x + 28 * s + ImGui::CalcTextSize(ub).x + 28 * s + 8;
-  ImGui::SameLine(ImGui::GetWindowWidth() - pw - ImGui::GetStyle().WindowPadding.x);
-  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2);
-  Pill(db, Mix(t.card, t.accent, 0.22f), t.text);
-  ImGui::SameLine(0, 8);
-  Pill(ub, Mix(t.card, t.accent2, 0.22f), t.text);
-
-  ImGui::Dummy(ImVec2(0, 4));
-  const char* keys[8] = {"apps", "game", "ping", "doctor", "settings", "features", "about", "voicefix"};
-  for (int i = 0; i < 8; i++) {
-    if (i) ImGui::SameLine();
-    bool sel = tab_ == i;
-    ImGui::PushStyleColor(ImGuiCol_Button, sel ? Mix(t.cardHi, t.accent, 0.35f) : t.card);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Mix(t.cardHi, t.accent, sel ? 0.45f : 0.2f));
-    ImGui::PushStyleColor(ImGuiCol_Text, sel ? t.text : t.dim);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 22 * scale_);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(20 * scale_, 8 * scale_));
-    std::string id = Lbl(keys[i], lang, keys[i]);
-    if (ImGui::Button(id.c_str())) tab_ = i;
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(3);
+  const float s = ImGui::GetFontSize() / 17.f;
+  const float availW = ImGui::GetContentRegionAvail().x;
+  const float padX = ImGui::GetStyle().WindowPadding.x;
+  const float rowY = ImGui::GetCursorPosY();
+  ImGui::SetWindowFontScale(1.4f);
+  const float wmW = ImGui::CalcTextSize("FlowLock").x;
+  ImGui::SetWindowFontScale(1.0f);
+  const float pillW = ImGui::CalcTextSize(msg).x + 28 * s;
+  const float dW = ImGui::CalcTextSize(db).x + 28 * s;
+  const float uW = ImGui::CalcTextSize(ub).x + 28 * s;
+  const float wmX = rtl ? (availW - wmW) : 0.0f;
+  const float stX = rtl ? (wmX - 20 * s - pillW) : (wmW + 20 * s);
+  const float dnX = rtl ? 0.0f : (availW - uW - 8 * s - dW);
+  const float upX = rtl ? (dW + 8 * s) : (availW - uW);
+  // left-to-right draw order follows the mirrored positions
+  enum Slot { kWord, kState, kDown, kUp };
+  Slot order[4];
+  float pos[4];
+  int n = 0;
+  if (rtl) { order[n] = kDown; pos[n++] = dnX; order[n] = kUp; pos[n++] = upX;
+             order[n] = kState; pos[n++] = stX; order[n] = kWord; pos[n++] = wmX; }
+  else { order[n] = kWord; pos[n++] = wmX; order[n] = kState; pos[n++] = stX;
+         order[n] = kDown; pos[n++] = dnX; order[n] = kUp; pos[n++] = upX; }
+  for (int i = 0; i < n; i++) {
+    float x = pos[i];
+    if (i == 0) ImGui::SetCursorPos(ImVec2(padX + x, rowY));
+    else { ImGui::SameLine(x); ImGui::SetCursorPosY(rowY); }
+    if (order[i] == kWord) {
+      ImGui::SetCursorPosY(rowY + 4 * s);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+      ImGui::SetWindowFontScale(1.4f);
+      ImGui::TextUnformatted("FlowLock");
+      ImGui::SetWindowFontScale(1.0f);
+      ImGui::PopStyleColor();
+    } else if (order[i] == kState) {
+      Pill(msg, col, t.text);
+    } else if (order[i] == kDown) {
+      Pill(db, Mix(t.card, t.accent, 0.22f), t.text);
+    } else {
+      Pill(ub, Mix(t.card, t.accent2, 0.22f), t.text);
+    }
   }
-  ImGui::Dummy(ImVec2(0, 2));
+  ImGui::Dummy(ImVec2(0, 10 * scale_));
 }
 
 void UiRuntime::drawApps() {

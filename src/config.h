@@ -24,7 +24,7 @@ struct Config {
   std::map<std::string, Rule> rules;       // key: lowercase exe name
   std::vector<std::string> games;          // lowercase exe names
   std::vector<std::string> allow;          // exe names allowed to stay online in game mode
-  int theme = 0;                           // see theme.h
+  int theme = 7;                           // see theme.h (7 = Stealth Glass, the default look)
   int lang = 0;                            // 0 = English, 1 = Arabic
   bool gameMode = true;                    // game mode feature: show the button when a game runs
   bool strictCut = true;                   // game mode: true = cut everything else, false = slow it down
