@@ -514,7 +514,7 @@ void UiRuntime::drawRail(float w, float h) {
       {"apps", 0}, {"game", 1}, {"ping", 2}, {"doctor", 3}};
   static const struct { const char* key; int tab; } kSecondary[] = {
       {"voicefix", 7}, {"settings", 4}, {"features", 5}, {"about", 6}};
-  const float itemH = (40 + ImGui::GetStyle().ItemSpacing.y) * scale_;
+  const float itemH = 40 * scale_ + ImGui::GetStyle().ItemSpacing.y;
   for (const auto& it : kPrimary) {
     if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
   }
