@@ -23,7 +23,7 @@ bool g_engaged = false;
 DWORD g_engagedAt = 0;
 int g_theme = 0;
 
-const int kW = 352, kH = 62;
+const int kW = 328, kH = 52;
 
 int S(int v) { return (int)((double)v * g_dpi / 96.0 + 0.5); }
 
@@ -83,7 +83,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
       // Mark: a small rounded square in the accent with the FlowLock bolt cut
       // out of it. Two convex quads, because a bolt is concave.
-      const int ms = S(26), mx = S(16), my = (r.bottom - S(26)) / 2;
+      const int ms = S(26), mx = S(14), my = (r.bottom - S(26)) / 2;
       ImVec4 acc = g_engaged ? Mix(t.accent, t.good, 0.45f) : t.accent;
       HBRUSH mb = CreateSolidBrush(C(acc));
       HGDIOBJ ob = SelectObject(dc, mb);
@@ -112,12 +112,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       // the badge reads as one sentence instead of a header and a caption.
       const int tx = mx + ms + S(12);
       const int rightPad = S(72);
-      RECT l1{tx, S(13), r.right - rightPad, S(31)};
+      RECT l1{tx, S(8), r.right - rightPad, S(26)};
       SelectObject(dc, g_f1);
       SetTextColor(dc, C(t.text));
       std::wstring a = Widen(std::string(Tr(g_engaged ? "gm_on" : "game_detected", g_lang)));
       DrawTextW(dc, a.c_str(), -1, &l1, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-      RECT l2{tx, S(32), r.right - rightPad, S(50)};
+      RECT l2{tx, S(27), r.right - rightPad, S(43)};
       SelectObject(dc, g_f2);
       SetTextColor(dc, Edge(t.dim, 1.0));
       std::wstring sub = Widen(g_game);
@@ -129,8 +129,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (g_engaged) {
         HPEN dv = CreatePen(PS_SOLID, 1, Edge(t.dim, 0.45));
         op = SelectObject(dc, dv);
-        MoveToEx(dc, r.right - rightPad, S(16), nullptr);
-        LineTo(dc, r.right - rightPad, r.bottom - S(16));
+        MoveToEx(dc, r.right - rightPad, S(14), nullptr);
+        LineTo(dc, r.right - rightPad, r.bottom - S(14));
         SelectObject(dc, op);
         DeleteObject(dv);
         RECT xt{r.right - rightPad, 0, r.right - S(10), r.bottom};
@@ -179,7 +179,7 @@ void Show(HINSTANCE inst) {
     g_dpi = (int)GetDpiForWindow(g_w);
     if (g_dpi <= 0) g_dpi = 96;
     SetLayeredWindowAttributes(g_w, 0, 244, LWA_ALPHA);
-    SetWindowRgn(g_w, CreateRoundRectRgn(0, 0, S(kW) + 1, S(kH) + 1, S(18), S(18)), TRUE);
+    SetWindowRgn(g_w, CreateRoundRectRgn(0, 0, S(kW) + 1, S(kH) + 1, S(kH), S(kH)), TRUE);
   }
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);

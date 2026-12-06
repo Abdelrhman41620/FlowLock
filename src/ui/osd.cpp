@@ -19,6 +19,7 @@ HFONT g_hero = nullptr, g_val = nullptr, g_lab = nullptr, g_name = nullptr;
 int g_dpi = 96;
 int g_theme = 0;
 std::wstring g_pingText = L"--";
+double g_pingMs = -1;
 bool g_timingStarted = false;
 std::string g_game;
 bool g_engaged = false;
@@ -33,96 +34,115 @@ COLORREF Dim(const ImVec4& v, double k) { return RGB((int)(v.x * 255 * k), (int)
 
 std::wstring W(const std::string& s) { return Widen(s); }
 
-// A value cell: small dim caption above a semibold figure. Everything is a
-// number with a unit, so the overlay reads as an instrument, not a debug dump.
-void Cell(HDC dc, int x, int y, int w, const wchar_t* cap, const std::wstring& val, COLORREF valCol,
-          COLORREF capCol) {
-  RECT r{x, y, x + w, y + S(14)};
-  SelectObject(dc, g_lab);
-  SetTextColor(dc, capCol);
-  DrawTextW(dc, cap, -1, &r, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
-  RECT v{x, y + S(14), x + w, y + S(36)};
-  SelectObject(dc, g_val);
-  SetTextColor(dc, valCol);
-  DrawTextW(dc, val.c_str(), -1, &v, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-}
-
 std::wstring Num(double v, const wchar_t* unit, int dec = 0) {
   if (v < 0) return L"--";
   wchar_t b[32];
-  if (dec == 0) swprintf(b, 32, L"%.0f%ls", v, unit);
-  else swprintf(b, 32, L"%.*f%ls", dec, v, unit);
+  swprintf(b, 32, L"%.*f%ls", dec, v, unit);
   return b;
 }
 
+bool HasTemp() { return g_snap.cpuTempC > 0; }
+int BarW() { return HasTemp() ? S(356) : S(292); }
+int BarH() { return S(30); }
+
+int TextW(HDC dc, HFONT f, const std::wstring& t) {
+  SelectObject(dc, f);
+  SIZE sz{};
+  GetTextExtentPoint32W(dc, t.c_str(), (int)t.size(), &sz);
+  return sz.cx;
+}
+
+// One reading: dim caption then a bright figure, both vertically centred.
+int Item(HDC dc, int x, int H, const wchar_t* cap, const std::wstring& val, COLORREF valCol, COLORREF capCol) {
+  const int cw = TextW(dc, g_lab, cap);
+  const int vw = TextW(dc, g_val, val);
+  RECT cr{x, 0, x + cw, H};
+  SelectObject(dc, g_lab);
+  SetTextColor(dc, capCol);
+  DrawTextW(dc, cap, -1, &cr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  RECT vr{x + cw + S(5), 0, x + cw + S(5) + vw, H};
+  SelectObject(dc, g_val);
+  SetTextColor(dc, valCol);
+  DrawTextW(dc, val.c_str(), -1, &vr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  return x + cw + S(5) + vw;
+}
+
+void Tick(HDC dc, int x, int H) {
+  HPEN dv = CreatePen(PS_SOLID, 1, RGB(0x2A, 0x33, 0x42));
+  HGDIOBJ op = SelectObject(dc, dv);
+  MoveToEx(dc, x, (H - S(14)) / 2, nullptr);
+  LineTo(dc, x, (H + S(14)) / 2);
+  SelectObject(dc, op);
+  DeleteObject(dv);
+}
+
+// A slim ribbon, not a card: the Valorant minimap lives in the top-left corner,
+// so the overlay stays 30px tall and out of its way.
 void Paint(HWND h) {
   PAINTSTRUCT ps;
   HDC dc = BeginPaint(h, &ps);
   RECT r;
   GetClientRect(h, &r);
-  const Theme& t = GetTheme(g_theme);
-  const int W = r.right, H = r.bottom;
-  const int pad = S(14);
-  const int heroW = S(78);
-
-  // Panel: the theme's own card colour at high alpha, so it belongs to the app
-  // without hiding the game behind it.
-  HBRUSH bg = CreateSolidBrush(C(t.card));
+  const int H = r.bottom;
+  const COLORREF teal = RGB(0x2D, 0xD4, 0xBF);
+  HBRUSH bg = CreateSolidBrush(RGB(0x0B, 0x0E, 0x14));
   FillRect(dc, &r, bg);
   DeleteObject(bg);
+  HPEN bp = CreatePen(PS_SOLID, 1, RGB(0x2A, 0x2F, 0x3A));
+  HGDIOBJ op = SelectObject(dc, bp);
+  HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+  RoundRect(dc, 0, 0, r.right, r.bottom, S(12), S(12));
+  SelectObject(dc, ob);
+  SelectObject(dc, op);
+  DeleteObject(bp);
   SetBkMode(dc, TRANSPARENT);
-  // A hairline along the top edge: the same "lit from above" cue the cards use.
-  HPEN line = CreatePen(PS_SOLID, 1, Dim(Mix(t.card, ImVec4(1, 1, 1, 1), 0.35f), 1.0));
-  HGDIOBJ oldPen = SelectObject(dc, line);
-  MoveToEx(dc, S(12), 1, nullptr);
-  LineTo(dc, W - S(12), 1);
-  SelectObject(dc, oldPen);
-  DeleteObject(line);
 
-  // Top strip: what game, and whether FlowLock is steering its traffic.
-  RECT name{pad, S(8), W - S(70), S(24)};
-  SelectObject(dc, g_name);
-  SetTextColor(dc, Dim(t.dim, 1.0));
-  DrawTextW(dc, W(g_game).c_str(), -1, &name, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+  const COLORREF cap = RGB(0x64, 0x74, 0x8B), val = RGB(0xCB, 0xD5, 0xE1);
+  int x = S(12);
+  // status dot + mode
   {
-    const wchar_t* st = g_engaged ? L"GAME MODE" : L"MONITORING";
-    RECT sr{W - S(76), S(8), W - pad, S(24)};
-    SetTextColor(dc, g_engaged ? C(t.good) : Dim(t.dim, 0.85));
-    DrawTextW(dc, st, -1, &sr, DT_RIGHT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
-  }
-
-  // Hero: frames per second, the number a player actually watches.
-  {
-    RECT hv{pad, S(26), pad + heroW, S(66)};
-    SelectObject(dc, g_hero);
-    SetTextColor(dc, C(t.text));
-    std::wstring f = g_snap.fps >= 0 ? Num(g_snap.fps, L"") : L"--";
-    DrawTextW(dc, f.c_str(), -1, &hv, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
-    RECT hl{pad + S(2), S(62), pad + heroW, S(76)};
+    HBRUSH db = CreateSolidBrush(g_engaged ? teal : RGB(0x64, 0x74, 0x8B));
+    HGDIOBJ o2 = SelectObject(dc, db);
+    HPEN np = CreatePen(PS_NULL, 0, 0);
+    HGDIOBJ o3 = SelectObject(dc, np);
+    Ellipse(dc, x, (H - S(6)) / 2, x + S(6), (H + S(6)) / 2);
+    SelectObject(dc, o3);
+    SelectObject(dc, o2);
+    DeleteObject(np);
+    DeleteObject(db);
+    x += S(6) + S(6);
+    const wchar_t* m = g_engaged ? L"GAME" : L"LIVE";
+    RECT mr{x, 0, x + S(34), H};
     SelectObject(dc, g_lab);
-    SetTextColor(dc, Dim(t.dim, 1.0));
-    DrawTextW(dc, L"FPS", -1, &hl, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+    SetTextColor(dc, g_engaged ? teal : cap);
+    DrawTextW(dc, m, -1, &mr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    x += S(34) + S(8);
   }
-
-  // Divider between the hero and the four readings.
+  Tick(dc, x, H);
+  x += S(10);
+  // FPS, the number a player watches
   {
-    HPEN dv = CreatePen(PS_SOLID, 1, Dim(t.border, 1.0));
-    HGDIOBJ op = SelectObject(dc, dv);
-    MoveToEx(dc, pad + heroW + S(4), S(28), nullptr);
-    LineTo(dc, pad + heroW + S(4), H - S(12));
-    SelectObject(dc, op);
-    DeleteObject(dv);
+    std::wstring f = g_snap.fps >= 0 ? Num(g_snap.fps, L"") : L"--";
+    RECT fr{x, 0, x + S(40), H};
+    SelectObject(dc, g_hero);
+    SetTextColor(dc, RGB(0xF8, 0xFA, 0xFC));
+    DrawTextW(dc, f.c_str(), -1, &fr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    x += S(36);
+    RECT lr{x, 0, x + S(24), H};
+    SelectObject(dc, g_lab);
+    SetTextColor(dc, cap);
+    DrawTextW(dc, L"FPS", -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    x += S(24) + S(8);
   }
-
-  const int gx = pad + heroW + S(16);
-  const int cellW = (W - gx - pad) / 2;
-  const COLORREF capCol = Dim(t.dim, 0.95);
-  const COLORREF valCol = C(t.text);
-  Cell(dc, gx, S(26), cellW, L"CPU", Num(g_snap.cpuPct, L"%"), valCol, capCol);
-  Cell(dc, gx + cellW, S(26), cellW, L"TEMP", Num(g_snap.cpuTempC, L"\u00B0", 0), valCol, capCol);
-  Cell(dc, gx, S(56), cellW, L"RAM", Num(g_snap.ramPct, L"%"), valCol, capCol);
-  Cell(dc, gx + cellW, S(56), cellW, L"PING", g_pingText, valCol, capCol);
-
+  Tick(dc, x, H);
+  x += S(10);
+  COLORREF pc = teal;
+  if (g_pingMs > 100) pc = RGB(0xF4, 0x3F, 0x5E);
+  else if (g_pingMs > 65) pc = RGB(0xF5, 0x9E, 0x0B);
+  x = Item(dc, x, H, L"PING", g_pingText, g_pingMs > 0 ? pc : val, cap) + S(10);
+  x = Item(dc, x, H, L"CPU", Num(g_snap.cpuPct, L"%"), val, cap) + S(10);
+  x = Item(dc, x, H, L"RAM", Num(g_snap.ramPct, L"%"), val, cap) + S(10);
+  if (HasTemp()) Item(dc, x, H, L"TEMP", Num(g_snap.cpuTempC, L"\u00B0C"), val, cap);
   EndPaint(h, &ps);
 }
 
@@ -154,12 +174,12 @@ uint32_t PidOf(const std::string& exe) {
 
 void MakeFonts() {
   if (g_hero) return;
-  const wchar_t* face = L"Segoe UI";
-  g_hero = CreateFontW(-S(34), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+  const wchar_t* face = L"Consolas";
+  g_hero = CreateFontW(-S(16), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
-  g_val = CreateFontW(-S(16), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+  g_val = CreateFontW(-S(12), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
-  g_lab = CreateFontW(-S(11), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+  g_lab = CreateFontW(-S(10), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
   g_name = CreateFontW(-S(11), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
@@ -175,17 +195,13 @@ void EnsureWindow(HINSTANCE inst) {
   RegisterClassExW(&wc);
   g_osd = CreateWindowExW(
       WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"FlowLockOsd",
-      L"", WS_POPUP, 0, 0, S(240), S(92), nullptr, nullptr, inst, nullptr);
+      L"", WS_POPUP, 0, 0, S(356), S(30), nullptr, nullptr, inst, nullptr);
   if (!g_osd) return;
   g_dpi = (int)GetDpiForWindow(g_osd);
   if (g_dpi <= 0) g_dpi = 96;
   MakeFonts();
-  SetLayeredWindowAttributes(g_osd, 0, 232, LWA_ALPHA);
-  SetWindowRgn(g_osd, CreateRoundRectRgn(0, 0, S(240) + 1, S(92) + 1, S(16), S(16)), TRUE);
-  RECT wa;
-  SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-  SetWindowPos(g_osd, HWND_TOPMOST, wa.left + S(18), wa.top + S(18), S(240), S(92),
-               SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  SetLayeredWindowAttributes(g_osd, 0, 235, LWA_ALPHA);
+  ShowWindow(g_osd, SW_HIDE);
 }
 }  // namespace
 
@@ -198,38 +214,43 @@ void OsdShutdown() {
 }
 
 void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
-  bool on;
+  bool forced;
   int theme;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
-    on = cfg.osd;
+    forced = cfg.osd;
     theme = cfg.theme;
   }
-  if (!on) { OsdShutdown(); return; }
+  // The overlay belongs to a game: it appears the moment one is detected (or
+  // engaged) and goes away when it closes. --osd keeps it up for testing.
+  std::string det = eng.detectedGame();
+  const bool engaged = eng.engaged();
+  if (engaged && !eng.engagedGame().empty()) det = eng.engagedGame();
+  if (det.empty() && !forced) {
+    if (g_osd) ShowWindow(g_osd, SW_HIDE);
+    return;
+  }
   EnsureWindow(inst);
   if (!g_osd) return;
-
-  std::string det = eng.detectedGame();
-  g_engaged = eng.engaged();
-  if (g_engaged && !eng.engagedGame().empty()) det = eng.engagedGame();
+  g_engaged = engaged;
   g_game = det;
   uint32_t pid = PidOf(det);
   sensors::SetFrameTimingPid(pid);
-  if (pid && !g_timingStarted) g_timingStarted = sensors::StartFrameTiming();
-  if (!pid) g_timingStarted = g_timingStarted;  // the session stays open, the pid filter goes quiet
+  if (!g_timingStarted) g_timingStarted = sensors::StartFrameTiming();
   g_snap = sensors::Read(pid);
   g_theme = theme;
   {
     const double ping = eng.pingMs();
+    g_pingMs = ping;
     wchar_t b[24];
     if (ping > 0) swprintf(b, 24, L"%.0f ms", ping);
     else wcscpy(b, L"--");
     g_pingText = b;
   }
-
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-  SetWindowPos(g_osd, HWND_TOPMOST, wa.left + S(18), wa.top + S(18), S(240), S(92),
-               SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  const int w = BarW(), h = BarH();
+  SetWindowRgn(g_osd, CreateRoundRectRgn(0, 0, w + 1, h + 1, S(12), S(12)), TRUE);
+  SetWindowPos(g_osd, HWND_TOPMOST, wa.left + S(14), wa.top + S(10), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
   InvalidateRect(g_osd, nullptr, FALSE);
 }
