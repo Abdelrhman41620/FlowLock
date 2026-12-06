@@ -1,5 +1,11 @@
 #include "ui/osd.h"
 #include <windows.h>
+#include <algorithm>
+using std::min;
+using std::max;
+#include <objidl.h>
+#include <gdiplus.h>
+#pragma comment(lib, "gdiplus.lib")
 #include <tlhelp32.h>
 #include <cstdio>
 #include <string>
@@ -42,115 +48,104 @@ std::wstring Num(double v, const wchar_t* unit, int dec = 0) {
 }
 
 bool HasTemp() { return g_snap.cpuTempC > 0; }
-int BarW() { return HasTemp() ? S(420) : S(350); }
-int BarH() { return S(30); }
+int BarW() { return S(440); }
+int BarH() { return S(34); }
 
-int TextW(HDC dc, HFONT f, const std::wstring& t) {
-  SelectObject(dc, f);
-  SIZE sz{};
-  GetTextExtentPoint32W(dc, t.c_str(), (int)t.size(), &sz);
-  return sz.cx;
+ULONG_PTR g_gdipTok = 0;
+
+using namespace Gdiplus;
+
+// Text with no panel behind it: a soft dark halo drawn first, then the figure.
+// The halo is what keeps white digits readable on a bright map and on a dark one.
+float Txt(Graphics& g, const FontFamily& ff, float px, int style, const std::wstring& t, float x, float y,
+          Color col) {
+  Font f(&ff, px, style, UnitPixel);
+  StringFormat sf(StringFormat::GenericTypographic());
+  sf.SetFormatFlags(sf.GetFormatFlags() | StringFormatFlagsMeasureTrailingSpaces | StringFormatFlagsNoWrap);
+  RectF box;
+  g.MeasureString(t.c_str(), -1, &f, PointF(0, 0), &sf, &box);
+  const float h = box.Height;
+  y = y - h / 2;
+  const float d = (float)S(1);
+  SolidBrush halo(Color(120, 0, 0, 0));
+  const float off[8][2] = {{-d, 0}, {d, 0}, {0, -d}, {0, d}, {-d, -d}, {d, d}, {-d, d}, {d, -d}};
+  for (auto& o : off) g.DrawString(t.c_str(), -1, &f, PointF(x + o[0], y + o[1]), &sf, &halo);
+  SolidBrush shadow(Color(150, 0, 0, 0));
+  g.DrawString(t.c_str(), -1, &f, PointF(x + d, y + d * 1.5f), &sf, &shadow);
+  SolidBrush br(col);
+  g.DrawString(t.c_str(), -1, &f, PointF(x, y), &sf, &br);
+  return x + box.Width;
 }
 
-// One reading: dim caption then a bright figure, both vertically centred.
-int Item(HDC dc, int x, int H, const wchar_t* cap, const std::wstring& val, COLORREF valCol, COLORREF capCol) {
-  const int cw = TextW(dc, g_lab, cap);
-  const int vw = TextW(dc, g_val, val);
-  RECT cr{x, 0, x + cw, H};
-  SelectObject(dc, g_lab);
-  SetTextColor(dc, capCol);
-  DrawTextW(dc, cap, -1, &cr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-  RECT vr{x + cw + S(5), 0, x + cw + S(5) + vw, H};
-  SelectObject(dc, g_val);
-  SetTextColor(dc, valCol);
-  DrawTextW(dc, val.c_str(), -1, &vr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-  return x + cw + S(5) + vw;
-}
-
-void Tick(HDC dc, int x, int H) {
-  HPEN dv = CreatePen(PS_SOLID, 1, RGB(0x2A, 0x33, 0x42));
-  HGDIOBJ op = SelectObject(dc, dv);
-  MoveToEx(dc, x, (H - S(14)) / 2, nullptr);
-  LineTo(dc, x, (H + S(14)) / 2);
-  SelectObject(dc, op);
-  DeleteObject(dv);
-}
-
-// A slim ribbon, not a card: the Valorant minimap lives in the top-left corner,
-// so the overlay stays 30px tall and out of its way.
-void Paint(HWND h) {
-  PAINTSTRUCT ps;
-  HDC dc = BeginPaint(h, &ps);
-  RECT r;
-  GetClientRect(h, &r);
-  const int H = r.bottom;
-  const COLORREF teal = RGB(0x2D, 0xD4, 0xBF);
-  HBRUSH bg = CreateSolidBrush(RGB(0x0B, 0x0E, 0x14));
-  FillRect(dc, &r, bg);
-  DeleteObject(bg);
-  HPEN bp = CreatePen(PS_SOLID, 1, RGB(0x2A, 0x2F, 0x3A));
-  HGDIOBJ op = SelectObject(dc, bp);
-  HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-  RoundRect(dc, 0, 0, r.right, r.bottom, S(12), S(12));
-  SelectObject(dc, ob);
-  SelectObject(dc, op);
-  DeleteObject(bp);
-  SetBkMode(dc, TRANSPARENT);
-
-  const COLORREF cap = RGB(0x64, 0x74, 0x8B), val = RGB(0xCB, 0xD5, 0xE1);
-  int x = S(12);
-  // status dot + mode
+// The overlay is a fully transparent layered window: only digits are drawn, with
+// per-pixel alpha. The Valorant minimap sits in the top-left, so the readout is
+// one thin line. Nothing is injected into the game; it is a separate window.
+void Render() {
+  const int w = BarW(), h = BarH();
+  BITMAPINFO bi{};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = w;
+  bi.bmiHeader.biHeight = -h;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+  HDC scr = GetDC(nullptr);
+  HDC mem = CreateCompatibleDC(scr);
+  void* bits = nullptr;
+  HBITMAP bmp = CreateDIBSection(scr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!bmp || !bits) { DeleteDC(mem); ReleaseDC(nullptr, scr); return; }
+  memset(bits, 0, (size_t)w * h * 4);
+  HGDIOBJ old = SelectObject(mem, bmp);
   {
-    HBRUSH db = CreateSolidBrush(g_engaged ? teal : RGB(0x64, 0x74, 0x8B));
-    HGDIOBJ o2 = SelectObject(dc, db);
-    HPEN np = CreatePen(PS_NULL, 0, 0);
-    HGDIOBJ o3 = SelectObject(dc, np);
-    Ellipse(dc, x, (H - S(6)) / 2, x + S(6), (H + S(6)) / 2);
-    SelectObject(dc, o3);
-    SelectObject(dc, o2);
-    DeleteObject(np);
-    DeleteObject(db);
-    x += S(6) + S(6);
-    const wchar_t* m = g_engaged ? L"GAME" : L"LIVE";
-    RECT mr{x, 0, x + S(34), H};
-    SelectObject(dc, g_lab);
-    SetTextColor(dc, g_engaged ? teal : cap);
-    DrawTextW(dc, m, -1, &mr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    x += S(34) + S(8);
-  }
-  Tick(dc, x, H);
-  x += S(10);
-  // FPS, the number a player watches
-  {
+    Bitmap bm(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits);
+    Graphics g(&bm);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+    FontFamily ff(L"Consolas");
+    const Color teal(255, 0x2D, 0xD4, 0xBF), capc(255, 0xB4, 0xC0, 0xD0), valc(255, 0xF1, 0xF5, 0xF9);
+    float x = (float)S(4);
+    const float cy = h / 2.0f;
+    {
+      SolidBrush dot(g_engaged ? teal : Color(255, 0x94, 0xA3, 0xB8));
+      g.FillEllipse(&dot, x, cy - S(3), (float)S(6), (float)S(6));
+      x += S(12);
+      x = Txt(g, ff, (float)S(11), FontStyleBold, g_engaged ? L"GAME" : L"LIVE", x, cy,
+              g_engaged ? teal : capc) + S(14);
+    }
     std::wstring f = g_snap.fps >= 0 ? Num(g_snap.fps, L"") : L"--";
-    RECT fr{x, 0, x + S(40), H};
-    SelectObject(dc, g_hero);
-    SetTextColor(dc, RGB(0xF8, 0xFA, 0xFC));
-    DrawTextW(dc, f.c_str(), -1, &fr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    x += S(26);
-    RECT lr{x, 0, x + S(24), H};
-    SelectObject(dc, g_lab);
-    SetTextColor(dc, cap);
-    DrawTextW(dc, L"FPS", -1, &lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    x += S(24) + S(8);
+    x = Txt(g, ff, (float)S(20), FontStyleBold, f, x, cy, Color(255, 255, 255, 255)) + S(4);
+    x = Txt(g, ff, (float)S(11), FontStyleBold, L"FPS", x, cy + S(2), capc) + S(16);
+    Color pc = teal;
+    if (g_pingMs > 100) pc = Color(255, 0xF4, 0x3F, 0x5E);
+    else if (g_pingMs > 65) pc = Color(255, 0xF5, 0x9E, 0x0B);
+    struct It { const wchar_t* cap; std::wstring v; Color c; };
+    std::vector<It> its = {{L"PING", g_pingText, g_pingMs > 0 ? pc : valc},
+                           {L"CPU", Num(g_snap.cpuPct, L"%"), valc},
+                           {L"RAM", Num(g_snap.ramPct, L"%"), valc}};
+    if (HasTemp()) its.push_back({L"TEMP", Num(g_snap.cpuTempC, L"\u00B0C"), valc});
+    for (auto& it : its) {
+      x = Txt(g, ff, (float)S(11), FontStyleBold, it.cap, x, cy + S(1), capc) + S(5);
+      x = Txt(g, ff, (float)S(15), FontStyleBold, it.v, x, cy, it.c) + S(16);
+    }
   }
-  Tick(dc, x, H);
-  x += S(10);
-  COLORREF pc = teal;
-  if (g_pingMs > 100) pc = RGB(0xF4, 0x3F, 0x5E);
-  else if (g_pingMs > 65) pc = RGB(0xF5, 0x9E, 0x0B);
-  x = Item(dc, x, H, L"PING", g_pingText, g_pingMs > 0 ? pc : val, cap) + S(10);
-  x = Item(dc, x, H, L"CPU", Num(g_snap.cpuPct, L"%"), val, cap) + S(10);
-  x = Item(dc, x, H, L"RAM", Num(g_snap.ramPct, L"%"), val, cap) + S(10);
-  if (HasTemp()) Item(dc, x, H, L"TEMP", Num(g_snap.cpuTempC, L"\u00B0C"), val, cap);
-  EndPaint(h, &ps);
+  RECT wa;
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+  POINT dst{wa.left + S(14), wa.top + S(8)};
+  POINT src{0, 0};
+  SIZE sz{w, h};
+  BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+  UpdateLayeredWindow(g_osd, scr, &dst, &sz, mem, &src, 0, &bf, ULW_ALPHA);
+  SelectObject(mem, old);
+  DeleteObject(bmp);
+  DeleteDC(mem);
+  ReleaseDC(nullptr, scr);
 }
 
 LRESULT CALLBACK OsdProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   switch (m) {
     case WM_NCHITTEST: return HTTRANSPARENT;
     case WM_ERASEBKGND: return 1;
-    case WM_PAINT: Paint(h); return 0;
+    case WM_PAINT: ValidateRect(h, nullptr); return 0;
   }
   return DefWindowProcW(h, m, w, l);
 }
@@ -195,13 +190,13 @@ void EnsureWindow(HINSTANCE inst) {
   RegisterClassExW(&wc);
   g_osd = CreateWindowExW(
       WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"FlowLockOsd",
-      L"", WS_POPUP, 0, 0, S(420), S(30), nullptr, nullptr, inst, nullptr);
+      L"", WS_POPUP, 0, 0, S(440), S(34), nullptr, nullptr, inst, nullptr);
   if (!g_osd) return;
   g_dpi = (int)GetDpiForWindow(g_osd);
   if (g_dpi <= 0) g_dpi = 96;
   MakeFonts();
-  SetLayeredWindowAttributes(g_osd, 0, 235, LWA_ALPHA);
-  ShowWindow(g_osd, SW_HIDE);
+  if (!g_gdipTok) { GdiplusStartupInput in; GdiplusStartup(&g_gdipTok, &in, nullptr); }
+  ShowWindow(g_osd, SW_SHOWNOACTIVATE);
 }
 }  // namespace
 
@@ -247,10 +242,6 @@ void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
     else wcscpy(b, L"--");
     g_pingText = b;
   }
-  RECT wa;
-  SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-  const int w = BarW(), h = BarH();
-  SetWindowRgn(g_osd, CreateRoundRectRgn(0, 0, w + 1, h + 1, S(12), S(12)), TRUE);
-  SetWindowPos(g_osd, HWND_TOPMOST, wa.left + S(14), wa.top + S(10), w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-  InvalidateRect(g_osd, nullptr, FALSE);
+  ShowWindow(g_osd, SW_SHOWNOACTIVATE);
+  Render();
 }
