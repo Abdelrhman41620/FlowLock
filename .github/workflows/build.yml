@@ -5,6 +5,10 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # Shots are taken at the mock's own 1040x680 geometry, not at whatever
+      # DPI the runner reports, so the pictures match the window a person gets.
+      FLOWLOCK_UI_SCALE: "0.95"
     steps:
       - uses: actions/checkout@v4
       - name: Fetch dependencies

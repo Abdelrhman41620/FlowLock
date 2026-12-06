@@ -8,6 +8,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cwctype>
 #include <atomic>
 #include <mutex>
@@ -525,6 +526,15 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   RegisterClassExW(&wc);
   UINT dpi = GetDpiForSystem();
   scale_ = dpi / 96.0f;
+  // The window is sized 1040x680 times the scale. On the 1024x768 machine that
+  // takes the screenshots a 175% system DPI asked for an 1820x1190 window, the
+  // desktop clamped it to the screen, and every shot came out at a 585x439
+  // layout instead of the size the mock was drawn at. The harness pins the
+  // scale so the pictures show the window a person actually gets.
+  if (const char* ov = std::getenv("FLOWLOCK_UI_SCALE")) {
+    float v = (float)std::atof(ov);
+    if (v >= 0.5f && v <= 4.0f) scale_ = v;
+  }
   int w = (int)(1040 * scale_), h = (int)(680 * scale_);
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
