@@ -1309,11 +1309,6 @@ bool Engine::detectedForeground() const {
   return detFg_;
 }
 
-bool Engine::detectedForeground() const {
-  std::lock_guard<std::mutex> lk(detMu_);
-  return detFg_;
-}
-
 bool Engine::launcherRunning() const {
   std::lock_guard<std::mutex> lk(detMu_);
   return launcher_;
