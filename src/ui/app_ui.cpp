@@ -434,7 +434,7 @@ void UiRuntime::draw() {
   ImGui::SetNextWindowPos(vp->Pos);
   ImGui::SetNextWindowSize(vp->Size);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * scale_, 14 * scale_));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale_, 18 * scale_));
   ImGui::Begin("##root", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                    ImGuiWindowFlags_NoBringToFrontOnFocus);
@@ -450,7 +450,7 @@ void UiRuntime::draw() {
   }
   drawTopBar();
   ImGui::Dummy(ImVec2(0, 8 * scale_));
-  const float railW = 186 * scale_;
+  const float railW = 180 * scale_;
   const float gap = 14 * scale_;
   const float bandH = ImGui::GetContentRegionAvail().y;
   const float contentW = ImGui::GetContentRegionAvail().x - railW - gap;
@@ -811,10 +811,6 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   }
   ImGui::SetWindowFontScale(1.0f);
   ImGui::Dummy(ImVec2(0, 6 * scale_));
-  bool sa = showAll;
-  bool toggled = false;
-  (void)toggled;
-  (void)sa;
   if (rows_.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextUnformatted(Tr("no_data", lang));
@@ -991,7 +987,7 @@ void UiRuntime::drawApps() {
     threshold = cfg.pingThreshold;
   }
   const Theme& t = GetTheme(theme);
-  const float gap = 12 * scale_;
+  const float gap = 14 * scale_;
   const float availW = ImGui::GetContentRegionAvail().x;
   const float availH = ImGui::GetContentRegionAvail().y;
   if (!st_->engineOk) {
@@ -1006,7 +1002,9 @@ void UiRuntime::drawApps() {
   // Two surfaces: the table, and the ping reading that explains what the
   // numbers in it are doing to the game. The reading sits on the reading
   // start side, so it moves with the language.
-  const float pingW = std::max(300 * scale_, std::min(380 * scale_, availW * 0.40f));
+  // The mock's grid is 1.45fr / 1fr with a 14px gutter, so the reading card
+  // gets exactly its share of what is left after the gutter.
+  const float pingW = std::max(240 * scale_, std::min(460 * scale_, (availW - gap) / 2.45f));
   const float tableW = availW - pingW - gap;
   if (lang == 1) {
     drawPingHero(t, lang, pingW, availH, threshold);
