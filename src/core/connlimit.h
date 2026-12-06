@@ -15,7 +15,9 @@ namespace connlimit {
 struct Rule {
   std::string app;         // lowercase exe name, "" = any app
   uint32_t remoteV4 = 0;   // host order, 0 = any address
+  uint8_t prefixBits = 0;  // 0 = any address; 32 = this exact one; 16 = the whole /16
   uint16_t remotePort = 0; // 0 = any port
+  uint16_t localPort = 0;  // 0 = any port
   uint8_t proto = 0;       // 6 TCP, 17 UDP, 0 = any
   uint64_t downBps = 0;    // 0 = no limit
   uint64_t upBps = 0;
@@ -36,6 +38,14 @@ struct Key {
     return proto < o.proto;
   }
 };
+
+// True when `addr` is inside the rule's address range. A rule with no address
+// set matches everything.
+bool InRange(const Rule& r, uint32_t addr);
+
+// Dotted text plus a prefix length, as a filter is written: "192.168.0.0/16".
+// Returns false on text that is not an address or a prefix out of range.
+bool ParseCidr(const std::string& text, uint32_t& addr, uint8_t& bits);
 
 // Dotted IPv4 text to host order. 0 on anything else, so "any" and a bad value
 // are the same thing here; the caller validates the text when it saves it.
