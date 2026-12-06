@@ -99,11 +99,11 @@ void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
 // label can hug the reading edge (right in Arabic) and the dot can sit on the
 // opposite side, which is what makes the rail read as mirrored rather than
 // translated.
-bool RailItem(const char* label, bool sel, const Theme& t, float scale, bool rtl) {
+bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float scale, bool rtl) {
   const float h = 42 * scale;
   ImVec2 p = ImGui::GetCursorScreenPos();
   float w = ImGui::GetContentRegionAvail().x;
-  ImGui::InvisibleButton(label, ImVec2(w, h));
+  ImGui::InvisibleButton(id, ImVec2(w, h));
   bool hovered = ImGui::IsItemHovered();
   bool hit = ImGui::IsItemClicked();
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -437,12 +437,12 @@ void UiRuntime::drawRail(float w, float h) {
       {"apps", 0}, {"game", 1}, {"ping", 2}, {"doctor", 3}};
   static const struct { const char* key; int tab; } kSecondary[] = {
       {"voicefix", 7}, {"settings", 4}, {"features", 5}, {"about", 6}};
-  const float itemH = (42 + 6) * scale_;
+  const float itemH = (42 + ImGui::GetStyle().ItemSpacing.y) * scale_;
   for (const auto& it : kPrimary) {
-    std::string lbl = Lbl(it.key, lang, it.key);
-    if (RailItem(lbl.c_str(), tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
+    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
   }
-  float spacer = ImGui::GetContentRegionAvail().y - itemH * 4 - 10 * scale_;
+  // Reserve the secondary block at the bottom: four rows plus the divider.
+  float spacer = ImGui::GetContentRegionAvail().y - itemH * 4 - 12 * scale_;
   if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
   {
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -451,8 +451,7 @@ void UiRuntime::drawRail(float w, float h) {
     ImGui::Dummy(ImVec2(0, 10 * scale_));
   }
   for (const auto& it : kSecondary) {
-    std::string lbl = Lbl(it.key, lang, it.key);
-    if (RailItem(lbl.c_str(), tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
+    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
   }
   ImGui::EndChild();
   ImGui::PopStyleVar();
