@@ -125,7 +125,9 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
 // edge so the surface reads as lit from above instead of as a flat rectangle.
 void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
-  ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+  // The mock's card is not a stroke of the theme colour: it is a 5.5% white
+  // hairline, which is what makes the pane read as glass on any palette.
+  ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, 0.055f));
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 16 * scale);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 18 * scale));
@@ -133,6 +135,16 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p = ImGui::GetWindowPos();
   float w = ImGui::GetWindowWidth();
+  // The mock fills each card with a light wash at the top fading to almost
+  // nothing. ImDrawList has no gradient fill with rounded corners, so it is
+  // three stacked rounded-top bands whose alphas add up to the same ramp.
+  const float hh = ImGui::GetWindowHeight();
+  const float rad = 16 * scale;
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + hh), IM_COL32(255, 255, 255, 4), rad);
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + hh * 0.55f), IM_COL32(255, 255, 255, 6), rad,
+                    ImDrawFlags_RoundCornersTop);
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + hh * 0.24f), IM_COL32(255, 255, 255, 7), rad,
+                    ImDrawFlags_RoundCornersTop);
   dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + w - 18 * scale, p.y + 0.5f),
               IM_COL32(255, 255, 255, 26), 1.0f);
 }
@@ -141,7 +153,7 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
 // groups rather than two panes side by side.
 void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
-  ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+  ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, 0.055f));
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 16 * scale);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 16 * scale));
@@ -149,6 +161,13 @@ void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p = ImGui::GetWindowPos();
   float ww = ImGui::GetWindowWidth();
+  const float hh = ImGui::GetWindowHeight();
+  const float rad = 16 * scale;
+  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + hh), IM_COL32(255, 255, 255, 4), rad);
+  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + hh * 0.55f), IM_COL32(255, 255, 255, 6), rad,
+                    ImDrawFlags_RoundCornersTop);
+  dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + hh * 0.24f), IM_COL32(255, 255, 255, 7), rad,
+                    ImDrawFlags_RoundCornersTop);
   dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + ww - 18 * scale, p.y + 0.5f),
               IM_COL32(255, 255, 255, 26), 1.0f);
 }
@@ -160,23 +179,18 @@ void CardEnd() {
 }
 
 void SpeedCell(double bps, double scaleMax, const Theme& t) {
+  // The mock shows throughput as a mono number and nothing else; the row is
+  // 32px tall, so the old inline bar had nowhere honest to sit.
+  (void)scaleMax;
   std::string s = Rate(bps);
-  ImVec2 p = ImGui::GetCursorScreenPos();
-  float w = ImGui::GetContentRegionAvail().x;
-  float frac = (float)std::min(1.0, std::log10(1.0 + bps / 1024.0) / std::log10(1.0 + scaleMax / 1024.0));
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  float bh = 5.f * ImGui::GetFontSize() / 17.f;
-  // Text sits at the top of the cell; the live bar goes clearly below it
-  // (a 2px gap read as the bar touching the numbers).
-  float gap = 6.f * ImGui::GetFontSize() / 17.f;
-  float y = p.y + ImGui::GetTextLineHeight() + gap;
-  dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + w, y + bh), ImGui::ColorConvertFloat4ToU32(t.cardHi), bh);
-  if (frac > 0.005f)
-    dl->AddRectFilled(ImVec2(p.x, y), ImVec2(p.x + std::max(bh, w * frac), y + bh),
-                      ImGui::ColorConvertFloat4ToU32(Mix(t.accent, t.accent2, frac)), bh);
+  ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.dim, t.text, 0.25f));
+  ImFont* mono = monoFont_;
+  if (mono) ImGui::PushFont(mono);
+  ImGui::SetWindowFontScale(12.5f / 17.f);
   ImGui::TextUnformatted(s.c_str());
-  // Reserve exactly what the bar uses: gap + bar height + margin (2).
-  ImGui::Dummy(ImVec2(0, gap + bh + 2));
+  ImGui::SetWindowFontScale(1.0f);
+  if (mono) ImGui::PopFont();
+  ImGui::PopStyleColor();
 }
 }  // namespace
 
@@ -287,6 +301,37 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
     io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahoma.ttf", fs, &mc, arRanges);
   else if (GetFileAttributesW(L"C:\\Windows\\Fonts\\arial.ttf") != INVALID_FILE_ATTRIBUTES)
     io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\arial.ttf", fs, &mc, arRanges);
+  // Every number the mock sets is in a mono face (Noto Sans Mono in the CSS).
+  // Consolas is the closest thing Windows ships.
+  {
+    ImFont* mono = nullptr;
+    if (GetFileAttributesW(L"C:\\Windows\\Fonts\\consola.ttf") != INVALID_FILE_ATTRIBUTES)
+      mono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", fs, nullptr,
+                                          io.Fonts->GetGlyphRangesDefault());
+    monoFont_ = mono;
+  }
+  // The mock sets the ping reading at 42px in a light weight. Scaling a 17px
+  // atlas up that far is mush, so the reading gets its own face at its own size.
+  {
+    ImFont* hero = nullptr;
+    if (GetFileAttributesW(L"C:\\Windows\\Fonts\\consola.ttf") != INVALID_FILE_ATTRIBUTES)
+      hero = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 42.0f * scale_, nullptr,
+                                          io.Fonts->GetGlyphRangesDefault());
+    if (!hero)
+      hero = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 42.0f * scale_, nullptr,
+                                          io.Fonts->GetGlyphRangesDefault());
+    if (hero) {
+      ImFontConfig hc;
+      hc.MergeMode = true;
+      if (GetFileAttributesW(L"C:\\Windows\\Fonts\\tahoma.ttf") != INVALID_FILE_ATTRIBUTES)
+        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahoma.ttf", 42.0f * scale_, &hc, arRanges);
+      else if (GetFileAttributesW(L"C:\\Windows\\Fonts\\arial.ttf") != INVALID_FILE_ATTRIBUTES)
+        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\arial.ttf", 42.0f * scale_, &hc, arRanges);
+      heroFont_ = hero;
+    } else {
+      heroFont_ = base;
+    }
+  }
   ImGui_ImplWin32_Init(hwnd_);
   ImGui_ImplDX11_Init((ID3D11Device*)dev_, (ID3D11DeviceContext*)ctx_);
   appliedTheme_ = -1;
@@ -551,12 +596,20 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
   if (w < 10 * scale_ || h < 10 * scale_) return;
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImU32 accent = ImGui::ColorConvertFloat4ToU32(t.accent);
-  const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.13f));
+  // The mock's chart: sage line over a sage wash that fades to nothing, a
+  // sand band over the stretch where the guard was working, a dim dashed
+  // baseline and a sand dashed trigger line.
+  const ImVec4 line = Mix(t.accent, ImVec4(1, 1, 1, 1), 0.35f);
+  const ImU32 lineC = ImGui::ColorConvertFloat4ToU32(line);
+  const ImU32 topFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.26f));
+  const ImU32 midFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.11f));
+  const ImU32 baseFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.0f));
   const ImU32 dimc = ImGui::ColorConvertFloat4ToU32(ImVec4(t.dim.x, t.dim.y, t.dim.z, 0.5f));
-  const ImU32 warn = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.6f));
+  const ImU32 sand = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.55f));
+  const ImU32 band = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.07f));
   const ImU32 bad = ImGui::ColorConvertFloat4ToU32(ImVec4(t.danger.x, t.danger.y, t.danger.z, 0.85f));
   const float base = (float)st_->eng->pingBaseline();
+  const float trigger = base + threshold;
   float mx = 60.f;
   for (float v : hist)
     if (v > 0) mx = std::max(mx, v);
@@ -566,20 +619,40 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
   auto xOf = [&](size_t i) {
     return p.x + (hist.size() > 1 ? (w * (float)i / (float)(hist.size() - 1)) : 0.f);
   };
+  // Slow-window band: the stretches the reading sat above the trigger, which
+  // is when the guard was clamping the background apps.
+  {
+    size_t runStart = 0;
+    bool inRun = false;
+    for (size_t i = 0; i < hist.size(); i++) {
+      bool over = hist[i] > 0 && hist[i] >= trigger;
+      if (over && !inRun) { inRun = true; runStart = i; }
+      if (inRun && (!over || i + 1 == hist.size())) {
+        size_t end = over ? i : (i ? i - 1 : 0);
+        dl->AddRectFilled(ImVec2(xOf(runStart), p.y), ImVec2(xOf(end), p.y + h), band);
+        inRun = false;
+      }
+    }
+  }
   // Area under the line, segment by segment so a lost probe leaves a gap
-  // instead of a line drawn straight across the hole.
+  // instead of a line drawn straight across the hole. The wash fades in two
+  // steps because ImDrawList fills flat, not with a gradient.
   for (size_t i = 1; i < hist.size(); i++) {
     if (hist[i - 1] < 0 || hist[i] < 0) continue;
     ImVec2 a(xOf(i - 1), yOf(hist[i - 1])), b(xOf(i), yOf(hist[i]));
-    dl->AddQuadFilled(ImVec2(a.x, p.y + bot), ImVec2(b.x, p.y + bot), b, a, fill);
+    float midY = (a.y + b.y) * 0.5f;
+    dl->AddQuadFilled(ImVec2(a.x, p.y + bot), ImVec2(b.x, p.y + bot), ImVec2(b.x, midY), ImVec2(a.x, midY),
+                      midFill);
+    dl->AddQuadFilled(ImVec2(a.x, midY), ImVec2(b.x, midY), b, a, topFill);
+    (void)baseFill;
   }
   auto dash = [&](float y, ImU32 c, float on, float off) {
     if (y < p.y || y > p.y + h) return;
     for (float x = p.x; x < p.x + w; x += on + off)
       dl->AddLine(ImVec2(x, y), ImVec2(std::min(x + on, p.x + w), y), c, 1.0f);
   };
-  if (base > 0) dash(yOf(base), dimc, 5 * scale_, 4 * scale_);
-  dash(yOf(base + threshold), warn, 2 * scale_, 4 * scale_);
+  if (base > 0) dash(yOf(base), dimc, 5 * scale_, 6 * scale_);
+  dash(yOf(trigger), sand, 2 * scale_, 5 * scale_);
   for (size_t i = 0; i < hist.size(); i++) {
     if (hist[i] < 0) {
       // A lost probe is a tick on the floor, not a point on the line.
@@ -588,69 +661,113 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
       continue;
     }
     if (i && hist[i - 1] >= 0)
-      dl->AddLine(ImVec2(xOf(i - 1), yOf(hist[i - 1])), ImVec2(xOf(i), yOf(hist[i])), accent, 2.0f * scale_);
+      dl->AddLine(ImVec2(xOf(i - 1), yOf(hist[i - 1])), ImVec2(xOf(i), yOf(hist[i])), lineC,
+                  1.6f * scale_);
   }
   ImGui::Dummy(ImVec2(w, h));
 }
 
 void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int threshold) {
   CardBegin("##pinghero", ImVec2(w, h), t, scale_);
-  // Title on the reading side, the window it covers on the far side.
+  // Values taken from the mock: 15px heading, 11px window label, 42px reading
+  // with a 13px unit, an 11.5px row of three figures, then the chart, then one
+  // 12px sentence pinned to the bottom behind a hairline.
+  const ImVec4 meta = Mix(t.dim, t.bg, 0.15f);
+  const ImVec4 kvVal = Mix(t.accent, ImVec4(1, 1, 1, 1), 0.35f);
+  const ImVec4 bigCol = Mix(t.text, ImVec4(1, 1, 1, 1), 0.28f);
+  ImGui::SetWindowFontScale(15.f / 17.f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
   ImGui::TextUnformatted(Tr("ping_now", lang));
   ImGui::PopStyleColor();
   {
     const char* lab = Tr("last30", lang);
+    ImGui::SetWindowFontScale(11.f / 17.f);
     float tw = ImGui::CalcTextSize(lab).x;
     float x = ImGui::GetWindowContentRegionMax().x - tw;
     ImGui::SameLine(x);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::PushStyleColor(ImGuiCol_Text, meta);
     ImGui::TextUnformatted(lab);
     ImGui::PopStyleColor();
+    ImGui::SetWindowFontScale(1.0f);
   }
-  // The reading is the point of the card, so it is set large.
+  ImGui::Dummy(ImVec2(0, 8 * scale_));
   const double ms = st_->eng->pingMs();
   char num[32];
   if (ms > 0) std::snprintf(num, sizeof num, "%.0f", ms);
   else std::snprintf(num, sizeof num, "%s", "--");
-  ImGui::SetWindowFontScale(2.6f);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-  ImGui::TextUnformatted(num);
-  ImGui::PopStyleColor();
-  ImGui::SetWindowFontScale(1.0f);
-  ImGui::SameLine(0, 6 * scale_);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextUnformatted("ms");
-  ImGui::PopStyleColor();
-  // The three numbers that explain it, then the chart.
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::Text("%s %.0f", Tr("ping_base", lang), st_->eng->pingBaseline());
-  ImGui::SameLine(0, 14 * scale_);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
-  ImGui::Text("%s %.1f%%", Tr("doc_col_loss", lang), st_->eng->pingLossPct());
-  ImGui::PopStyleColor();
-  ImGui::SameLine(0, 14 * scale_);
-  ImGui::Text("%s %.0f ms", Tr("doc_col_jit", lang), st_->eng->pingJitterMs());
-  ImGui::PopStyleColor();
-  const float stateH = ImGui::GetTextLineHeightWithSpacing() * 2.1f;
-  const float chartH = std::max(80 * scale_, ImGui::GetContentRegionAvail().y - stateH - 8 * scale_);
-  drawPingChart(t, ImGui::GetContentRegionAvail().x, chartH, (float)threshold);
-  // One sentence, and only when it is true.
   {
-    int gs = st_->eng->pingState();
-    const char* line = Tr("ping_st_idle", lang);
-    ImVec4 col = t.dim;
-    if (gs == 1) {
-      line = Tr("ping_st_clamp", lang);
-      col = t.accent2;
-    } else if (gs == 2) {
-      line = Tr("ping_st_line", lang);
-      col = t.danger;
+    ImFont* big = heroFont_ ? heroFont_ : ImGui::GetFont();
+    const float rowY = ImGui::GetCursorScreenPos().y;
+    ImGui::PushFont(big);
+    ImGui::PushStyleColor(ImGuiCol_Text, bigCol);
+    ImGui::TextUnformatted(num);
+    ImGui::PopStyleColor();
+    const float bigH = ImGui::GetItemRectSize().y;
+    ImGui::PopFont();
+    const float smallH = ImGui::GetTextLineHeight();
+    ImGui::SameLine(0, 5 * scale_);
+    // The unit sits on the number's baseline, not on its cap line.
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, rowY + bigH - smallH));
+    ImGui::SetWindowFontScale(13.f / 17.f);
+    ImGui::PushStyleColor(ImGuiCol_Text, meta);
+    ImGui::TextUnformatted("ms");
+    ImGui::PopStyleColor();
+    ImGui::SetWindowFontScale(1.0f);
+  }
+  // The three figures that explain the reading.
+  ImGui::Dummy(ImVec2(0, 6 * scale_));
+  ImGui::SetWindowFontScale(11.5f / 17.f);
+  {
+    char b1[32], b2[32], b3[32];
+    std::snprintf(b1, sizeof b1, "%.0f", st_->eng->pingBaseline());
+    std::snprintf(b2, sizeof b2, "%.1f%%", st_->eng->pingLossPct());
+    std::snprintf(b3, sizeof b3, "%.0f ms", st_->eng->pingJitterMs());
+    struct KV { const char* label; const char* value; ImVec4 col; };
+    KV kvs[3] = {{Tr("ping_base", lang), b1, kvVal},
+                 {Tr("doc_col_loss", lang), b2, kvVal},
+                 {Tr("doc_col_jit", lang), b3, kvVal}};
+    for (int i = 0; i < 3; i++) {
+      if (i) ImGui::SameLine(0, 20 * scale_);
+      ImGui::PushStyleColor(ImGuiCol_Text, meta);
+      ImGui::TextUnformatted(kvs[i].label);
+      ImGui::PopStyleColor();
+      ImGui::SameLine(0, 5 * scale_);
+      if (monoFont_) ImGui::PushFont(monoFont_);
+      ImGui::PushStyleColor(ImGuiCol_Text, kvs[i].col);
+      ImGui::TextUnformatted(kvs[i].value);
+      ImGui::PopStyleColor();
+      if (monoFont_) ImGui::PopFont();
     }
+  }
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::Dummy(ImVec2(0, 14 * scale_));
+  // One sentence, and only when it is true, pinned to the bottom of the card.
+  int gs = st_->eng->pingState();
+  const char* line = Tr("ping_st_idle", lang);
+  ImVec4 col = t.accent2;
+  if (gs == 1) {
+    line = Tr("ping_st_clamp", lang);
+  } else if (gs == 2) {
+    line = Tr("ping_st_line", lang);
+    col = t.danger;
+  }
+  ImGui::SetWindowFontScale(12.f / 17.f);
+  const float stateH = ImGui::CalcTextSize(line, nullptr, false, ImGui::GetContentRegionAvail().x).y +
+                       14 * scale_ + 1.0f;
+  const float chartH = std::max(60 * scale_, ImGui::GetContentRegionAvail().y - stateH - 4 * scale_);
+  drawPingChart(t, ImGui::GetContentRegionAvail().x, chartH, (float)threshold);
+  {
+    ImVec2 cp = ImGui::GetCursorScreenPos();
+    float cw = ImGui::GetContentRegionAvail().x;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddLine(ImVec2(cp.x, cp.y + 0.5f), ImVec2(cp.x + cw, cp.y + 0.5f), IM_COL32(255, 255, 255, 12),
+                1.0f);
+    ImGui::Dummy(ImVec2(0, 13 * scale_));
     ImGui::PushStyleColor(ImGuiCol_Text, col);
     ImGui::TextWrapped("%s", line);
     ImGui::PopStyleColor();
   }
+  ImGui::SetWindowFontScale(1.0f);
   CardEnd();
 }
 
@@ -668,19 +785,36 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     CardEnd();
     return;
   }
+  // Heading on the reading start side, the show-all control where the mock
+  // puts its 11px note, both at the mock's sizes.
+  const ImVec4 meta = Mix(t.dim, t.bg, 0.15f);
+  ImGui::SetWindowFontScale(15.f / 17.f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
   ImGui::TextUnformatted(Tr("apps", lang));
   ImGui::PopStyleColor();
-  ImGui::SameLine(0, 16 * scale_);
-  bool sa = showAll;
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  bool toggled = ImGui::Checkbox(Tr("show_all", lang), &sa);
-  ImGui::PopStyleColor();
-  if (toggled) {
-    std::lock_guard<std::mutex> lk(cfg.m);
-    cfg.showAll = sa;
-    cfg.dirty = true;
+  ImGui::SetWindowFontScale(11.f / 17.f);
+  {
+    bool sa = showAll;
+    const char* lab = Tr("show_all", lang);
+    float tw = ImGui::CalcTextSize(lab).x + 26 * scale_;
+    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - tw);
+    ImGui::PushStyleColor(ImGuiCol_Text, meta);
+    ImGui::PushStyleColor(ImGuiCol_CheckMark, t.accent);
+    bool toggled = ImGui::Checkbox(Tr("show_all", lang), &sa);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleColor();
+    if (toggled) {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      cfg.showAll = sa;
+      cfg.dirty = true;
+    }
   }
+  ImGui::SetWindowFontScale(1.0f);
+  ImGui::Dummy(ImVec2(0, 6 * scale_));
+  bool sa = showAll;
+  bool toggled = false;
+  (void)toggled;
+  (void)sa;
   if (rows_.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextUnformatted(Tr("no_data", lang));
@@ -690,9 +824,16 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   }
   double mx = 100 * 1024;
   for (auto& r : rows_) mx = std::max(mx, std::max(r.downBps, r.upBps));
-  ImGuiTableFlags fl = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
-                       ImGuiTableFlags_PadOuterX;
+  ImGuiTableFlags fl = ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
+                       ImGuiTableFlags_PadOuterX | ImGuiTableFlags_BordersInnerH;
+  // 32px rows separated by a 4.5% hairline, not alternating fills.
+  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8 * scale_, 7 * scale_));
+  ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(1, 1, 1, 0.045f));
+  ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(1, 1, 1, 0.045f));
+  ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImVec4(0, 0, 0, 0));
   if (!ImGui::BeginTable("apps", 7, fl)) {
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
     CardEnd();
     return;
   }
@@ -714,7 +855,11 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     const ColDef& d = defs[colAt(i)];
     ImGui::TableSetupColumn(Tr(d.key, lang), d.flags, d.w);
   }
+  ImGui::SetWindowFontScale(11.f / 17.f);
+  ImGui::PushStyleColor(ImGuiCol_Text, meta);
   ImGui::TableHeadersRow();
+  ImGui::PopStyleColor();
+  ImGui::SetWindowFontScale(1.0f);
   for (auto& r : rows_) {
     Rule rule;
     bool hasRule = false;
@@ -735,12 +880,34 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     for (int i = 0; i < 7; i++) {
       ImGui::TableNextColumn();
       switch (colAt(i)) {
-        case 0:
+        case 0: {
           ImGui::AlignTextToFramePadding();
-          ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : t.text);
+          ImGui::SetWindowFontScale(13.5f / 17.f);
+          ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : Mix(t.text, t.dim, 0.15f));
           ImGui::TextUnformatted(r.name.c_str());
           ImGui::PopStyleColor();
+          // The mock tags a throttled app right beside its name.
+          if (r.throttled && !r.blocked) {
+            ImGui::SameLine(0, 8 * scale_);
+            const char* tag = Tr("st_throttled", lang);
+            ImVec2 ts = ImGui::CalcTextSize(tag);
+            ImGui::SetWindowFontScale(10.f / 17.f);
+            ts = ImGui::CalcTextSize(tag);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float padx = 8 * scale_, pady = 2 * scale_;
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(p.x, p.y + 2 * scale_),
+                ImVec2(p.x + ts.x + padx * 2, p.y + ts.y + pady * 2 + 2 * scale_),
+                ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.12f)),
+                (ts.y + pady * 2) * 0.5f);
+            ImGui::SetCursorScreenPos(ImVec2(p.x + padx, p.y + pady + 2 * scale_));
+            ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
+            ImGui::TextUnformatted(tag);
+            ImGui::PopStyleColor();
+          }
+          ImGui::SetWindowFontScale(1.0f);
           break;
+        }
         case 1: SpeedCell(r.downBps, mx, t); break;
         case 2: SpeedCell(r.upBps, mx, t); break;
         case 3:
@@ -807,6 +974,8 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     ImGui::PopID();
   }
   ImGui::EndTable();
+  ImGui::PopStyleColor(3);
+  ImGui::PopStyleVar();
   CardEnd();
 }
 

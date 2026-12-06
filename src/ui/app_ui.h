@@ -68,6 +68,10 @@ class UiRuntime {
   bool closeRequested_ = false;
   bool minimized_ = false;
   float scale_ = 1.0f;
+  // Faces the mock needs beyond the 17px body: a mono for every number it
+  // sets in Noto Sans Mono, and a large face for the ping reading.
+  ImFont* monoFont_ = nullptr;
+  ImFont* heroFont_ = nullptr;
   int tab_ = 0;
   Doctor doctor_;
   int appliedTheme_ = -1;
