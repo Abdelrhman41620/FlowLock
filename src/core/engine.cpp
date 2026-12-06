@@ -1469,6 +1469,8 @@ void Engine::updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, co
 
 void Engine::controlLoop() {
   auto lastFallback = Clock::now();
+  auto lastSensors = Clock::now();
+  bool sensorsStarted = false;
   auto lastTick = Clock::now();
   while (running_) {
     for (int i = 0; i < 5 && running_; i++) {
@@ -1605,6 +1607,19 @@ void Engine::controlLoop() {
       detected_ = det;
       detFg_ = detFg;
       launcher_ = launcher;
+    }
+    // The overlay's numbers are read in the process that outlives the window:
+    // fps from the present events of the game on screen, plus the machine around
+    // it. The window only draws what it is told.
+    if (detFg) gamePid_ = fpid;
+    if (std::chrono::duration<double>(now - lastSensors).count() >= 1.0) {
+      lastSensors = now;
+      const uint32_t gpid = gamePid_.load();
+      if (gpid) sensors::SetFrameTimingPid(gpid);
+      if (!sensorsStarted) sensorsStarted = sensors::StartFrameTiming();
+      sensors::Snapshot sn = sensors::Read(gpid);
+      std::lock_guard<std::mutex> sl(snapMu_);
+      snap_ = sn;
     }
     // game mode ends when the game it was entered for is gone
     if (engaged_) {
@@ -1932,6 +1947,11 @@ bool Engine::launcherRunning() const {
 std::string Engine::engagedGame() const {
   std::lock_guard<std::mutex> lk(detMu_);
   return engagedGame_;
+}
+
+sensors::Snapshot Engine::sensorsSnapshot() const {
+  std::lock_guard<std::mutex> lk(snapMu_);
+  return snap_;
 }
 
 void Engine::engage(const std::string& game, bool autoMode) {

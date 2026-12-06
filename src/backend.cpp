@@ -135,6 +135,11 @@ void Backend::applyStatus(const std::string& text) {
   r.engaged = j.value("gameMode", false);
   r.engagedGame = j.value("engagedGame", std::string());
   r.autoEngaged = j.value("autoEngaged", false);
+  r.fps = j.value("fps", -1.0);
+  r.cpuPct = j.value("cpuPct", -1.0);
+  r.ramUsedMb = j.value("ramUsedMb", -1.0);
+  r.gpuPct = j.value("gpuPct", -1.0);
+  r.cpuTempC = j.value("cpuTempC", -1.0);
   r.pingGuard = j.value("pingGuardActive", false);
   r.intercept = j.value("interceptOn", false);
   r.sniff = j.value("sniffOn", false);
@@ -277,6 +282,31 @@ bool Backend::engaged() const {
   std::lock_guard<std::mutex> lk(mu_);
   return r_.engaged;
 }
+double Backend::osdFps() const {
+  if (eng_) return eng_->sensorsSnapshot().fps;
+  return r_.fps;
+}
+
+double Backend::osdCpuPct() const {
+  if (eng_) return eng_->sensorsSnapshot().cpuPct;
+  return r_.cpuPct;
+}
+
+double Backend::osdRamUsedMb() const {
+  if (eng_) return eng_->sensorsSnapshot().ramUsedMb;
+  return r_.ramUsedMb;
+}
+
+double Backend::osdGpuPct() const {
+  if (eng_) return eng_->sensorsSnapshot().gpuPct;
+  return r_.gpuPct;
+}
+
+double Backend::osdCpuTempC() const {
+  if (eng_) return eng_->sensorsSnapshot().cpuTempC;
+  return r_.cpuTempC;
+}
+
 bool Backend::autoEngaged() const {
   if (eng_) return eng_->autoEngaged();
   return r_.autoEngaged;

@@ -280,22 +280,6 @@ LRESULT CALLBACK OsdProc(HWND h, UINT m, WPARAM w, LPARAM l) {
   return DefWindowProcW(h, m, w, l);
 }
 
-uint32_t PidOf(const std::string& exe) {
-  if (exe.empty()) return 0;
-  std::wstring want = W(exe);
-  uint32_t found = 0;
-  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-  if (snap == INVALID_HANDLE_VALUE) return 0;
-  PROCESSENTRY32W pe;
-  pe.dwSize = sizeof(pe);
-  if (Process32FirstW(snap, &pe)) {
-    do {
-      if (_wcsicmp(pe.szExeFile, want.c_str()) == 0) { found = pe.th32ProcessID; break; }
-    } while (Process32NextW(snap, &pe));
-  }
-  CloseHandle(snap);
-  return found;
-}
 
 void MakeFonts() {
   if (g_hero) return;
@@ -332,8 +316,6 @@ void EnsureWindow(HINSTANCE inst) {
 
 void OsdShutdown() {
   if (g_osd) { DestroyWindow(g_osd); g_osd = nullptr; }
-  sensors::StopFrameTiming();
-  sensors::StopSensors();
   g_timingStarted = false;
   HFONT* fs[4] = {&g_hero, &g_val, &g_lab, &g_name};
   for (HFONT* f : fs) { if (*f) { DeleteObject(*f); *f = nullptr; } }
@@ -360,18 +342,20 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   if ((det.empty() || !inGame) && !forced) {
     if (g_osd) ShowWindow(g_osd, SW_HIDE);
     // Nothing to show: stop the frame-event session and the sensor thread too.
-    if (g_timingStarted) { sensors::StopFrameTiming(); g_timingStarted = false; }
-    sensors::StopSensors();
+
     return;
   }
   EnsureWindow(inst);
   if (!g_osd) return;
   g_engaged = engaged;
   g_game = det;
-  uint32_t pid = PidOf(det);
-  sensors::SetFrameTimingPid(pid);
-  if (!g_timingStarted) g_timingStarted = sensors::StartFrameTiming();
-  g_snap = sensors::Read(pid);
+  // The numbers come from the engine, which lives in the service: the overlay
+  // keeps working with this window unloaded in the tray.
+  g_snap.fps = eng.osdFps();
+  g_snap.cpuPct = eng.osdCpuPct();
+  g_snap.ramUsedMb = eng.osdRamUsedMb();
+  g_snap.gpuPct = eng.osdGpuPct();
+  g_snap.cpuTempC = eng.osdCpuTempC();
   g_theme = theme;
   {
     const double ping = eng.pingMs();

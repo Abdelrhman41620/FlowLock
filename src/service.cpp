@@ -13,6 +13,7 @@
 
 #include "config.h"
 #include "core/engine.h"
+#include "core/sensors.h"
 #include "core/ipc.h"
 #include "core/stats.h"
 
@@ -72,6 +73,16 @@ json StatusJson(Engine& eng, Config& cfg) {
   j["upBps"] = eng.totalUpBps();
   j["gameMode"] = eng.engaged();
   j["engagedGame"] = eng.engagedGame();
+  {
+    // What the in-game overlay draws. Published here because the overlay has to
+    // survive the window being unloaded in tray mode.
+    sensors::Snapshot sn = eng.sensorsSnapshot();
+    j["fps"] = sn.fps;
+    j["cpuPct"] = sn.cpuPct;
+    j["ramUsedMb"] = sn.ramUsedMb;
+    j["gpuPct"] = sn.gpuPct;
+    j["cpuTempC"] = sn.cpuTempC;
+  }
   j["autoEngaged"] = eng.autoEngaged();
   j["panic"] = eng.panic();
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);

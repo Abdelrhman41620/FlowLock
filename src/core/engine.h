@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "core/sensors.h"
 #include "config.h"
 #include "core/pingguard.h"
 #include "core/priority.h"
@@ -71,6 +72,9 @@ class Engine {
   bool engaged() const { return engaged_; }
   bool autoEngaged() const { return autoEngaged_; }
   std::string engagedGame() const;
+  // The numbers the in-game overlay draws. They are read here, in the service,
+  // so the overlay keeps working when the window is in the tray.
+  sensors::Snapshot sensorsSnapshot() const;
   // autoMode: engaged by the smart detector, not by the user. It only ever slows
   // background apps (never a full cut), so a wrong guess cannot cost him the internet.
   void engage(const std::string& game, bool autoMode = false);
@@ -227,6 +231,9 @@ class Engine {
   std::atomic<bool> running_{false};
   std::atomic<bool> panic_{false};
   std::atomic<bool> engaged_{false};
+  std::atomic<uint32_t> gamePid_{0};
+  mutable std::mutex snapMu_;
+  sensors::Snapshot snap_;
   std::atomic<bool> autoEngaged_{false};
   std::atomic<bool> pingActive_{false};
   std::atomic<double> pingMs_{0}, pingBase_{0};
