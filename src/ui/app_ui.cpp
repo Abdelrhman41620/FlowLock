@@ -293,14 +293,6 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
   dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(sel ? t.text : t.dim), label);
   dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), dotR,
                       ImGui::ColorConvertFloat4ToU32(sel ? t.accent : Mix(t.dim, t.card, 0.45f)));
-  // The selected row carries a short accent bar on the reading-start edge, so
-  // selection reads at a glance without a hairline across the whole row.
-  if (sel) {
-    const float barX = rtl ? (p.x + w - 7 * scale) : (p.x + 4 * scale);
-    dl->AddRectFilled(ImVec2(barX, p.y + (h - 18 * scale) * 0.5f),
-                      ImVec2(barX + 3 * scale, p.y + (h + 18 * scale) * 0.5f),
-                      ImGui::ColorConvertFloat4ToU32(t.accent), 2 * scale);
-  }
   ImGui::SetWindowFontScale(1.0f);
   return hit;
 }
@@ -992,7 +984,9 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   ImGui::SetWindowFontScale(11.5f / 14.f);
   {
     std::vector<float> hh = st_->eng->pingHistory();
-    const bool measured = !hh.empty();
+    bool measured = false;
+    for (float v : hh)
+      if (v > 0) { measured = true; break; }
     char b1[32], b2[32], b3[32];
     if (measured) {
       std::snprintf(b1, sizeof b1, "%.0f", st_->eng->pingBaseline());
@@ -1145,7 +1139,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   ImGuiTableFlags fl = ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
                        ImGuiTableFlags_PadOuterX | ImGuiTableFlags_BordersInnerH;
   // 32px rows separated by a 4.5% hairline, not alternating fills.
-  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8 * scale_, 7 * scale_));
+  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(5 * scale_, 7 * scale_));
   ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(1, 1, 1, 0.045f));
   ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(1, 1, 1, 0.045f));
   ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImVec4(0, 0, 0, 0));
@@ -1173,11 +1167,11 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // over, which is what keeps a 715px-wide card from spreading six columns
   // across it.
   const ColDef defs[6] = {{"app", ImGuiTableColumnFlags_WidthStretch, 2.4f},
-                          {"down", ImGuiTableColumnFlags_WidthFixed, 84 * scale_},
-                          {"up", ImGuiTableColumnFlags_WidthFixed, 84 * scale_},
-                          {"limit_down", ImGuiTableColumnFlags_WidthFixed, 78 * scale_},
-                          {"limit_up", ImGuiTableColumnFlags_WidthFixed, 78 * scale_},
-                          {"block", ImGuiTableColumnFlags_WidthFixed, 52 * scale_}};
+                          {"down", ImGuiTableColumnFlags_WidthFixed, 70 * scale_},
+                          {"up", ImGuiTableColumnFlags_WidthFixed, 70 * scale_},
+                          {"limit_down", ImGuiTableColumnFlags_WidthFixed, 54 * scale_},
+                          {"limit_up", ImGuiTableColumnFlags_WidthFixed, 54 * scale_},
+                          {"block", ImGuiTableColumnFlags_WidthFixed, 40 * scale_}};
   const bool rtl = lang == 1;
   auto colAt = [&](int i) { return rtl ? (5 - i) : i; };
   for (int i = 0; i < 6; i++) {
@@ -1366,10 +1360,10 @@ void UiRuntime::drawApps() {
   const float tableNat = padY + titleBlock + theadH + shown * 42 * scale_;
   // What the reading card needs before the plot is allowed to grow: heading,
   // the counter, the three figures, the one state sentence, and a 150px plot.
-  const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 150 * scale_ + 40 * scale_;
+  const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 90 * scale_ + 40 * scale_;
   const float cardH = std::clamp(std::max(tableNat, pingNat), 300 * scale_, std::max(300 * scale_, availH));
   float rowH = 42 * scale_;
-  if (shown > 0) rowH = std::clamp((cardH - padY - titleBlock - theadH) / (float)shown, 40 * scale_, 56 * scale_);
+  if (shown > 0) rowH = std::clamp((cardH - padY - titleBlock - theadH) / (float)shown, 40 * scale_, 72 * scale_);
   if (lang == 1) {
     drawPingHero(t, lang, pingW, cardH, threshold);
     ImGui::SameLine(0, gap);
