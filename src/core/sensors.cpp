@@ -1,0 +1,254 @@
+#include "core/sensors.h"
+#include <windows.h>
+#include <pdh.h>
+#include <tdh.h>
+#include <comdef.h>
+#include <wbemidl.h>
+#include <atomic>
+#include <cmath>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#pragma comment(lib, "wbemuuid.lib")
+#pragma comment(lib, "pdh.lib")
+#pragma comment(lib, "tdh.lib")
+
+namespace sensors {
+namespace {
+
+const GUID kDxgiProvider = {0xCA11C036, 0x0102, 0x4A2D, {0xA6, 0xAD, 0xF0, 0x3C, 0xFE, 0xD5, 0xD3, 0xC9}};
+const GUID kD3d9Provider = {0x783ACA0A, 0x89D1, 0x4C4C, {0xA7, 0xA4, 0x47, 0x4B, 0x44, 0x2C, 0x4A, 0x2A}};
+
+std::atomic<uint32_t> g_pid{0};
+std::atomic<long long> g_frameCount{0};
+std::atomic<bool> g_etwRunning{false};
+
+// ---- CPU load: two GetSystemTimes samples --------------------------------
+uint64_t FileTimeToU64(const FILETIME& f) {
+  return ((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime;
+}
+double CpuLoad() {
+  static uint64_t prevIdle = 0, prevKernel = 0, prevUser = 0;
+  FILETIME idle, kernel, user;
+  if (!GetSystemTimes(&idle, &kernel, &user)) return -1;
+  uint64_t i = FileTimeToU64(idle), k = FileTimeToU64(kernel), u = FileTimeToU64(user);
+  if (prevKernel == 0) { prevIdle = i; prevKernel = k; prevUser = u; return -1; }
+  uint64_t dIdle = i - prevIdle;
+  uint64_t dTotal = (k - prevKernel) + (u - prevUser);
+  prevIdle = i; prevKernel = k; prevUser = u;
+  if (dTotal == 0) return -1;
+  double busy = (double)(dTotal - dIdle) * 100.0 / (double)dTotal;
+  if (busy < 0) busy = 0;
+  if (busy > 100) busy = 100;
+  return busy;
+}
+
+// ---- CPU temperature: ACPI thermal zone through WMI ----------------------
+// The only temperature source that needs no kernel driver of our own. It is the
+// zone the firmware publishes; when a board does not publish one the reading is
+// -1 and the overlay shows "--" rather than a made-up number. Bundling a
+// hardware-access driver (the Afterburner route) is exactly what anti-cheat
+// treats as a threat, so it is not an option here.
+double ReadThermalZone() {
+  static double cached = -1;
+  static ULONGLONG lastTry = 0;
+  ULONGLONG now = GetTickCount64();
+  if (lastTry && now - lastTry < 3000) return cached;
+  lastTry = now;
+  HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  bool didInit = SUCCEEDED(hr);
+  if (hr == RPC_E_CHANGED_MODE) didInit = false;
+  IWbemLocator* loc = nullptr;
+  IWbemServices* svc = nullptr;
+  IEnumWbemClassObject* en = nullptr;
+  double out = -1;
+  if (SUCCEEDED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
+                                 (void**)&loc))) {
+    BSTR ns = SysAllocString(L"ROOT\\WMI");
+    if (SUCCEEDED(loc->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc))) {
+      CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
+                        RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+      BSTR lang = SysAllocString(L"WQL");
+      BSTR q = SysAllocString(L"SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
+      if (SUCCEEDED(svc->ExecQuery(lang, q, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &en))) {
+        IWbemClassObject* obj = nullptr;
+        ULONG got = 0;
+        while (en && S_OK == en->Next(WBEM_INFINITE, 1, &obj, &got) && got) {
+          VARIANT v;
+          VariantInit(&v);
+          if (SUCCEEDED(obj->Get(L"CurrentTemperature", 0, &v, nullptr, nullptr)) && v.vt == VT_I4) {
+            // tenths of a kelvin
+            double c = (double)v.lVal / 10.0 - 273.15;
+            if (c > -20 && c < 150) { out = c; VariantClear(&v); obj->Release(); break; }
+          }
+          VariantClear(&v);
+          obj->Release();
+          obj = nullptr;
+        }
+      }
+      SysFreeString(lang);
+      SysFreeString(q);
+      SysFreeString(ns);
+    }
+    if (en) en->Release();
+    if (svc) svc->Release();
+    loc->Release();
+  }
+  if (didInit) CoUninitialize();
+  cached = out;
+  return cached;
+}
+
+double GameWorkingSetMb(uint32_t pid) {
+  if (!pid) return -1;
+  HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+  if (!p) return -1;
+  PROCESS_MEMORY_COUNTERS_EX pmc{};
+  pmc.cb = sizeof(pmc);
+  double mb = -1;
+  if (GetProcessMemoryInfo(p, (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc)))
+    mb = (double)pmc.WorkingSetSize / (1024.0 * 1024.0);
+  CloseHandle(p);
+  return mb;
+}
+
+// ---- Frame timing: ETW on the display stack's own provider ---------------
+// This is how PresentMon measures frames, and it is read-only: we subscribe to
+// events the graphics stack already emits. Nothing is injected into the game and
+// nothing hooks the game's Present, which is what anti-cheat flags.
+TRACEHANDLE g_session = 0, g_trace = 0;
+std::thread g_consumer;
+std::atomic<bool> g_stop{false};
+EVENT_TRACE_PROPERTIES* g_props = nullptr;
+
+// The event ids differ between Windows builds and between the DXGI and D3D9
+// providers, so the "a frame reached the screen" event is identified by its own
+// metadata rather than a hard-coded number: the display stack names that event
+// Present_Stop, and Tdh hands us that name for the record in hand.
+bool IsPresentStop(PEVENT_RECORD ev, USHORT* resolved) {
+  if (*resolved) return ev->EventHeader.EventDescriptor.Id == *resolved;
+  std::vector<BYTE> buf(4096);
+  ULONG size = (ULONG)buf.size();
+  ULONG rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
+  if (rc == ERROR_INSUFFICIENT_BUFFER) {
+    buf.resize(size);
+    rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
+  }
+  if (rc != ERROR_SUCCESS) return false;
+  auto* info = (PTRACE_EVENT_INFO)buf.data();
+  bool isStop = false;
+  if (info->OpcodeNameOffset) {
+    const wchar_t* nm = (const wchar_t*)(buf.data() + info->OpcodeNameOffset);
+    if (wcscmp(nm, L"Present_Stop") == 0) isStop = true;
+  }
+  if (isStop) *resolved = ev->EventHeader.EventDescriptor.Id;
+  return isStop;
+}
+
+void WINAPI OnEvent(PEVENT_RECORD ev) {
+  if (!ev) return;
+  uint32_t want = g_pid.load();
+  if (!want || ev->EventHeader.ProcessId != want) return;
+  static USHORT dxgiStop = 0, d3d9Stop = 0;
+  USHORT* slot = &dxgiStop;
+  if (IsEqualGUID(ev->EventHeader.ProviderId, kD3d9Provider)) slot = &d3d9Stop;
+  if (IsPresentStop(ev, slot)) g_frameCount.fetch_add(1, std::memory_order_relaxed);
+}
+
+ULONG WINAPI OnBuffer(PEVENT_TRACE_LOGFILE) { return g_stop.load() ? 0 : 1; }
+
+void ConsumerLoop() {
+  EVENT_TRACE_LOGFILE lf{};
+  lf.LoggerName = const_cast<LPWSTR>(L"FlowLockFrames");
+  lf.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+  lf.EventRecordCallback = OnEvent;
+  TRACEHANDLE h = OpenTrace(&lf);
+  if (h == INVALID_PROCESSTRACE_HANDLE) return;
+  g_trace = h;
+  ProcessTrace(&h, 1, nullptr, nullptr);
+  CloseTrace(h);
+  g_trace = 0;
+}
+
+}  // namespace
+
+Snapshot Read(uint32_t gamePid) {
+  Snapshot s;
+  s.cpuPct = CpuLoad();
+  MEMORYSTATUSEX ms{};
+  ms.dwLength = sizeof(ms);
+  if (GlobalMemoryStatusEx(&ms)) {
+    s.ramPct = (double)ms.dwMemoryLoad;
+    s.ramTotalMb = (double)ms.ullTotalPhys / (1024.0 * 1024.0);
+    s.ramUsedMb = (double)(ms.ullTotalPhys - ms.ullAvailPhys) / (1024.0 * 1024.0);
+  }
+  s.gameRamMb = GameWorkingSetMb(gamePid);
+  s.cpuTempC = ReadThermalZone();
+  static long long prevFrames = 0;
+  static ULONGLONG prevTick = 0;
+  long long frames = g_frameCount.load(std::memory_order_relaxed);
+  ULONGLONG now = GetTickCount64();
+  if (g_etwRunning.load() && prevTick && now > prevTick) {
+    double dt = (double)(now - prevTick) / 1000.0;
+    long long d = frames - prevFrames;
+    if (d > 0) s.fps = (double)d / dt;
+    else s.fps = 0;
+    s.fpsSource = "etw";
+  }
+  prevFrames = frames;
+  prevTick = now;
+  return s;
+}
+
+void SetFrameTimingPid(uint32_t pid) { g_pid.store(pid); }
+
+bool StartFrameTiming() {
+  if (g_etwRunning.load()) return true;
+  const size_t sz = sizeof(EVENT_TRACE_PROPERTIES) + 64 * sizeof(wchar_t);
+  g_props = (EVENT_TRACE_PROPERTIES*)calloc(1, sz);
+  if (!g_props) return false;
+  g_props->Wnode.BufferSize = (ULONG)sz;
+  g_props->Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+  g_props->Wnode.ClientContext = 1;  // QPC
+  g_props->LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
+  g_props->LoggerNameOffset = sizeof(EVENT_TRACE_PROPERTIES);
+  // A session name of our own, so a failure never disturbs PresentMon or the
+  // system's own sessions.
+  ULONG rc = StartTraceW(&g_session, L"FlowLockFrames", g_props);
+  if (rc != ERROR_SUCCESS && rc != ERROR_ALREADY_EXISTS) {
+    free(g_props);
+    g_props = nullptr;
+    return false;
+  }
+  for (const GUID* p : {&kDxgiProvider, &kD3d9Provider}) {
+    ENABLE_TRACE_PARAMETERS etp{};
+    etp.Version = ENABLE_TRACE_PARAMETERS_VERSION_2;
+    EnableTraceEx2(g_session, p, EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_INFORMATION, 0, 0, 0, &etp);
+  }
+  g_stop.store(false);
+  g_etwRunning.store(true);
+  g_consumer = std::thread(ConsumerLoop);
+  return true;
+}
+
+void StopFrameTiming() {
+  if (!g_etwRunning.exchange(false)) return;
+  g_stop.store(true);
+  if (g_session) {
+    EVENT_TRACE_PROPERTIES* p = (EVENT_TRACE_PROPERTIES*)calloc(
+        1, sizeof(EVENT_TRACE_PROPERTIES) + 64 * sizeof(wchar_t));
+    if (p) {
+      p->Wnode.BufferSize = (ULONG)(sizeof(EVENT_TRACE_PROPERTIES) + 64 * sizeof(wchar_t));
+      p->Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+      p->LoggerNameOffset = sizeof(EVENT_TRACE_PROPERTIES);
+      ControlTraceW(g_session, L"FlowLockFrames", p, EVENT_TRACE_CONTROL_STOP);
+      free(p);
+    }
+    g_session = 0;
+  }
+  if (g_consumer.joinable()) g_consumer.join();
+  if (g_props) { free(g_props); g_props = nullptr; }
+}
+
+}  // namespace sensors
