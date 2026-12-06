@@ -175,35 +175,39 @@ void Render(int layout, int corner, int mask) {
   }
   const float lineH = (float)S(20);
   // Pixel positions of every item, relative to the content's top-left.
-  struct P { float x, y; float capW, valW; };
+  struct P { float x, y, numRight; };  // numRight < 0: number follows its caption
   std::vector<P> ps(n);
   float cw_total = 0, ch_total = 0;
-  if (layout == 1) {  // stack: caption rail left, values right-aligned in a fixed rail
-    float capRail = 0, valRail = 0;
-    for (int i = 0; i < n; i++) { capRail = std::max(capRail, cw[i]); valRail = std::max(valRail, std::max(vw[i], S(36) * 1.0f) + uw[i]); }
-    for (int i = 0; i < n; i++) ps[i] = {0, i * (lineH + S(4)), capRail, valRail};
-    cw_total = capRail + S(8) + valRail;
+  const float numMin = minVal * 0.8f;
+  if (layout == 1) {  // stack: captions on one left edge, numbers on one right edge, units in one column
+    float capRail = 0, numRail = numMin, unitRail = 0;
+    for (int i = 0; i < n; i++) { capRail = std::max(capRail, cw[i]); numRail = std::max(numRail, vw[i]); unitRail = std::max(unitRail, uw[i]); }
+    const float edge = capRail + S(8) + numRail;
+    for (int i = 0; i < n; i++) ps[i] = {0, i * (lineH + S(4)), edge};
+    cw_total = edge + unitRail;
     ch_total = n * lineH + (n - 1) * S(4);
-  } else if (layout == 2) {  // grid: 2 rows, as many columns as needed
+  } else if (layout == 2) {  // grid: 2 rows, each column its own caption/number/unit rails
     const int cols = (n + 1) / 2;
-    std::vector<float> colW(cols, 0);
+    std::vector<float> capW(cols, 0), numW(cols, numMin), unitW(cols, 0), colX(cols);
     for (int i = 0; i < n; i++) {
       const int c = i % cols;
-      const float w = cw[i] + gapCap + std::max(vw[i], minVal * 0.8f) + uw[i];
-      colW[c] = std::max(colW[c], w);
+      capW[c] = std::max(capW[c], cw[i]);
+      numW[c] = std::max(numW[c], vw[i]);
+      unitW[c] = std::max(unitW[c], uw[i]);
     }
     float x = 0;
-    std::vector<float> colX(cols);
-    for (int c = 0; c < cols; c++) { colX[c] = x; x += colW[c] + S(16); }
-    for (int i = 0; i < n; i++) ps[i] = {colX[i % cols], (i / cols) * (lineH + S(6)), 0, 0};
-    cw_total = x - S(16);
-    ch_total = 2 * lineH + S(6);
-    if (n == 1) ch_total = lineH;
+    for (int c = 0; c < cols; c++) { colX[c] = x; x += capW[c] + S(6) + numW[c] + unitW[c] + S(18); }
+    for (int i = 0; i < n; i++) {
+      const int c = i % cols;
+      ps[i] = {colX[c], (i / cols) * (lineH + S(4)), colX[c] + capW[c] + S(6) + numW[c]};
+    }
+    cw_total = x - S(18);
+    ch_total = (n > cols ? 2 : 1) * lineH + (n > cols ? S(4) : 0);
   } else {  // row
     float x = 0;
     for (int i = 0; i < n; i++) {
-      ps[i] = {x, 0, 0, 0};
-      x += cw[i] + gapCap + std::max(vw[i], minVal * 0.8f) + uw[i] + gapRow;
+      ps[i] = {x, 0, -1};
+      x += cw[i] + gapCap + std::max(vw[i], numMin) + uw[i] + gapRow;
     }
     cw_total = x - gapRow;
     ch_total = lineH;
@@ -235,10 +239,10 @@ void Render(int layout, int corner, int mask) {
       const float x0 = pad + 1 + ps[i].x, cy = pad + 1 + ps[i].y + lineH / 2;
       Txt(g, capPx, FontStyleBold, rs[i].cap, x0, cy, Color(255, 0xA8, 0xB4, 0xC6));
       float vx;
-      if (layout == 1) vx = x0 + ps[i].capW + S(8) + (ps[i].valW - uw[i] - vw[i]);  // right-align in the rail
+      if (ps[i].numRight >= 0) vx = pad + 1 + ps[i].numRight - vw[i];  // right-align on the column edge
       else vx = x0 + cw[i] + gapCap;
       const float ex = Txt(g, numPx, FontStyleBold, rs[i].val, vx, cy, rs[i].col);
-      if (rs[i].unit && *rs[i].unit) Txt(g, unitPx, FontStyleBold, rs[i].unit, ex + S(2), cy, Color(255, 0xA8, 0xB4, 0xC6));
+      if (rs[i].unit && *rs[i].unit) Txt(g, unitPx, FontStyleBold, rs[i].unit, (ps[i].numRight >= 0 ? pad + 1 + ps[i].numRight : ex) + S(2), cy, Color(255, 0xA8, 0xB4, 0xC6));
     }
   }
   RECT wa;
