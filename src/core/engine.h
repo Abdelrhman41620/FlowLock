@@ -232,6 +232,8 @@ class Engine {
   prio::Scheduler sched_;
   std::atomic<double> lineDown_{0}, lineUp_{0};        // the capacity in use
   std::atomic<double> learnedDown_{0}, learnedUp_{0};  // best seen or measured
+  std::atomic<double> measuredDown_{0}, measuredUp_{0};  // last real measurement
+  std::chrono::steady_clock::time_point lastLineDecay_{};
   std::atomic<bool> prioClamp_{false};
   std::atomic<bool> measuring_{false};
   std::thread measureThread_;

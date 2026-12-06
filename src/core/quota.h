@@ -26,6 +26,9 @@ struct Def {
   int resetHour = 0;         // 0..23, local time
   int action = Notify;
   uint64_t throttleBps = 0;  // for Throttle, bytes/second
+  // A top-up bought mid-period (an extra pack on an Egyptian bundle). It raises
+  // the limit for the current period only, and clears when the period rolls.
+  uint64_t extraBytes = 0;
   bool enabled = true;
 };
 
@@ -39,10 +42,13 @@ struct LocalTime {
 // exactly when no reset happened between them.
 int64_t PeriodId(const LocalTime& t, int period, int resetDay, int resetHour);
 
-enum class EventKind { Warn80, Reached };
+// Warnings at 75, 90 and 98 percent: on a 140 GB bundle the last few gigabytes
+// are the ones worth knowing about, and one warning at 80% misses them.
+enum class EventKind { Warn, Reached };
 struct Event {
   std::string id, app;
   EventKind kind;
+  int pct = 0;  // for Warn: 75, 90 or 98
   uint64_t used = 0, limit = 0;
   int action = Notify;
 };
@@ -88,12 +94,16 @@ class Tracker {
   struct State {
     int64_t period = -1;
     uint64_t used = 0;
-    bool warned = false, reached = false;
+    uint64_t extra = 0;   // top-up applied to this period
+    bool extraApplied = false;
+    int warnedPct = 0;    // highest warning already raised
+    bool reached = false;
   };
   std::vector<Def> defs_;
   std::map<std::string, State> st_;
   struct Pending { uint64_t down = 0, up = 0; };
   std::map<std::string, Pending> pend_;  // by app, "*" = machine
+  std::map<std::string, uint64_t> usedExtra_;  // a top-up applies once, in the period it was bought
 };
 
 }  // namespace quota

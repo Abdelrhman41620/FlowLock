@@ -1069,8 +1069,14 @@ bool Engine::measureLineNow() {
 // A measurement is the best evidence there is, so it replaces the stored value
 // (a line can get slower as well as faster). Passive learning only raises it.
 void Engine::setLineMeasured(double d, double u) {
-  if (d > 0) learnedDown_ = d;
-  if (u > 0) learnedUp_ = u;
+  if (d > 0) {
+    learnedDown_ = d;
+    measuredDown_ = d;
+  }
+  if (u > 0) {
+    learnedUp_ = u;
+    measuredUp_ = u;
+  }
   if (d > 0 || u > 0) {
     std::lock_guard<std::mutex> lk(cfg_.m);
     cfg_.autoDownKB = (int)(learnedDown_.load() / 1024.0);
@@ -1112,6 +1118,21 @@ void Engine::updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, co
   if (!slowed) {
     if (avgDown_ > learnedDown_) learnedDown_ = avgDown_;
     if (avgUp_ > learnedUp_) learnedUp_ = avgUp_;
+  }
+  // A passive peak only ever rose, which lets one ISP burst inflate the
+  // estimate for good and switch shaping off. It now fades 2% a day toward the
+  // last real measurement and can never sit more than 10% above it.
+  double dtSec = std::max(0.05, std::chrono::duration<double>(now - lastLineDecay_).count());
+  lastLineDecay_ = now;
+  if (measuredDown_ > 0 || measuredUp_ > 0) {
+    if (measuredDown_ > 0) {
+      double d = learnedDown_.load() * (1.0 - 0.02 * std::min(dtSec, 3600.0) / 86400.0);
+      learnedDown_ = std::min(d, measuredDown_ * 1.10);
+    }
+    if (measuredUp_ > 0) {
+      double u = learnedUp_.load() * (1.0 - 0.02 * std::min(dtSec, 3600.0) / 86400.0);
+      learnedUp_ = std::min(u, measuredUp_ * 1.10);
+    }
   }
   lineDown_ = manualD > 0 ? manualD : learnedDown_.load();
   lineUp_ = manualU > 0 ? manualU : learnedUp_.load();
