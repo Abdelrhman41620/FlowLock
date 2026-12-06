@@ -1525,15 +1525,15 @@ void UiRuntime::drawDoctor() {
       const char* rk[3] = {"doc_r_router", "doc_r_cf", "doc_r_g"};
       ImGui::TableNextRow();
       ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      ImGui::TableSetColumnIndex(1); Txt(Tr("doc_col_loss", lang));
-      ImGui::TableSetColumnIndex(2); Txt(Tr("doc_col_ping", lang));
-      ImGui::TableSetColumnIndex(3); Txt(Tr("doc_col_jit", lang));
+      ImGui::TableSetColumnIndex(1); TxtCell(Tr("doc_col_loss", lang));
+      ImGui::TableSetColumnIndex(2); TxtCell(Tr("doc_col_ping", lang));
+      ImGui::TableSetColumnIndex(3); TxtCell(Tr("doc_col_jit", lang));
       ImGui::PopStyleColor();
       for (int i = 0; i < 3; i++) {
         if (i == 0 && !in.haveGateway) continue;
         const DoctorTarget& x = *rows[i];
         ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0); Txt(Tr(rk[i], lang));
+        ImGui::TableSetColumnIndex(0); TxtCell(Tr(rk[i], lang));
         char b[40];
         ImGui::TableSetColumnIndex(1);
         bool bad = x.sent >= 20 && x.lossPct() >= 1.5;
