@@ -452,7 +452,6 @@ static int ExportStats(const std::wstring& dir) {
             << stats::VerdictName(en.verdict) << "," << stats::CsvCell(en.rule) << "\n";
       }
     }
-    (void)st;
   }
   return 0;
 }

@@ -232,7 +232,7 @@ class Engine {
     std::atomic<uint64_t> spent{0};
   };
   MachineBudget mqb_[3];
-  stats::History hist_;
+  stats::History statsHist_;
   std::mutex statsMu_;
   std::string connLogBuf_;
   std::unordered_map<uint64_t, std::string> loggedFlows_;  // flow key -> "verdict|rule"
