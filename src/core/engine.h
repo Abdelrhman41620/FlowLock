@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <vector>
 #include "config.h"
+#include "core/pingguard.h"
 
 class LightRules;
 
@@ -69,6 +70,14 @@ class Engine {
   bool pingGuardActive() const { return pingActive_; }
   double pingMs() const { return pingMs_; }
   double pingBaseline() const { return pingBase_; }
+  // What the guard sees and what it decided: 0 watching, 1 slowing background
+  // apps, 2 the line (nothing of ours is sending, so slowing cannot help).
+  int pingState() const { return pingState_; }
+  double pingLossPct() const { return pingLoss_; }
+  double pingJitterMs() const { return pingJitter_; }
+  // Test hook (--ping-force): pin the guard's decision so a measurement can
+  // compare the same traffic with and without the clamp.
+  void forcePingGuard(bool on) { forceGuard_ = on; }
   std::vector<float> pingHistory();
   double totalDownBps() const { return totDown_; }
   double totalUpBps() const { return totUp_; }
@@ -172,6 +181,10 @@ class Engine {
   std::atomic<bool> engaged_{false};
   std::atomic<bool> pingActive_{false};
   std::atomic<double> pingMs_{0}, pingBase_{0};
+  std::atomic<double> pingLoss_{0}, pingJitter_{0};
+  std::atomic<int> pingState_{0};
+  std::atomic<bool> forceGuard_{false};
+  PingGuard guard_;
   std::atomic<double> totDown_{0}, totUp_{0};
   uint32_t selfPid_ = 0;
 

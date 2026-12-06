@@ -63,6 +63,14 @@ jobs:
           foreach ($k in @("router","cloudflare","google")) { $x = $j.$k; Write-Host "TEST doctor $k addr=$($x.addr) sent=$($x.sent) lost=$($x.lost) avg=$($x.avgMs)" }
           $drv = Get-Service -Name WinDivert -ErrorAction SilentlyContinue
           Write-Host "TEST doctor driver-service-present-after-run = $($null -ne $drv)"
+      - name: Ping Guard logic self-test (synthetic probes, no driver)
+        shell: pwsh
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--ping-selftest" -PassThru -Wait
+          Write-Host "TEST ping-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\ping-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST ping $_" }
       - name: "Light mode test (no driver: detection, button, real firewall block)"
         shell: pwsh
         timeout-minutes: 8
@@ -675,6 +683,90 @@ jobs:
           Write-Host "TEST idle sniff-counters downBps=$([math]::Round($st2.downBps,0)) upBps=$([math]::Round($st2.upBps,0)) interceptOn=$($st2.interceptOn) (counters move with tap only, intercept still False)"
           Remove-Job $dl -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: Ping Guard measurement (same traffic, clamp off vs on)
+        shell: pwsh
+        timeout-minutes: 12
+        continue-on-error: true
+        run: |
+          # What this can and cannot prove. The runner is a datacenter machine,
+          # not the user's home line: a quiet link here does not prove the guard
+          # helps on his line. What it does prove anywhere is the part that
+          # decides whether the guard is honest: the clamp bites on a background
+          # uploader, the game and the allowed apps are left alone, and the
+          # round-trip time with the clamp on is not worse than with it off.
+          function Measure-Rtt($n) {
+            $s = @(); $lost = 0
+            for ($i = 0; $i -lt $n; $i++) {
+              $sw = [System.Diagnostics.Stopwatch]::StartNew()
+              try {
+                $c = New-Object System.Net.Sockets.TcpClient
+                $iar = $c.BeginConnect("1.1.1.1", 443, $null, $null)
+                [void]$iar.AsyncWaitHandle.WaitOne(3000)
+                $c.EndConnect($iar); $sw.Stop(); $s += $sw.Elapsed.TotalMilliseconds; $c.Close()
+              } catch { $lost++ }
+              Start-Sleep -Milliseconds 200
+            }
+            $s = @($s | Sort-Object)
+            if ($s.Count -eq 0) { return @{ p50 = -1; p95 = -1; lost = $lost } }
+            return @{ p50 = $s[[int]($s.Count / 2)]; p95 = $s[[Math]::Min($s.Count - 1, [int]($s.Count * 0.95))]; lost = $lost }
+          }
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $up = Join-Path $env:TEMP "fl-bg-upload.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $up -Force
+          $blob = Join-Path $env:TEMP "fl-up.bin"
+          $fs = [IO.File]::Create($blob); $fs.SetLength(300MB); $fs.Close()
+          $url = "https://speed.cloudflare.com/__up"
+
+          function Run-Round($label, $json, $extra) {
+            Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+            Remove-Item (Join-Path $dir "pingguard.log") -Force -ErrorAction SilentlyContinue
+            $json | Set-Content (Join-Path $dir "config.json")
+            $appArgs = @("--tray")
+            if ($extra) { $appArgs += $extra }
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $appArgs -PassThru
+            Start-Sleep -Seconds 6
+            $startedMs = [int64]([DateTimeOffset](Get-Date).ToUniversalTime()).ToUnixTimeMilliseconds()
+            $job = Start-Process $up -ArgumentList "-s","-o","NUL","--max-time","50","-T",$blob,$url -PassThru
+            Start-Sleep -Seconds 4
+            $peak = 0; $guardState = -1; $throttled = 0
+            for ($i = 0; $i -lt 6; $i++) {
+              $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+              if ($st) {
+                if ($st.upBps -gt $peak) { $peak = $st.upBps }
+                $guardState = $st.pingGuardState
+                $throttled = $st.throttledApps
+              }
+              Start-Sleep -Seconds 1
+            }
+            $r = Measure-Rtt 20
+            Stop-Process -Id $job.Id -Force -ErrorAction SilentlyContinue
+            $log = Get-Content (Join-Path $dir "pingguard.log") -ErrorAction SilentlyContinue
+            $firstClamp = $null
+            if ($log) {
+              $first = $log | Where-Object { $_ -match "state=1 " } | Select-Object -First 1
+              if ($first) { $firstClamp = [int64](($first -split " ")[0]) }
+            }
+            $detect = "n/a"
+            if ($firstClamp) { $detect = [math]::Round(($firstClamp - $startedMs) / 1000.0, 1) }
+            Write-Host "TEST ping $label upload-peak-KBs=$([math]::Round($peak / 1024, 0)) rtt-p50=$([math]::Round($r.p50, 1)) rtt-p95=$([math]::Round($r.p95, 1)) lost=$($r.lost) guardState=$guardState throttledApps=$throttled clamp-after-s=$detect"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            return $r
+          }
+
+          # A: guard off. The uploader should run at whatever the line gives it.
+          $a = Run-Round "off" '{"lang":0,"pingGuard":false}' ""
+          # B: guard on and pinned. The same uploader should be cut to the
+          # background limit, and the ping should not get worse than in A.
+          $b = Run-Round "clamp-on" '{"lang":0,"pingGuard":true}' "--ping-force"
+          # C: guard on, nothing pinned: does a real trigger happen here, and
+          # how long after the traffic started? A datacenter line often does not
+          # queue, so "no trigger" is a real result, not a failure.
+          $c = Run-Round "guard-watching" '{"lang":0,"pingGuard":true}' ""
+          Remove-Item $blob -Force -ErrorAction SilentlyContinue
+          Write-Host "TEST ping delta-p50-ms=$([math]::Round($b.p50 - $a.p50, 1)) delta-p95-ms=$([math]::Round($b.p95 - $a.p95, 1)) (clamp-on minus off)"
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
       - name: Throttle test (real traffic through WinDivert)
         shell: pwsh

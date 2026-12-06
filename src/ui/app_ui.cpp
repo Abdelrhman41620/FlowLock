@@ -709,10 +709,29 @@ void UiRuntime::drawPing() {
   ImGui::SetNextItemWidth(320 * scale_);
   if (ImGui::SliderInt("##th", &th, 5, 100, "+%d ms")) changed = true;
   ImGui::Dummy(ImVec2(0, 8));
-  char buf[128];
-  std::snprintf(buf, sizeof buf, "%s: %.0f ms     %s: %.0f ms", Tr("ping_now", 0), st_->eng->pingMs(),
-                Tr("ping_base", 0), st_->eng->pingBaseline());
+  char buf[320];
+  std::snprintf(buf, sizeof buf, "%s: %.0f ms     %s: %.0f ms     %s: %.0f%%     %s: %.0f ms",
+                Tr("ping_now", lang), st_->eng->pingMs(), Tr("ping_base", lang), st_->eng->pingBaseline(),
+                Tr("doc_col_loss", lang), st_->eng->pingLossPct(), Tr("doc_col_jit", lang),
+                st_->eng->pingJitterMs());
   ImGui::TextUnformatted(buf);
+  // What the guard is doing about it, in one sentence, and only when that
+  // sentence is true.
+  {
+    int gs = st_->eng->pingState();
+    const char* line = Tr("ping_st_idle", lang);
+    ImVec4 col = t.dim;
+    if (gs == 1) {
+      line = Tr("ping_st_clamp", lang);
+      col = t.accent2;
+    } else if (gs == 2) {
+      line = Tr("ping_st_line", lang);
+      col = t.danger;
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::TextWrapped("%s", line);
+    ImGui::PopStyleColor();
+  }
   // graph
   std::vector<float> h = st_->eng->pingHistory();
   ImVec2 p = ImGui::GetCursorScreenPos();

@@ -11,7 +11,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <set>
+#include <shlobj.h>
 #include "windivert.h"
 
 static const char* kPlainFilter = "!loopback and (tcp or udp)";
@@ -26,6 +29,32 @@ typedef struct _PROCESS_POWER_THROTTLING_STATE {
 #endif
 
 using Clock = std::chrono::steady_clock;
+
+// One line per guard state change, so support and the CI measurement can see
+// when the guard acted and what it saw, without reading the interface.
+static void LogGuard(const PingGuard& g, double ms, bool enabled, bool forced) {
+  PWSTR p = nullptr;
+  std::filesystem::path dir = L".";
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) {
+    dir = std::filesystem::path(p) / L"FlowLock";
+    CoTaskMemFree(p);
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  auto path = dir / L"pingguard.log";
+  std::error_code sz;
+  auto have = std::filesystem::file_size(path, sz);
+  if (!sz && have > 256 * 1024) std::filesystem::remove(path, sz);
+  std::ofstream f(path, std::ios::app);
+  if (!f) return;
+  auto since = std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+                   .count();
+  f << since << " state=" << (int)g.state() << " rtt=" << (int)ms << " normal=" << (int)g.normalMs()
+    << " loss=" << (int)(g.lossPct() + 0.5) << " jitter=" << (int)(g.jitterMs() + 0.5)
+    << " sent=" << g.sent() << " lost=" << g.lost() << " enabled=" << (enabled ? 1 : 0)
+    << " forced=" << (forced ? 1 : 0) << "\n";
+}
 
 static std::string ExeNameFromPid(uint32_t pid) {
   if (pid == 0) return "idle";
@@ -351,6 +380,32 @@ void Engine::lightLoop() {
         if (lp.find("\\programdata\\microsoft\\") != std::string::npos) continue;  // Defender and friends
         if (pol->strictCut || panic_) wantBlock.insert(lp);
         else wantUp[lp] = (long long)std::max<uint64_t>(pol->bgBytes, 1024) * 8;
+      }
+    }
+    // Ping Guard in this mode: no packet passes through FlowLock and Windows QoS
+    // can only limit what an app sends, so the guard slows the upload of
+    // everything that is not the game, an allowed app or Windows itself. The
+    // download side of the clamp needs the driver.
+    if (pol->pingGuard && pingActive_) {
+      std::unordered_set<uint32_t> pids;
+      {
+        std::lock_guard<std::mutex> lk(fbMu_);
+        for (auto& kv : fallback_) pids.insert(kv.second);
+      }
+      for (uint32_t pid : pids) {
+        if (pid <= 4 || pid == selfPid_) continue;
+        std::string path = ExePathFromPid(pid);
+        if (path.empty()) continue;
+        std::string lp = Lower(path);
+        std::string name = ExeNameFromPid(pid);
+        if (name == "flowlock.exe") continue;
+        if (pol->games.count(name) || pol->allow.count(name)) continue;
+        if (!pol->engagedGame.empty() && name == pol->engagedGame) continue;
+        if (IsEssentialName(name) || IsGameCompanion(name)) continue;
+        if (lp.find("\\windows\\") != std::string::npos) continue;
+        if (lp.find("\\programdata\\microsoft\\") != std::string::npos) continue;
+        if (wantBlock.count(lp)) continue;
+        wantUp[lp] = (long long)std::max<uint64_t>(pol->bgBytes, 1024) * 8;
       }
     }
     {
@@ -815,9 +870,14 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
     }
   }
   if (pingActive && pol.pingGuard && !allowlisted && !blocked && !protectedProc && !game) {
-    down = minNZ(down, bg);
-    up = minNZ(up, bg);
-    throttled = true;
+    // Only an app that is actually sending can be the cause of a queue on the
+    // line, so only that app is slowed. A quiet app is left alone instead of
+    // being dragged through the intercept for nothing.
+    if (p.upBps + p.downBps > (double)bg) {
+      down = minNZ(down, bg);
+      up = minNZ(up, bg);
+      throttled = true;
+    }
   }
   p.throttled = throttled;
   p.limDown = down;
@@ -976,6 +1036,13 @@ void Engine::controlLoop() {
     }
     totDown_ = td;
     totUp_ = tu;
+    // What the guard needs to know: was anything of ours sending while it was
+    // slowing apps? If nothing was, slowing apps cannot be the fix.
+    double bgNow = 0;
+    for (auto& p : list)
+      if (!p->isGame && !p->allowed && p->name != "flowlock.exe" && !IsEssentialName(p->name))
+        bgNow += p->upBps + p->downBps;
+    guard_.setBusy(bgNow > 16.0 * 1024.0);
     // The intercept handle exists only while there is narrowing to enforce;
     // the rest of the time the passive tap keeps the counters at zero cost.
     if (!light_) {
@@ -1132,15 +1199,15 @@ void Engine::pingLoop() {
   HANDLE icmp = IcmpCreateFile();
   std::string target;
   IPAddr addr = 0;
-  std::deque<double> samples;
-  int highCount = 0, lowCount = 0;
   while (running_) {
     std::string want;
     int threshold;
+    bool enabled;
     {
       std::lock_guard<std::mutex> lk(cfg_.m);
       want = cfg_.pingTarget;
       threshold = cfg_.pingThreshold;
+      enabled = cfg_.pingGuard;
     }
     if (want != target || addr == 0) {
       target = want;
@@ -1161,44 +1228,35 @@ void Engine::pingLoop() {
     if (icmp != INVALID_HANDLE_VALUE && addr != 0) {
       char payload[32] = "FlowLockPingPayload0123456789";
       char reply[sizeof(ICMP_ECHO_REPLY) + 64];
-      DWORD n = IcmpSendEcho(icmp, addr, payload, sizeof(payload), nullptr, reply, sizeof(reply), 1000);
-      if (n > 0) ms = (double)((ICMP_ECHO_REPLY*)reply)->RoundTripTime;
+      DWORD n = IcmpSendEcho(icmp, addr, payload, sizeof(payload), nullptr, reply, sizeof(reply), 400);
+      // Only a real reply counts. A probe that timed out is a lost probe, and
+      // the guard has to see that instead of the last good number standing in
+      // for a line that stopped answering.
+      if (n > 0 && ((ICMP_ECHO_REPLY*)reply)->Status == IP_SUCCESS)
+        ms = (double)((ICMP_ECHO_REPLY*)reply)->RoundTripTime;
     }
     {
       std::lock_guard<std::mutex> lk(histMu_);
       hist_.push_back((float)ms);
       while (hist_.size() > 120) hist_.pop_front();
     }
-    if (ms >= 0) {
-      pingMs_ = ms;
-      samples.push_back(ms);
-      while (samples.size() > 120) samples.pop_front();
-      std::vector<double> s(samples.begin(), samples.end());
-      std::sort(s.begin(), s.end());
-      double base = s[s.size() / 10];
-      pingBase_ = base;
-      if (ms > base + threshold) {
-        highCount++;
-        lowCount = 0;
-      } else if (ms < base + threshold * 0.5) {
-        lowCount++;
-        highCount = 0;
-      }
-      bool enabled;
-      {
-        std::lock_guard<std::mutex> lk(cfg_.m);
-        enabled = cfg_.pingGuard;
-      }
-      if (!enabled) {
-        pingActive_ = false;
-        highCount = lowCount = 0;
-      } else if (highCount >= 2) {
-        pingActive_ = true;
-      } else if (lowCount >= 5) {
-        pingActive_ = false;
-      }
-    }
-    for (int i = 0; i < 10 && running_; i++) Sleep(100);
+    if (ms >= 0) pingMs_ = ms;
+    guard_.setThreshold(threshold);
+    bool forced = forceGuard_.load();
+    bool changed = guard_.add(ms);
+    if (changed && enabled) LogGuard(guard_, ms, enabled, forced);
+    // Off: the guard keeps learning what normal looks like (so the tab can
+    // still show loss and jitter) but never touches another app.
+    if (!enabled) guard_.disarm();
+    pingActive_ = enabled && (forced || guard_.clamping());
+    pingState_ = pingActive_ ? 1 : (enabled ? (int)guard_.state() : 0);
+    pingLoss_ = guard_.lossPct();
+    pingJitter_ = guard_.jitterMs();
+    pingBase_ = guard_.normalMs();
+    // Twice a second while the guard is on: a spike is caught in about a
+    // second instead of two. Once a second when it is off.
+    int waitMs = enabled ? 500 : 1000;
+    for (int i = 0; i < waitMs / 100 && running_; i++) Sleep(100);
   }
   if (icmp != INVALID_HANDLE_VALUE) IcmpCloseHandle(icmp);
   WSACleanup();

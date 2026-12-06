@@ -6,6 +6,7 @@
 #include <fstream>
 #include <set>
 #include <string>
+#include <vector>
 #include "config.h"
 #include "core/engine.h"
 #include "core/doctor.h"
@@ -75,8 +76,7 @@ void TogglePanic() {
     std::lock_guard<std::mutex> lk(g_cfg.m);
     lang = g_cfg.lang;
   }
-  (void)lang;
-  Notify(L"FlowLock", on ? L"Panic Mute ON: non-game traffic blocked" : L"Panic Mute OFF");
+  Notify(L"FlowLock", Widen(Tr(on ? "panic_on" : "panic_off", lang)).c_str());
 }
 
 // A small machine-readable state file, so what the app thinks can be checked from
@@ -109,6 +109,10 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["throttledApps"] = eng.throttledApps();
   j["blockedNames"] = eng.blockedNames();
   j["pingMs"] = eng.pingMs();
+  j["pingNormalMs"] = eng.pingBaseline();
+  j["pingLossPct"] = eng.pingLossPct();
+  j["pingJitterMs"] = eng.pingJitterMs();
+  j["pingGuardState"] = eng.pingState();
   j["downBps"] = eng.totalDownBps();
   j["upBps"] = eng.totalUpBps();
   j["overlayVisible"] = OverlayVisible();
@@ -124,6 +128,7 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
     j["strictCut"] = cfg.strictCut;
     j["overlay"] = cfg.overlay;
     j["lang"] = cfg.lang;
+    j["pingGuard"] = cfg.pingGuard;
   }
   std::ofstream f(dir / L"status.json", std::ios::trunc);
   if (f) f << j.dump(2);
@@ -131,18 +136,23 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
 
 void ToggleGameMode() {
   if (!g_eng) return;
+  int lang;
+  {
+    std::lock_guard<std::mutex> lk(g_cfg.m);
+    lang = g_cfg.lang;
+  }
   if (g_eng->engaged()) {
     g_eng->disengage();
-    Notify(L"FlowLock", L"Game mode off");
+    Notify(L"FlowLock", Widen(Tr("game_off", lang)).c_str());
     return;
   }
   std::string det = g_eng->detectedGame();
   if (det.empty()) {
-    Notify(L"FlowLock", L"No game detected");
+    Notify(L"FlowLock", Widen(Tr("no_game_notify", lang)).c_str());
     return;
   }
   g_eng->engage(det);
-  Notify(L"FlowLock", L"Game mode on");
+  Notify(L"FlowLock", Widen(Tr("game_on", lang)).c_str());
 }
 
 void TrayMenu() {
@@ -152,7 +162,7 @@ void TrayMenu() {
     std::lock_guard<std::mutex> lk(g_cfg.m);
     lang = g_cfg.lang;
   }
-  AppendMenuW(m, MF_STRING, ID_OPEN, Widen(lang == 0 ? Tr("open", 0) : "Open FlowLock").c_str());
+  AppendMenuW(m, MF_STRING, ID_OPEN, Widen(Tr("open", lang)).c_str());
   AppendMenuW(m, MF_STRING | (g_eng->engaged() ? MF_CHECKED : 0), ID_GAME, L"Game mode (Ctrl+Alt+G)");
   AppendMenuW(m, MF_STRING | (g_eng->panic() ? MF_CHECKED : 0), ID_PANIC, L"Panic Mute (Ctrl+Alt+M)");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -290,6 +300,85 @@ static int RunDoctorHeadless(int seconds) {
   f << DoctorJson(s);
   return 0;
 }
+
+// CI check of Ping Guard's decisions: synthetic probes in, expected state out.
+// The guard's logic has no Windows calls, so this runs anywhere.
+static int SelfTestPingGuard() {
+  std::ofstream f(DataDir() / L"ping-selftest.txt", std::ios::trunc);
+  int fails = 0;
+  auto check = [&](const char* name, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
+  };
+  auto feed = [](PingGuard& g, double ms, int n, bool busy) {
+    g.setBusy(busy);
+    for (int i = 0; i < n; i++) g.add(ms);
+  };
+  auto st = [](const PingGuard& g) { return std::to_string((int)g.state()); };
+
+  {
+    PingGuard g;
+    feed(g, 20, 20, true);
+    check("steady-line-idle", g.state() == GuardState::Idle, "state=" + st(g));
+  }
+  {
+    PingGuard g;
+    feed(g, 20, 20, true);
+    feed(g, 250, 1, true);
+    feed(g, 20, 4, true);
+    check("one-blip-no-action", g.state() == GuardState::Idle, "state=" + st(g));
+  }
+  {
+    PingGuard g;
+    feed(g, 20, 20, true);
+    feed(g, 120, 5, true);
+    check("sustained-rise-clamps", g.state() == GuardState::Clamping, "state=" + st(g));
+  }
+  {
+    PingGuard g;
+    feed(g, 20, 20, true);
+    g.add(20);
+    g.add(-1);
+    g.add(-1);
+    g.add(20);
+    check("loss-clamps", g.state() == GuardState::Clamping, "state=" + st(g));
+  }
+  {
+    PingGuard g;
+    feed(g, 20, 20, true);
+    feed(g, 120, 5, true);
+    feed(g, 20, 8, true);
+    check("releases-when-clean", g.state() == GuardState::Idle, "state=" + st(g));
+  }
+  {
+    PingGuard g;
+    feed(g, 20, 20, true);
+    feed(g, 120, 5, true);
+    feed(g, 120, 10, false);
+    check("nothing-sending-says-line", g.state() == GuardState::LineAtFault, "state=" + st(g));
+  }
+  {
+    PingGuard g;
+    feed(g, 20, 20, true);
+    feed(g, 120, 60, true);
+    check("bad-period-not-new-normal", g.normalMs() <= 40, "normal=" + std::to_string((int)g.normalMs()));
+  }
+  {
+    PingGuard g;
+    feed(g, 300, 4, true);
+    check("cold-start-no-action", g.state() == GuardState::Idle, "state=" + st(g));
+  }
+  {
+    PingGuard g;
+    feed(g, 20, 8, true);
+    g.add(-1);
+    g.add(40);
+    check("loss-and-jitter-reported", g.lossPct() > 5 && g.lossPct() < 15 && g.jitterMs() > 1,
+          "loss=" + std::to_string((int)g.lossPct()) + " jitter=" + std::to_string((int)g.jitterMs()));
+  }
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
 }  // namespace
 
 // --vf-selftest: proves the Voice Fix download path end to end on CI:
@@ -332,6 +421,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   {
     std::wstring c0 = cmdLine ? cmdLine : L"";
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
+    if (c0.find(L"--ping-selftest") != std::wstring::npos) return SelfTestPingGuard();
     size_t dp = c0.find(L"--doctor-run=");
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
@@ -405,6 +495,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   else
     g_state.engineOk = engine.start(g_state.engineErr);
   if (!engageArg.empty()) engine.engage(engageArg);
+  // Test hook: pin the guard's decision so a measurement can compare the same
+  // traffic with and without the clamp. Not reachable from the interface.
+  if (std::wstring(cmdLine ? cmdLine : L"").find(L"--ping-force") != std::wstring::npos)
+    engine.forcePingGuard(true);
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
