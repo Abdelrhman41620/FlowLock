@@ -70,7 +70,13 @@ void ShowQuotaEvents() {
     wchar_t buf[256];
     unsigned long long usedMB = e.used / (1024ull * 1024ull), limMB = e.limit / (1024ull * 1024ull);
     if (e.kind == quota::EventKind::Warn) {
-      swprintf_s(buf, lang ? L"%ls: \u0627\u0633\u062a\u0647\u0644\u0643\u062a 80%% \u0645\u0646 \u0627\u0644\u062d\u0635\u0629 (%llu \u0645\u0646 %llu MB)" : L"%ls: 80%% of the quota used (%llu of %llu MB)", who.c_str(), usedMB, limMB);
+      // Percent, not a fixed 80: 75, 90 and 98 each say something different
+      // about how much of the bundle is left.
+      if (lang)
+        swprintf_s(buf, L"%ls: \u0627\u0633\u062a\u0647\u0644\u0643\u062a %d%% \u0645\u0646 \u0627\u0644\u062d\u0635\u0629 (%llu \u0645\u0646 %llu MB)",
+                   who.c_str(), e.pct, usedMB, limMB);
+      else
+        swprintf_s(buf, L"%ls: %d%% of the quota used (%llu of %llu MB)", who.c_str(), e.pct, usedMB, limMB);
     } else {
       const wchar_t* act = e.action == quota::Block ? (lang ? L"\u062a\u0645 \u0627\u0644\u0625\u064a\u0642\u0627\u0641" : L"blocked")
                          : e.action == quota::Throttle ? (lang ? L"\u062a\u0645 \u0627\u0644\u062a\u0628\u0637\u064a\u0621" : L"slowed")
