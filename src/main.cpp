@@ -373,6 +373,33 @@ static int SelfTestVpnConnect(std::string code) {
   check("leaves-from-relay", !during.empty() && during != before,
         during.empty() ? "no HTTPS through the tunnel" : during);
   if (connected == vpn::State::Connected) {
+    // Shaping while a tunnel is up. A per-app upload limit is a Windows QoS
+    // policy aimed at one program, so it must not touch the tunnel's own
+    // traffic or drop the connection. Apply one, prove the tunnel is still
+    // carrying traffic out of the relay, then take it away again.
+    {
+      LightRules lr;
+      std::string lerr;
+      const bool lopen = lr.open(lerr);
+      std::map<std::string, long long> one{{"c:\\windows\\system32\\curl.exe", 32000}};
+      const int made = lopen ? lr.setThrottled(one, lerr) : -1;
+      const int held = lopen ? lr.countQos() : -1;
+      f << "INFO shaping open=" << (lopen ? "true" : "false") << " made=" << made
+        << " qos=" << held << " err=" << lerr << "\n";
+      check("shaping-applied", lopen && made == 1 && held == 1,
+            lopen ? ("qos=" + std::to_string(held)) : lerr);
+      const std::string mid = netguard::PublicIp();
+      check("shaping-keeps-tunnel",
+            vpn::GetState() == vpn::State::Connected && !mid.empty() && mid == during,
+            mid.empty() ? "no HTTPS while a limit was set" : mid);
+      if (lopen) {
+        lr.setThrottled({}, lerr);
+        check("shaping-cleared", lr.countQos() == 0,
+              "qos=" + std::to_string(lr.countQos()));
+        lr.purgeAll();
+        lr.close();
+      }
+    }
     // Hang up behind the app's back: this is the "tunnel died unasked" case, and
     // the watchdog plus the repair path have to survive it.
     tunnel::Down();
