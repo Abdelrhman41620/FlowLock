@@ -41,6 +41,8 @@ int Run(const std::wstring& cmd, DWORD timeoutMs) {
 }
 
 std::string g_detail;
+std::string g_setupDetail;
+HRASCONN g_conn = nullptr;
 
 std::string ReadFileText(const std::wstring& path) {
   HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
@@ -75,7 +77,7 @@ bool Configure(const std::string& server) {
   ps += L"exit $LASTEXITCODE;";
   ps += L"\"";
   const int code = Run(ps, 60000);
-  g_detail = ReadFileText(log);
+  g_setupDetail = "setup exit=" + std::to_string(code) + " " + ReadFileText(log);
   return code == 0;
 }
 
@@ -104,27 +106,41 @@ bool Up(const vpngate::Relay& relay, std::string& errKey) {
     errKey = "vpn_e_install";
     return false;
   }
-  // The dial's own words are the only honest explanation of a failure, so they
-  // are captured and kept with the setup output.
-  wchar_t tmp2[MAX_PATH] = {0};
-  GetTempPathW(MAX_PATH, tmp2);
-  const std::wstring dialLog = std::wstring(tmp2) + L"flowlock-vpn-dial.txt";
-  DeleteFileW(dialLog.c_str());
-  const std::wstring cmd = L"cmd.exe /c rasdial.exe \"" + std::wstring(kEntry) +
-                           L"\" vpn vpn > \"" + dialLog + L"\" 2>&1";
-  const int code = Run(cmd, 60000);
-  g_detail += " | dial exit=" + std::to_string(code) + " " + ReadFileText(dialLog);
+  // Dial through the RAS API rather than the rasdial program: the return value
+  // is the real RAS error code and RasGetErrorString names it, so a failure is
+  // reported instead of guessed at.
+  RASDIALPARAMS params{};
+  params.dwSize = sizeof(params);
+  wcscpy_s(params.szEntryName, kEntry);
+  params.szPhoneNumber[0] = L'\0';
+  wcscpy_s(params.szUserName, L"vpn");
+  wcscpy_s(params.szPassword, L"vpn");
+  HRASCONN conn = nullptr;
+  const DWORD code = RasDialW(nullptr, nullptr, &params, 0, nullptr, nullptr, &conn);
+  wchar_t why[512] = {0};
+  if (code != 0) RasGetErrorStringW(code, why, 511);
+  g_detail = "server=" + relay.ip + " proto=" + relay.proto + " | " + g_setupDetail +
+             " | dial=" + std::to_string((unsigned long)code) + " " + Narrow(why);
   if (code != 0) {
-    // 691 is a rejected credential, 868 an unreachable server, 720 no PPP.
+    if (conn) RasHangUpW(conn);
+    // 691 is a rejected credential; everything else is the relay or the network.
     errKey = (code == 691) ? "vpn_e_auth" : "vpn_e_tunnel";
     Down();
     Remove();
     return false;
   }
+  // Keep the handle so Stop hangs the connection up properly. Hanging up here
+  // would disconnect the tunnel that was just established.
+  g_conn = conn;
   return Alive();
 }
 
 void Down() {
+  if (g_conn) {
+    RasHangUpW(g_conn);
+    g_conn = nullptr;
+  }
+  // Also ask Windows directly, in case the handle is gone (app restarted).
   Run(L"rasdial.exe \"" + std::wstring(kEntry) + L"\" /disconnect", 20000);
 }
 

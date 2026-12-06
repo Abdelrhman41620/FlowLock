@@ -52,11 +52,11 @@ void ConnectWorker(std::string code) {
     g_busy = false;
     return;
   }
-  // Not every published relay answers every transport, so up to three are tried
+  // Not every published relay answers every transport, so up to five are tried
   // in the country before the tab reports a failure.
   std::vector<vpngate::Relay> tries{relay};
   for (const auto& r : relays::Relays()) {
-    if (tries.size() >= 3) break;
+    if (tries.size() >= 5) break;
     if (r.countryCode != code || r.ip == relay.ip) continue;
     tries.push_back(r);
   }
