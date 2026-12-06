@@ -61,6 +61,12 @@ const Rule* Match(const std::vector<Rule>& rules, const std::string& app, const 
 // budget: every connection the rule catches draws from the same one.
 int MatchIndex(const std::vector<Rule>& rules, const std::string& app, const Key& k);
 
+// Moves one rule to a new position, keeping every other rule in order. The
+// position is the rule's identity (its budget is kept under it), so a move is
+// what decides which rule wins for a connection. False when an index is out of
+// range, and then nothing changes.
+bool Move(std::vector<Rule>& rules, int from, int to);
+
 // Token buckets, one per rule and direction, shared by every connection that
 // rule catches. Not one per connection: a browser or Steam opens dozens of
 // connections for one download, and a per-connection bucket would multiply the

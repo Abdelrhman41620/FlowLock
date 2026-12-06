@@ -73,6 +73,15 @@ int MatchIndex(const std::vector<Rule>& rules, const std::string& app, const Key
   return -1;
 }
 
+bool Move(std::vector<Rule>& rules, int from, int to) {
+  const int n = (int)rules.size();
+  if (from < 0 || to < 0 || from >= n || to >= n || from == to) return false;
+  Rule r = rules[(size_t)from];
+  rules.erase(rules.begin() + from);
+  rules.insert(rules.begin() + to, r);
+  return true;
+}
+
 const Rule* Match(const std::vector<Rule>& rules, const std::string& app, const Key& k) {
   for (const Rule& r : rules) {
     if (!r.enabled) continue;

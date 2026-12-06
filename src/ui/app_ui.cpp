@@ -2401,12 +2401,7 @@ void UiRuntime::drawLimits() {
     }
     if (moveFrom >= 0 && moveTo >= 0 && moveFrom != moveTo) {
       std::lock_guard<std::mutex> lk(cfg.m);
-      if (moveFrom < (int)cfg.connRules.size() && moveTo <= (int)cfg.connRules.size()) {
-        connlimit::Rule r = cfg.connRules[(size_t)moveFrom];
-        cfg.connRules.erase(cfg.connRules.begin() + moveFrom);
-        cfg.connRules.insert(cfg.connRules.begin() + moveTo, r);
-        cfg.dirty = true;
-      }
+      if (connlimit::Move(cfg.connRules, moveFrom, moveTo)) cfg.dirty = true;
     }
     RowSep(scale_);
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);

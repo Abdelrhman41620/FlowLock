@@ -102,5 +102,28 @@ inline int RunConnTests(std::ostream& f) {
     kk.localPort = 6882;
     check("local-port-filter-miss", connlimit::Match(f, "any.exe", kk) == nullptr, "6882");
   }
+  // Reordering: the same two rules, a new order, and the winner follows it.
+  // The drag in the window is the only part of this that no test can reach.
+  {
+    connlimit::Rule narrow;
+    narrow.app = "chrome.exe";
+    narrow.remoteV4 = connlimit::ParseV4("1.1.1.1");
+    narrow.prefixBits = 32;
+    narrow.remotePort = 443;
+    narrow.proto = 6;
+    narrow.downBps = 100 * 1024;
+    connlimit::Rule wide;
+    wide.downBps = 50 * 1024;
+    std::vector<connlimit::Rule> r{narrow, wide};
+    connlimit::Key kk;
+    kk.remote = connlimit::ParseV4("1.1.1.1");
+    kk.remotePort = 443;
+    kk.proto = 6;
+    check("reorder-top-wins", connlimit::MatchIndex(r, "chrome.exe", kk) == 0, "the narrow rule wins from the top");
+    check("reorder-down", connlimit::Move(r, 0, 1) && connlimit::MatchIndex(r, "chrome.exe", kk) == 1, "moved down, the broad rule wins");
+    check("reorder-back", connlimit::Move(r, 1, 0) && connlimit::MatchIndex(r, "chrome.exe", kk) == 0, "moved back, the narrow rule wins again");
+    check("reorder-keeps-everything", r.size() == 2 && r[0].app == "chrome.exe" && r[1].downBps == 50 * 1024, "no rule added or lost");
+    check("reorder-bad-index", !connlimit::Move(r, 0, 7) && !connlimit::Move(r, -1, 0) && r.size() == 2 && r[0].app == "chrome.exe", "an out of range move changes nothing");
+  }
   return fails ? 1 : 0;
 }
