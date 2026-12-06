@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <winreg.h>
 #include <algorithm>
+#include <vector>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +19,10 @@
 #include "ui/i18n.h"
 #include "ui/theme.h"
 #include "ui/voicefix.h"
+#include "ui/flags.h"
+#include "core/vpn.h"
+#include "core/relays.h"
+#include "core/vpngate.h"
 #include "util.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -619,10 +624,12 @@ void UiRuntime::draw() {
     case 1: drawGame(); break;
     case 2: drawPing(); break;
     case 3: drawDoctor(); break;
-    case 4: drawSettings(); break;
-    case 5: drawFeatures(); break;
-    case 6: drawAbout(); break;
-    default: drawVoiceFix(); break;
+    case 4: drawVoiceFix(); break;
+    case 5: drawVpn(); break;
+    case 6: drawSettings(); break;
+    case 7: drawFeatures(); break;
+    case 8: drawAbout(); break;
+    default: drawApps(); break;
   }
   ImGui::EndChild();
   if (rtl) {
@@ -650,13 +657,13 @@ void UiRuntime::drawRail(float w, float h) {
   static const struct { const char* key; int tab; } kPrimary[] = {
       {"apps", 0}, {"game", 1}, {"ping", 2}, {"doctor", 3}};
   static const struct { const char* key; int tab; } kSecondary[] = {
-      {"voicefix", 7}, {"settings", 4}, {"features", 5}, {"about", 6}};
+      {"voicefix", 4}, {"vpn", 5}, {"settings", 6}, {"features", 7}, {"about", 8}};
   const float itemH = 40 * scale_ + ImGui::GetStyle().ItemSpacing.y;
   for (const auto& it : kPrimary) {
     if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
   }
-  // Reserve the secondary block at the bottom: four rows plus the divider.
-  float spacer = ImGui::GetContentRegionAvail().y - itemH * 4 - 12 * scale_;
+  // Reserve the secondary block at the bottom: five rows plus the gap above it.
+  float spacer = ImGui::GetContentRegionAvail().y - itemH * 5 - 12 * scale_;
   if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
   ImGui::Dummy(ImVec2(0, 10 * scale_));
   for (const auto& it : kSecondary) {
@@ -1609,6 +1616,7 @@ void UiRuntime::drawSettings() {
   bool osd = cfg.osd;
   bool noDrv = cfg.noDriver;
   bool lightOn = cfg.lightMode;
+  bool httpsOnly = cfg.vpnHttpsOnly;
   lk.unlock();
   const Theme& t = GetTheme(theme);
   bool changed = false;
@@ -1663,6 +1671,16 @@ void UiRuntime::drawSettings() {
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("nodrv_hint", lang));
   ImGui::PopStyleColor();
+  if (Toggle("##vpnhttps", &httpsOnly, t)) {
+    changed = true;
+    relays::SetHttpsOnly(httpsOnly);
+  }
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(Tr("vpn_https", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::TextWrapped("%s", Tr("vpn_https_hint", lang));
+  ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 10));
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
@@ -1687,6 +1705,7 @@ void UiRuntime::drawSettings() {
     cfg.osd = osd;
     cfg.noDriver = noDrv;
     cfg.lightMode = lightOn;
+    cfg.vpnHttpsOnly = httpsOnly;
     cfg.dirty = true;
   }
 }
@@ -1802,6 +1821,260 @@ void UiRuntime::drawAbout() {
   if (ImGui::Button(Lbl("support_email", lang, "em").c_str()))
     ShellExecuteW(hwnd_, L"open", L"mailto:vyron.tvn@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
   CardEnd();
+  ImGui::EndChild();
+}
+
+void UiRuntime::drawVpn() {
+  Config& cfg = *st_->cfg;
+  int lang, theme;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+  }
+  const Theme& t = GetTheme(theme);
+  // The page scrolls inside the shell like every other tab, so the buttons at
+  // the bottom are reachable in a short window.
+  ImGui::BeginChild("##vpnscroll", ImVec2(0, 0));
+  const float cardW = ImGui::GetContentRegionAvail().x;
+  relays::Tick();  // the 30-minute refresh of the country list
+  vpn::State state = vpn::GetState();
+  // CI preview only: lets the screenshot tour show the ready/connecting/
+  // connected faces of the tab before any provider is wired in.
+  if (st_->vpnDemo > 0) state = (vpn::State)st_->vpnDemo;
+
+  CardTitle(Tr("vpn", lang), nullptr, t, scale_);
+
+  // What the VPN is and what it does, in the same card the other tabs use.
+  CardBeginAuto("##vpnwhat", cardW, t, scale_);
+  TxtWrap(Tr("vpn_desc", lang));
+  ImGui::Dummy(ImVec2(0, 2));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  TxtWrap(Tr("vpn_how", lang));
+  ImGui::Dummy(ImVec2(0, 2));
+  TxtWrap(Tr("vpn_limits", lang));
+  ImGui::PopStyleColor();
+  CardEnd();
+
+  ImGui::Dummy(ImVec2(0, 10));
+
+  // Exit picker: one row per country that has a relay right now, each with its
+  // flag and its relay count. Flags are drawn, not emoji: Windows shows the two
+  // letters for a flag emoji and ImGui's font has no flag glyphs at all.
+  ImGui::AlignTextToFramePadding();
+  Txt(Tr("vpn_location", lang));
+  ImGui::SameLine(0, 14 * scale_);
+
+  const relays::Snapshot rs = relays::Current();
+  const std::string selCode = relays::SelectedCode();
+  relays::Country selCountry;
+  const bool haveSel = relays::FindSelected(&selCountry);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float flagW = 24 * scale_;
+  const float flagH = flagW * 2.0f / 3.0f;
+  const float rowH = 30 * scale_;
+  const float lineH = ImGui::GetTextLineHeight();
+
+  const float boxW = 260 * scale_;
+  const float boxH = 34 * scale_;
+  const ImVec2 boxPos = ImGui::GetCursorScreenPos();
+  ImGui::InvisibleButton("##vpnlocbox", ImVec2(boxW, boxH));
+  const bool boxHover = ImGui::IsItemHovered();
+  const ImVec2 boxEnd(boxPos.x + boxW, boxPos.y + boxH);
+  dl->AddRectFilled(boxPos, boxEnd, ImGui::GetColorU32(boxHover ? t.cardHi : t.card), 8 * scale_);
+  dl->AddRect(boxPos, boxEnd, ImGui::GetColorU32(ImVec4(t.dim.x, t.dim.y, t.dim.z, 0.28f)),
+              8 * scale_);
+  const float midY = boxPos.y + boxH * 0.5f;
+  float textX = boxPos.x + 12 * scale_;
+  if (haveSel) {
+    DrawFlag(dl, ImVec2(textX, midY - flagH * 0.5f), flagW, selCountry.code.c_str());
+    textX += flagW + 10 * scale_;
+  }
+  // The Arabic UI names the country in Arabic when there is a name for it.
+  std::string selName;
+  if (haveSel) {
+    selName = (lang == 1) ? vpngate::NameArabic(selCountry.code) : std::string();
+    if (!selName.empty()) selName = ShapeArabicUtf8(selName);
+    else selName = selCountry.name;
+  }
+  const char* boxLabel = haveSel ? selName.c_str()
+                                 : (selCode.empty() ? Tr("vpn_none", lang) : selCode.c_str());
+  dl->AddText(ImVec2(textX, midY - lineH * 0.5f),
+              ImGui::GetColorU32(haveSel ? t.text : t.dim), boxLabel);
+  const ImVec2 ch(boxEnd.x - 20 * scale_, midY - 2 * scale_);
+  dl->AddLine(ch, ImVec2(ch.x + 5 * scale_, ch.y + 5 * scale_), ImGui::GetColorU32(t.dim),
+              1.6f * scale_);
+  dl->AddLine(ImVec2(ch.x + 10 * scale_, ch.y), ImVec2(ch.x + 5 * scale_, ch.y + 5 * scale_),
+              ImGui::GetColorU32(t.dim), 1.6f * scale_);
+
+  // Opening the list is one of the moments the list is refreshed.
+  if (ImGui::IsItemClicked()) relays::RefreshAsync();
+  if (ImGui::IsItemClicked() || st_->vpnList != 0) {
+    st_->vpnList = 0;
+    ImGui::OpenPopup("##vpnlocpop");
+  }
+  // The list drops down from the field and stops at the window edge, scrolling
+  // instead of running off it.
+  const float below = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() -
+                      (boxPos.y + boxH) - 16 * scale_;
+  const float maxH = below > 120 * scale_ ? (below < 330 * scale_ ? below : 330 * scale_)
+                                          : 120 * scale_;
+  ImGui::SetNextWindowPos(ImVec2(boxPos.x, boxPos.y + boxH + 6 * scale_));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(boxW, 0), ImVec2(boxW, maxH));
+  if (ImGui::BeginPopup("##vpnlocpop")) {
+    ImDrawList* pl = ImGui::GetWindowDrawList();
+    if (rs.countries.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr("vpn_nolist", lang));
+      ImGui::PopStyleColor();
+    }
+    // In Arabic the list is ordered by the Arabic name, so it reads as a list
+    // an Arabic speaker expects rather than one sorted by the English labels.
+    std::vector<int> order(rs.countries.size());
+    for (int i = 0; i < (int)order.size(); i++) order[i] = i;
+    auto logicalName = [&](const relays::Country& c) {
+      std::string a = (lang == 1) ? vpngate::NameArabic(c.code) : std::string();
+      return a.empty() ? c.name : a;
+    };
+    if (lang == 1)
+      std::sort(order.begin(), order.end(), [&](int a, int b) {
+        return logicalName(rs.countries[a]) < logicalName(rs.countries[b]);
+      });
+    for (int oi = 0; oi < (int)order.size(); oi++) {
+      const relays::Country& c = rs.countries[order[oi]];
+      const int i = oi;
+      ImGui::PushID(i);
+      if (ImGui::Selectable("##c", c.code == selCode, 0, ImVec2(boxW - 26 * scale_, rowH))) {
+        relays::Select(c.code);
+        ImGui::CloseCurrentPopup();
+      }
+      const ImVec2 rmin = ImGui::GetItemRectMin();
+      const ImVec2 rmax = ImGui::GetItemRectMax();
+      const float cy = (rmin.y + rmax.y) * 0.5f;
+      DrawFlag(pl, ImVec2(rmin.x + 10 * scale_, cy - flagH * 0.5f), flagW, c.code.c_str());
+      const std::string shown = (lang == 1) ? ShapeArabicUtf8(logicalName(c)) : c.name;
+      pl->AddText(ImVec2(rmin.x + 10 * scale_ + flagW + 10 * scale_, cy - lineH * 0.5f),
+                  ImGui::GetColorU32(t.text), shown.c_str());
+      char count[48];
+      snprintf(count, sizeof count, "%d %s", c.relays, Tr("vpn_relays", lang));
+      const ImVec2 cw = ImGui::CalcTextSize(count);
+      pl->AddText(ImVec2(rmax.x - cw.x - 10 * scale_, cy - lineH * 0.5f),
+                  ImGui::GetColorU32(t.dim), count);
+      ImGui::PopID();
+    }
+    if (rs.stale) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr("vpn_stale", lang));
+      ImGui::PopStyleColor();
+    }
+    ImGui::EndPopup();
+  }
+  // A chosen country that dropped out of the list keeps its place and says so.
+  // Nothing switches him to another country on its own.
+  if (relays::MissingRelay()) {
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+    TxtWrap(Tr("vpn_no_relay", lang));
+    ImGui::PopStyleColor();
+  }
+
+  // When the list is not there, or is old, the tab says what happened and gives
+  // him the one thing he can do about it. A fetch that fails silently is what
+  // made the first report impossible to act on.
+  const std::string fetchWhy = relays::LastError();
+  const std::string fetchHost = relays::LastHost();
+  if (!rs.have || rs.stale) {
+    ImGui::Dummy(ImVec2(0, 6));
+    if (!fetchWhy.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+      char why[512];
+      snprintf(why, sizeof why, "%s %s", Tr("vpn_why", lang), fetchWhy.c_str());
+      TxtWrap(why);
+      ImGui::PopStyleColor();
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8 * scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(16 * scale_, 7 * scale_));
+    if (ImGui::Button(Lbl("vpn_retry", lang, "vpnretry").c_str())) relays::RefreshAsync();
+    ImGui::PopStyleVar(2);
+  } else if (fetchHost.rfind("http://", 0) == 0) {
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("vpn_mirror", lang));
+    ImGui::PopStyleColor();
+  }
+
+  ImGui::Dummy(ImVec2(0, 10));
+
+  // In a CI preview the demo state stands in for a configured provider, so the
+  // screenshot shows the real faces of the tab.
+  const bool configured = vpn::Configured() || st_->vpnDemo > 0;
+  const bool connecting = state == vpn::State::Connecting;
+  const bool connected = state == vpn::State::Connected;
+  const char* btnKey = connected ? "vpn_stop" : (connecting ? "vpn_connecting" : "vpn_start");
+  // A disabled Start is the honest face of "no provider yet": the button can
+  // only connect once there is an account and a tunnel to connect to.
+  const bool canPress = configured && !connecting;
+  // A dimmed ImGui button loses its label. A muted fill with readable text
+  // says "not yet" without hiding what the button will do.
+  ImGui::PushStyleColor(ImGuiCol_Button, !canPress ? Mix(t.card, t.accent, 0.22f)
+                                     : connected ? Mix(t.card, t.danger, 0.8f)
+                                                 : Mix(t.card, t.accent, 0.85f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, !canPress ? Mix(t.card, t.accent, 0.22f)
+                                                : connected ? Mix(t.card, t.danger, 0.95f) : t.accent);
+  ImGui::PushStyleColor(ImGuiCol_Text, canPress ? ImVec4(0.07f, 0.08f, 0.10f, 1.0f) : t.dim);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10 * scale_);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30 * scale_, 11 * scale_));
+  if (ImGui::Button(Lbl(btnKey, lang, "vpnbtn").c_str()) && canPress) {
+    if (connected) {
+      vpn::Stop();
+    } else {
+      // Start re-reads the list too: the exit it connects through should be one
+      // that had a relay a moment ago, not one from half an hour back.
+      relays::RefreshAsync();
+      vpn::Start(vpn::LocationId());
+    }
+  }
+  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor(3);
+
+  ImGui::Dummy(ImVec2(0, 10));
+  const char* stKey = "vpn_noprovider";
+  ImVec4 stCol = Mix(t.card, t.dim, 0.3f);
+  if (state == vpn::State::Ready) { stKey = "vpn_ready"; stCol = Mix(t.card, t.accent, 0.3f); }
+  else if (state == vpn::State::Connecting) { stKey = "vpn_connecting"; stCol = Mix(t.card, t.accent2, 0.3f); }
+  else if (state == vpn::State::Connected) { stKey = "vpn_on"; stCol = Mix(t.card, t.good, 0.35f); }
+  else if (state == vpn::State::Error) { stKey = "vpn_error"; stCol = Mix(t.card, t.danger, 0.35f); }
+  Pill(Tr(stKey, lang), stCol, t.text);
+
+  // Connected names the server, not only the country: the relays are other
+  // people's machines, so which one carries the traffic is his to see.
+  if (connected) {
+    std::string host = vpn::RelayHost();
+    if (host.empty() && st_->vpnDemo > 0) {
+      vpngate::Relay demoRelay;
+      if (relays::PickRelay(selCode, demoRelay)) host = demoRelay.ip;
+    }
+    if (!host.empty()) {
+      ImGui::Dummy(ImVec2(0, 6));
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      char via[192];
+      snprintf(via, sizeof via, "%s %s", Tr("vpn_via", lang), host.c_str());
+      TxtWrap(via);
+      ImGui::PopStyleColor();
+    }
+  }
+
+  ImGui::Dummy(ImVec2(0, 8));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  TxtWrap(Tr(configured ? "vpn_note_ready" : vpn::ProblemKey(), lang));
+  const char* ek = vpn::ErrorKey();
+  if (state == vpn::State::Error && ek && ek[0]) {
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
+    TxtWrap(Tr(ek, lang));
+    ImGui::PopStyleColor();
+  }
+  ImGui::PopStyleColor();
   ImGui::EndChild();
 }
 

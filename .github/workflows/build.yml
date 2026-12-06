@@ -202,14 +202,14 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("settings-eye",4,0,0),@("features-eye",5,0,0),@("about-eye",6,0,0),@("voicefix-eye",7,0,0),
-                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("doctor-ar",3,0,1),@("settings-ar",4,0,1),@("features-ar",5,0,1),@("about-ar",6,0,1),@("voicefix-ar",7,0,1),@("voicefix-ready",7,0,0),
-                    @("apps-light",0,1,0),@("about-light",6,1,0),@("apps-nebula",0,4,0),
+          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("voicefix-eye",4,0,0),@("vpn-eye",5,0,0),@("settings-eye",6,0,0),@("features-eye",7,0,0),@("about-eye",8,0,0),
+                    @("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("doctor-ar",3,0,1),@("voicefix-ar",4,0,1),@("voicefix-ready",4,0,0),@("vpn-ar",5,0,1),@("vpn-ready",5,0,0),@("vpn-connected",5,0,0),@("vpn-connected-ar",5,0,1),@("vpn-list",5,0,0),@("vpn-list-ar",5,0,1),@("settings-ar",6,0,1),@("features-ar",7,0,1),@("about-ar",8,0,1),
+                    @("apps-light",0,1,0),@("about-light",8,1,0),@("apps-nebula",0,4,0),
                     @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1),
-                    @("shell-apps",0,7,0),@("shell-game",1,7,0),@("shell-ping",2,7,0),@("shell-doctor",3,7,0),@("shell-settings",4,7,0),@("shell-features",5,7,0),@("shell-about",6,7,0),@("shell-voicefix",7,7,0),
-                    @("shell-apps-ar",0,7,1),@("shell-game-ar",1,7,1),@("shell-ping-ar",2,7,1),@("shell-doctor-ar",3,7,1),@("shell-settings-ar",4,7,1),@("shell-features-ar",5,7,1),@("shell-about-ar",6,7,1),@("shell-voicefix-ar",7,7,1))
+                    @("shell-apps",0,7,0),@("shell-game",1,7,0),@("shell-ping",2,7,0),@("shell-doctor",3,7,0),@("shell-voicefix",4,7,0),@("shell-vpn",5,7,0),@("shell-settings",6,7,0),@("shell-features",7,7,0),@("shell-about",8,7,0),
+                    @("shell-apps-ar",0,7,1),@("shell-game-ar",1,7,1),@("shell-ping-ar",2,7,1),@("shell-doctor-ar",3,7,1),@("shell-voicefix-ar",4,7,1),@("shell-vpn-ar",5,7,1),@("shell-settings-ar",6,7,1),@("shell-features-ar",7,7,1),@("shell-about-ar",8,7,1))
           foreach ($t in $tour) {
-            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "*doctor*") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" } if ($t[0] -like "voicefix-confirm") { $extra = " --vf-confirm" }; if ($t[0] -like "voicefix-ready") { $extra = " --vf-ready" }
+            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" } if ($t[0] -like "voicefix-confirm") { $extra = " --vf-confirm" }; if ($t[0] -like "voicefix-ready") { $extra = " --vf-ready" }; if ($t[0] -like "vpn-connected*") { $extra = " --vpn-demo=3 --relay-demo" }; if ($t[0] -like "vpn-ready") { $extra = " --vpn-demo=1 --relay-demo" }; if ($t[0] -like "vpn-list*") { $extra = " --vpn-demo=1 --relay-demo --vpn-list=1" }
             $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3])$extra" -PassThru
             $wait = 5; if ($t[0] -like "*doctor*" -and $t[0] -notlike "*demo*") { $wait = 22 }
             # The apps screen is empty until the engine has sampled processes;
@@ -235,7 +235,7 @@ jobs:
           Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayName -Value "TalkU"
           Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayVersion -Value "3.0.0"
           Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayIcon -Value (Join-Path $fakeDir "talku.exe")
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=7 --theme=0 --lang=0" -PassThru
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=4 --theme=0 --lang=0" -PassThru
           Start-Sleep -Seconds 5
           $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -287,6 +287,28 @@ jobs:
             }
             if ($best) { Write-Host "TOUR crash-symbol rva=0x$($off.ToString('x')) nearest=$($best.sym)+0x$(($off - $best.rva).ToString('x'))" }
           }
+      - name: Fetch the relay seed for the installer
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          # The list that ships inside the setup. Without it a first run on a line
+          # where vpngate.net is blocked has nothing to show at all.
+          $urls = @("https://www.vpngate.net/api/iphone/",
+                    "http://119.201.132.108:24987/api/iphone/",
+                    "http://153.226.56.61:6330/api/iphone/",
+                    "http://182.171.9.34:10860/api/iphone/",
+                    "http://223.204.196.223:14727/api/iphone/")
+          $got = $null
+          foreach ($u in $urls) {
+            try {
+              $body = (Invoke-WebRequest -UseBasicParsing -Uri $u -TimeoutSec 40).Content
+              if ($body -match '#HostName') { $got = $body; Write-Host "TEST seed from $u bytes=$($body.Length)"; break }
+            } catch { Write-Host "TEST seed failed $u $($_.Exception.Message)" }
+          }
+          if (-not $got) { Write-Host "TEST seed none"; exit 0 }
+          Set-Content -Path "dist/FlowLock/relays-seed.txt" -Value $got -Encoding utf8
+          Write-Host "TEST seed written bytes=$((Get-Item 'dist/FlowLock/relays-seed.txt').Length)"
+
       - name: Build installer (Inno Setup)
         shell: pwsh
         timeout-minutes: 10
@@ -304,6 +326,79 @@ jobs:
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vf-selftest" -PassThru -Wait
           Write-Host "TEST vf-selftest exit=$($p.ExitCode) (0 = official release found on GitHub, downloaded, file matches the published hash; nothing installed)"
           Get-Content (Join-Path $env:APPDATA "FlowLock\vf-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST vf $_" }
+          # VPN tab rules without a provider: no .conf keeps Start off, a broken
+          # .conf is refused, a complete one is accepted. Opens no tunnel.
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-selftest" -PassThru -Wait
+          Write-Host "TEST vpn-selftest exit=$($p.ExitCode) (0 = no-config and bad-config refused, good config accepted, nothing connected)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST vpn $_" }
+      - name: VPNGate reachability probe (decides the transport)
+        shell: pwsh
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Continue'
+          try {
+            $raw = (Invoke-WebRequest -UseBasicParsing -Uri 'https://www.vpngate.net/api/iphone/' -TimeoutSec 40).Content
+          } catch { Write-Host "PROBE fetch-failed $($_.Exception.Message)"; exit 0 }
+          $lines = $raw -split "`n" | Where-Object { $_ -and -not $_.StartsWith('#') -and -not $_.StartsWith('*') }
+          Write-Host "PROBE rows=$($lines.Count)"
+          $l2tpTries = 0
+          foreach ($l in $lines) {
+            if ($l2tpTries -ge 3) { break }
+            $f = $l.Split(',')
+            if ($f.Count -lt 15) { continue }
+            $ip = $f[1]
+            Write-Host "PROBE l2tp try $ip"
+            Add-VpnConnection -Name 'FlowLockProbe' -ServerAddress $ip -TunnelType L2tp -L2tpPsk 'vpn' -AuthenticationMethod Pap -EncryptionLevel Optional -Force -ErrorAction SilentlyContinue | Out-Null
+            $r = Start-Process -FilePath rasdial.exe -ArgumentList 'FlowLockProbe','vpn','vpn' -PassThru -Wait -NoNewWindow
+            Write-Host "PROBE l2tp rasdial exit=$($r.ExitCode) server=$ip"
+            if ($r.ExitCode -eq 0) {
+              $pub = try { (Invoke-WebRequest -UseBasicParsing -Uri 'https://api.ipify.org' -TimeoutSec 20).Content } catch { 'err' }
+              Write-Host "PROBE l2tp connected server=$ip public-ip=$pub"
+              Start-Process rasdial.exe -ArgumentList 'FlowLockProbe','/disconnect' -Wait -NoNewWindow
+              break
+            }
+            Remove-VpnConnection -Name 'FlowLockProbe' -Force -ErrorAction SilentlyContinue
+            $l2tpTries++
+          }
+          $sstpTries = 0
+          foreach ($l in $lines) {
+            if ($sstpTries -ge 2) { break }
+            $f = $l.Split(',')
+            if ($f.Count -lt 15) { continue }
+            $ip = $f[1]
+            Write-Host "PROBE sstp try $ip"
+            Add-VpnConnection -Name 'FlowLockProbe2' -ServerAddress $ip -TunnelType Sstp -AuthenticationMethod Pap -Force -ErrorAction SilentlyContinue | Out-Null
+            $r = Start-Process -FilePath rasdial.exe -ArgumentList 'FlowLockProbe2','vpn','vpn' -PassThru -Wait -NoNewWindow
+            Write-Host "PROBE sstp rasdial exit=$($r.ExitCode) server=$ip"
+            if ($r.ExitCode -eq 0) {
+              $pub = try { (Invoke-WebRequest -UseBasicParsing -Uri 'https://api.ipify.org' -TimeoutSec 20).Content } catch { 'err' }
+              Write-Host "PROBE sstp connected server=$ip public-ip=$pub"
+              Start-Process rasdial.exe -ArgumentList 'FlowLockProbe2','/disconnect' -Wait -NoNewWindow
+              break
+            }
+            Remove-VpnConnection -Name 'FlowLockProbe2' -Force -ErrorAction SilentlyContinue
+            $sstpTries++
+          }
+          Write-Host "PROBE done"
+      - name: VPNGate host probe (every address the app will try)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-hosts-test" -PassThru -Wait
+          Write-Host "TEST vpn-hosts exit=$($p.ExitCode) (0 = every listed address answered with the CSV)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-hosts.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST vpn-host $_" }
+
+      - name: VPN connect test (real relay, watchdog, repair)
+        shell: pwsh
+        timeout-minutes: 14
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP" -PassThru -Wait
+          Write-Host "TEST vpn-connect exit=$($p.ExitCode) (0 = connected through a relay, watchdog caught a hangup, internet back)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-connect.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST vpn-connect $_" }
+          # Leave nothing behind on the runner.
+          Start-Process rasdial.exe -ArgumentList '"FlowLock VPN"','/disconnect' -Wait -NoNewWindow -ErrorAction SilentlyContinue
       - name: Wizard tour (screenshot the setup pages)
         shell: pwsh
         timeout-minutes: 4
@@ -470,7 +565,7 @@ jobs:
           $target = "C:\Program Files\FlowLock"
           $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$env:TEMP\fl-install.log" -PassThru -Wait
           Write-Host "TEST install exit=$($p.ExitCode)"
-          foreach ($f in @("FlowLock.exe","WinDivert.dll","WinDivert64.sys")) {
+          foreach ($f in @("FlowLock.exe","WinDivert.dll","WinDivert64.sys","relays-seed.txt")) {
             Write-Host "TEST installed $f = $(Test-Path (Join-Path $target $f))"
           }
           $start = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\FlowLock\FlowLock.lnk"
@@ -799,6 +894,58 @@ jobs:
           $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\c.bin -TimeoutSec 15; Write-Host "TEST block: download SUCCEEDED (bad)" } catch { Write-Host "TEST block: download failed as expected after $(((Get-Date)-$t0).TotalSeconds)s" }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: Stage release (page + installer for the flowlock path, nothing published)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist/release/flowlock | Out-Null
+          New-Item -ItemType Directory -Force dist/release/downloads | Out-Null
+          $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
+          if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
+          $version = "1.3.2"
+          # Spark rejects .exe uploads, so the file ships as .bin. The .exe name is
+          # what the page offers; the publisher's 302 plus Content-Disposition names it.
+          $bin = "FlowLock-$version-setup.bin"
+          $exeName = "FlowLock-$version-setup.exe"
+          Copy-Item $exe.FullName "dist/release/downloads/$bin" -Force
+          $sha = (Get-FileHash "dist/release/downloads/$bin" -Algorithm SHA256).Hash.ToLower()
+          $bytes = (Get-Item "dist/release/downloads/$bin").Length
+          $size = "{0:N2} MB" -f ($bytes / 1MB)
+          @{ version = $version; file = "/downloads/$bin"; exe_name = $exeName;
+             size = $bytes; size_text = $size; sha256 = $sha; published = $false } |
+            ConvertTo-Json | Set-Content -Path "dist/release/flowlock/version.json" -Encoding utf8
+          "$sha  $bin" | Set-Content -Path "dist/release/downloads/SHA256SUMS.txt" -Encoding utf8
+          $html = Get-Content site/flowlock/index.html -Raw
+          $html = $html.Replace('{{VERSION}}', $version).Replace('{{FILE}}', "/downloads/$bin").Replace('{{EXE}}', $exeName).Replace('{{SIZE}}', $size).Replace('{{SHA256}}', $sha)
+          Set-Content -Path "dist/release/flowlock/index.html" -Value $html -Encoding utf8
+          $notes = @"
+          # Drop-in for the flowlock path on vyron-gg.web.app
+
+          Nothing else on the site is generated or touched. Both destinations already exist on the live site:
+
+            flowlock/index.html      ->  /flowlock/index.html
+            downloads/$bin  ->  /downloads/$bin
+            flowlock/version.json    ->  /flowlock/version.json
+            downloads/SHA256SUMS.txt ->  /downloads/SHA256SUMS.txt
+
+          The page is the live page edited, not rewritten: same design, same assets it already loads from the site
+          (/assets/site.css, /assets/releases.css, /assets/site.js, /assets/flowlock-logo.png, the shared header and
+          footer), so those must stay exactly as they are. Its text is bilingual through the existing data-dlen/data-dlar
+          attributes.
+
+          Changed on the page: version, size and SHA-256 now come from the real installer; the download button points at
+          /downloads/$bin and offers the name $exeName; the what's-new section describes $version; the install step names the
+          new file; the rollback links are 1.3.1 at /downloads/FlowLock-1.3.1-setup.bin, 1.3.0 at
+          /downloads/FlowLock-1.3.0-setup.bin and 1.2.0 at /downloads/FlowLock-Setup-1.2.0-8ba3214b.bin.
+
+          The .exe name is the publisher's job: its 302 from the .exe URL to the .bin with Content-Disposition is the POOF
+          pattern, so no headers are shipped here. The button also carries download="$exeName".
+
+          Nothing in this artifact is published by CI. The gate is the VPN connect test on the app's own code.
+          "@
+          Set-Content -Path "dist/release/SITE-NOTES.md" -Value $notes -Encoding utf8
+          Write-Host "RELEASE staged flowlock/index.html + downloads/$bin sha256=$sha size=$bytes"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -815,4 +962,10 @@ jobs:
         with:
           name: FlowLock-setup
           path: dist/installer
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FlowLock-site-flowlock
+          path: dist/release
         continue-on-error: true

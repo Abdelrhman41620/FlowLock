@@ -17,6 +17,8 @@ struct AppState {
   bool lightMode = false;   // no driver: firewall blocks and QoS upload limits
   int demoDoctor = 0;       // CI only: draw the Doctor with fixed demo numbers (scenario 1 or 2)
   int vfPreview = 0;          // CI only: preset Voice Fix download state (2=confirm, 4=downloading, 6=ready)
+  int vpnDemo = 0;            // CI only: preview a VPN tab state (1=ready, 2=connecting, 3=connected)
+  int vpnList = 0;            // CI only: open the VPN country list on the first frame
   int autoDoctor = 0;       // seconds; >0 starts a test at launch (CI screenshots)
 };
 
@@ -54,6 +56,7 @@ class UiRuntime {
   void drawSettings();
   void drawAbout();
   void drawVoiceFix();
+  void drawVpn();
   bool createDevice();
   void createRtv();
 

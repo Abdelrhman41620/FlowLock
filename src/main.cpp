@@ -5,12 +5,18 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <vector>
 #include <string>
 #include <vector>
 #include "config.h"
 #include "core/engine.h"
 #include "core/doctor.h"
 #include "core/light.h"
+#include "core/vpn.h"
+#include "core/relays.h"
+#include "core/vpngate.h"
+#include "core/netguard.h"
+#include "core/tunnel.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/voicefix.h"
@@ -415,6 +421,245 @@ static int SelfTestVoiceFix() {
   return fails ? 1 : 0;
 }
 
+// --vpn-connect-test=<CC>: the whole path on a real machine, in order. Loads
+// the live list, connects through the chosen country, proves traffic leaves from
+// the relay, then hangs the tunnel up behind the app's back and checks that the
+// watchdog notices and the normal connection comes back. Stops the tunnel and
+// checks the internet again. Leaves no VPN entry connected.
+static int SelfTestVpnConnect(std::string code) {
+  std::ofstream f(DataDir() / L"vpn-connect.txt", std::ios::trunc);
+  int fails = 0;
+  auto check = [&](const char* name, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
+    f.flush();
+  };
+  if (code.empty()) code = "JP";
+  const std::string before = netguard::PublicIp();
+  check("internet-before", !before.empty(), before.empty() ? "no internet at start" : before);
+  relays::RefreshNow();
+  const relays::Snapshot list = relays::Current();
+  f << "INFO list relays=" << list.relays << " countries=" << list.countries.size()
+    << " stale=" << (list.stale ? "true" : "false") << "\n";
+  f << "INFO list-host " << (relays::LastHost().empty() ? "none" : relays::LastHost())
+    << " last-error=" << (relays::LastError().empty() ? "none" : relays::LastError()) << "\n";
+  check("list", list.have && !list.countries.empty(), "live list loaded");
+  relays::Select(code);
+  check("configured", vpn::Configured(), std::string(vpn::ProblemKey()));
+  const bool started = vpn::Start(code);
+  check("start", started, started ? "Start accepted" : "Start refused");
+  // Four relays can be tried, and a blocked dial can take a minute each.
+  for (int i = 0; i < 260; i++) {
+    const vpn::State st = vpn::GetState();
+    if (st == vpn::State::Connected || st == vpn::State::Error) break;
+    Sleep(1000);
+  }
+  const vpn::State connected = vpn::GetState();
+  const std::string during = netguard::PublicIp();
+  f << "INFO connected state=" << (int)connected << " public-before=" << before
+    << " public-during=" << during << " error=" << vpn::ErrorKey() << "\n";
+  if (!tunnel::LastDetail().empty())
+    f << "INFO tunnel-setup " << tunnel::LastDetail() << "\n";
+  check("connected", connected == vpn::State::Connected, std::string(vpn::ErrorKey()));
+  check("leaves-from-relay", !during.empty() && during != before,
+        during.empty() ? "no HTTPS through the tunnel" : during);
+  check("relay-named", !vpn::RelayHost().empty(),
+        vpn::RelayHost().empty() ? "connected without naming the relay" : vpn::RelayHost());
+  if (connected == vpn::State::Connected) {
+    // Shaping while a tunnel is up. A per-app upload limit is a Windows QoS
+    // policy aimed at one program, so it must not touch the tunnel's own
+    // traffic or drop the connection. Apply one, prove the tunnel is still
+    // carrying traffic out of the relay, then take it away again.
+    {
+      LightRules lr;
+      std::string lerr;
+      const bool lopen = lr.open(lerr);
+      std::map<std::string, long long> one{{"c:\\windows\\system32\\curl.exe", 32000}};
+      const int made = lopen ? lr.setThrottled(one, lerr) : -1;
+      const int held = lopen ? lr.countQos() : -1;
+      f << "INFO shaping open=" << (lopen ? "true" : "false") << " made=" << made
+        << " qos=" << held << " err=" << lerr << "\n";
+      check("shaping-applied", lopen && made == 1 && held == 1,
+            lopen ? ("qos=" + std::to_string(held)) : lerr);
+      const std::string mid = netguard::PublicIp();
+      check("shaping-keeps-tunnel",
+            vpn::GetState() == vpn::State::Connected && !mid.empty() && mid == during,
+            mid.empty() ? "no HTTPS while a limit was set" : mid);
+      if (lopen) {
+        lr.setThrottled({}, lerr);
+        check("shaping-cleared", lr.countQos() == 0,
+              "qos=" + std::to_string(lr.countQos()));
+        lr.purgeAll();
+        lr.close();
+      }
+    }
+    // Hang up behind the app's back: this is the "tunnel died unasked" case, and
+    // the watchdog plus the repair path have to survive it.
+    tunnel::Down();
+    for (int i = 0; i < 20; i++) {
+      if (vpn::GetState() == vpn::State::Error) break;
+      Sleep(1000);
+    }
+    const vpn::State dropped = vpn::GetState();
+    const std::string afterDrop = netguard::PublicIp();
+    f << "INFO dropped state=" << (int)dropped << " error=" << vpn::ErrorKey()
+      << " public-after=" << afterDrop << "\n";
+    check("drop-detected", dropped == vpn::State::Error &&
+                               std::string(vpn::ErrorKey()) == "vpn_e_dropped",
+          std::string(vpn::ErrorKey()));
+    check("internet-after-drop", !afterDrop.empty(), afterDrop.empty() ? "no internet" : afterDrop);
+  }
+  vpn::Stop();
+  for (int i = 0; i < 30; i++) {
+    const vpn::State st = vpn::GetState();
+    if (st == vpn::State::Ready || st == vpn::State::Error) break;
+    Sleep(1000);
+  }
+  const std::string after = netguard::PublicIp();
+  f << "INFO final state=" << (int)vpn::GetState() << " public-after=" << after << "\n";
+  check("internet-after-stop", !after.empty(), after.empty() ? "no internet after stop" : after);
+  vpn::Shutdown();
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
+// --vpn-hosts-test: asks every address the app knows about for the list, with
+// this app's own HTTP client on this machine, and prints what each one did. It
+// is the evidence for which hosts actually answer, which is why the mirror list
+// is not taken on trust.
+static int SelfTestVpnHosts() {
+  std::ofstream f(DataDir() / L"vpn-hosts.txt", std::ios::trunc);
+  int fails = 0;
+  for (const auto& src : vpngate::Sources()) {
+    std::string body;
+    vpngate::Attempt a;
+    const bool ok = vpngate::FetchOne(src.url, false, body, a);
+    const bool csv = ok && body.find("#HostName") != std::string::npos;
+    if (!csv) fails++;
+    f << (csv ? "PASS " : "FAIL ") << src.url << " where=" << src.where
+      << " bytes=" << a.bytes << " status=" << a.status << " err=" << a.error
+      << " ms=" << a.ms << (a.why.empty() ? "" : (" why=" + a.why)) << "\n";
+    f.flush();
+  }
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
+// --vpn-selftest: proves the VPN tab's rules without connecting anything. The
+// published list format parses (and a broken response is refused), countries and
+// counts come out right, the best relay is chosen from the config itself, a
+// failed refresh keeps the last good list marked stale, and a chosen country
+// that loses its relay stays chosen. Nothing here opens a tunnel or touches a
+// route.
+static int SelfTestVpn() {
+  std::ofstream f(DataDir() / L"vpn-selftest.txt", std::ios::trunc);
+  int fails = 0;
+  auto check = [&](const char* name, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    f << (ok ? "PASS " : "FAIL ") << name << " " << d << "\n";
+  };
+  // The list: VPNGate's own shape, parsed the way the published format needs,
+  // then kept and shown the way the picker promises.
+  {
+    const std::string cfgTcp =
+        "Y2xpZW50CmRldiB0dW4KcHJvdG8gdGNwCnJlbW90ZSAyMTkuMTAwLjM3LjEgNDQzCnJlc29sdi1yZXRyeSBpbmZpbml0ZQo=";
+    const std::string cfgUdp =
+        "Y2xpZW50CmRldiB0dW4KcHJvdG8gdWRwCnJlbW90ZSAyMTkuMTAwLjM3LjIgMTE5NApyZXNvbHYtcmV0cnkgaW5maW5pdGUK";
+    // Row 1 and 3 are Japan (one tcp on 443, one udp), row 2 is a country whose
+    // long name contains a comma, which is exactly what shifts columns in a
+    // naive split. Row 4 repeats row 1's IP and must be dropped.
+    std::string body =
+        "#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,Sessions,Uptime,TotalUsers,"
+        "TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64\n";
+    body += "vpn1.opengw.net,219.100.37.1,100,20,9000000,Japan,JP,10,100,1,100,2weeks,op1,hi," + cfgTcp + "\n";
+    body += "vpn2.opengw.net,45.12.3.4,90,0,5000000,\"Bonaire, Sint Eustatius and Saba\",BQ,4,50,1,50,1week,op2,hi," + cfgUdp + "\n";
+    body += "vpn3.opengw.net,219.100.37.2,80,0,3000000,Korea Republic of,KR,4,50,1,50,1week,op3,hi," + cfgUdp + "\n";
+    body += "vpn1dup.opengw.net,219.100.37.1,100,20,9000000,Japan,JP,10,100,1,100,2weeks,op1,hi," + cfgTcp + "\n";
+    body += "vpn4.opengw.net,10.0.0.9,10,10,10,Japan,JP,1,1,1,1,x,op4,hi,NOTBASE64\n";
+    body += "*vpn_servers\n";
+    std::vector<vpngate::Relay> list;
+    const bool parsed = vpngate::Parse(body, list);
+    f << "INFO relay-rows n=" << list.size() << "\n";
+    check("relay-parse", parsed && list.size() == 3, "3 usable rows: comma in the long name kept, dup IP and bad config dropped");
+    const std::vector<vpngate::Country> countries = vpngate::Countries(list);
+    f << "INFO relay-countries n=" << countries.size() << "\n";
+    check("relay-countries", countries.size() == 3, "one row per country with a relay");
+    bool jp = false, kr = false;
+    for (const auto& c : countries) {
+      if (c.code == "JP") jp = (c.relays == 1 && c.name == "Japan");
+      if (c.code == "KR") kr = (c.name == "Korea");
+    }
+    check("relay-names", jp && kr, "code table names the country, not the published long form");
+    const vpngate::Relay* best = vpngate::Best(list, "JP");
+    check("relay-best", best && best->proto == "tcp" && best->port == 443,
+          "best relay has the lowest measured ping, proto and port read from its config");
+    check("relay-header", !vpngate::Parse("<html>not vpngate</html>", list),
+          "a response without the #HostName header is refused");
+    // A list from the network must not be able to point the app at his own
+    // machine or his LAN.
+    {
+      std::vector<vpngate::Relay> priv;
+      const std::string row =
+          "private-vpn,127.0.0.1,1,10,1000,JP,Japan,1,1,1,1,,,x,"
+          "Y2xpZW50CmRldiB0dW4KcHJvdG8gdGNwCnJlbW90ZSAxMjcuMC4wLjEgNDQzCmNhIGNhLmNydApjZXJ0IGNlcnQuY3J0CmtleSBrZXkua2V5Cg==";
+      const std::string body = "*vpn_servers\n#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort\n" + row + "\n";
+      const bool parsed = vpngate::Parse(body, priv);
+      check("relay-private-refused", !parsed && priv.empty(),
+            parsed ? ("kept " + std::to_string(priv.size()) + " private rows")
+                   : "loopback row refused, nothing to dial");
+      check("relay-public-check", vpngate::IsPublicIpv4("219.100.37.1") &&
+                                      !vpngate::IsPublicIpv4("192.168.1.1") &&
+                                      !vpngate::IsPublicIpv4("10.0.0.1") &&
+                                      !vpngate::IsPublicIpv4("100.64.0.1") &&
+                                      !vpngate::IsPublicIpv4("169.254.1.1"),
+            "public addresses pass, LAN, loopback, CGNAT and link-local do not");
+    }
+    relays::DebugSet(countries, true, true);
+    check("relay-stale", relays::Current().stale && relays::Current().have,
+          "last good list kept and marked stale after a failed refresh");
+    relays::DebugSet(countries, true, false);
+    const std::string prev = relays::SelectedCode();
+    relays::Select("ZZ");
+    check("relay-keep", relays::SelectedCode() == "ZZ" && relays::MissingRelay(),
+          "chosen country kept when it has no relay, never switched to another");
+    relays::Select(prev);
+    check("relay-back", prev.empty() ? relays::SelectedCode().empty()
+                                     : relays::SelectedCode() == prev,
+          "previous choice restored");
+    std::string live;
+    if (vpngate::Fetch(live)) {
+      std::vector<vpngate::Relay> liveList;
+      const bool ok = vpngate::Parse(live, liveList);
+      const std::vector<vpngate::Country> liveCountries = vpngate::Countries(liveList);
+      f << "INFO relay-live bytes=" << live.size() << " relays=" << liveList.size()
+        << " countries=" << liveCountries.size() << "\n";
+      for (const auto& c : liveCountries)
+        f << "INFO relay-live-country " << c.code << " " << c.relays << " " << c.name << "\n";
+      check("relay-live", ok && !liveCountries.empty(), "the published endpoint answers and parses");
+    } else {
+      f << "INFO relay-live unavailable (no network or endpoint down); the cached list is used\n";
+    }
+
+  // A failed fetch has to say why. This is the check that would have made his
+  // report actionable instead of "not loaded yet". It needs no network: the
+  // address cannot resolve.
+  {
+    std::string badBody;
+    vpngate::Attempt bad;
+    const bool badOk =
+        vpngate::FetchOne("https://no-such-host.invalid/api/iphone/", true, badBody, bad);
+    check("fetch-failure-reported", !badOk && bad.error != 0 && !bad.why.empty(),
+          badOk ? "a bad address was reported as working"
+                : ("error " + std::to_string(bad.error) + " " + bad.why));
+    check("fetch-hosts", vpngate::Sources().size() >= 2,
+          std::to_string(vpngate::Sources().size()) + " addresses, main site plus mirrors");
+  }
+  }
+
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_inst = inst;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -426,6 +671,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
     if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
+    if (c0.find(L"--vpn-selftest") != std::wstring::npos) return SelfTestVpn();
+    if (c0.find(L"--vpn-hosts-test") != std::wstring::npos) return SelfTestVpnHosts();
+    {
+      const size_t at = c0.find(L"--vpn-connect-test");
+      if (at != std::wstring::npos) {
+        std::wstring cc;
+        if (at + 18 < c0.size() && c0[at + 18] == L'=') cc = c0.substr(at + 19);
+        return SelfTestVpnConnect(Narrow(cc));
+      }
+    }
     if (c0.find(L"--purge-rules") != std::wstring::npos) {
       LightRules lr;
       std::string e;
@@ -444,6 +699,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   bool startInTray = std::wstring(cmdLine ? cmdLine : L"").find(L"--tray") != std::wstring::npos;
 
   g_cfg.load();
+  relays::SetHttpsOnly(g_cfg.vpnHttpsOnly);
   std::string engageArg;  // --engage=<exe>: tests force game mode on for a name
   {
     // optional preview switches used by the CI screenshot tour
@@ -459,6 +715,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c.find(L"--osd") != std::wstring::npos) g_cfg.osd = true;
     g_state.autoDoctor = num(L"--autodoctor=", 0);
     g_state.demoDoctor = num(L"--doctor-demo=", 0);
+    g_state.vpnDemo = num(L"--vpn-demo=", 0);
+    g_state.vpnList = num(L"--vpn-list=", 0);
+    if (c.find(L"--relay-demo") != std::wstring::npos) relays::UseDemoList();
     if (c.find(L"--vf-confirm") != std::wstring::npos) g_state.vfPreview = 2;
     if (c.find(L"--vf-downloading") != std::wstring::npos) g_state.vfPreview = 4;
     if (c.find(L"--vf-ready") != std::wstring::npos) g_state.vfPreview = 6;
