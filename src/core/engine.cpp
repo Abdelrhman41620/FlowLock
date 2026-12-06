@@ -206,10 +206,11 @@ bool IsGameCompanion(const std::string& name) {
 }
 
 bool Engine::start(std::string& err) {
-  HANDLE f = WinDivertOpen("true", WINDIVERT_LAYER_FLOW, -1000,
-                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY);
+  DWORD openErr = 0;
+  HANDLE f = OpenWithRetry("true", WINDIVERT_LAYER_FLOW, -1000,
+                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY, openErr);
   if (f == INVALID_HANDLE_VALUE) {
-    DWORD e = GetLastError();
+    DWORD e = openErr;
     err = "WinDivertOpen(flow) failed, error " + std::to_string(e) +
           (e == 5 ? " (run as Administrator)" : e == 2 ? " (WinDivert64.sys missing next to the exe)" : "");
     return false;
@@ -218,10 +219,10 @@ bool Engine::start(std::string& err) {
   // never wait for FlowLock here, so an idle app cannot add ping. The
   // intercept handle opens only while there is narrowing to enforce (game
   // mode pressed, an app blocked or limited, ping guard actively clamping).
-  HANDLE s = WinDivertOpen("!loopback and (tcp or udp)", WINDIVERT_LAYER_NETWORK, -999,
-                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY);
+  HANDLE s = OpenWithRetry("!loopback and (tcp or udp)", WINDIVERT_LAYER_NETWORK, -999,
+                           WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY, openErr);
   if (s == INVALID_HANDLE_VALUE) {
-    DWORD e = GetLastError();
+    DWORD e = openErr;
     WinDivertClose(f);
     err = "WinDivertOpen(network) failed, error " + std::to_string(e);
     return false;
@@ -458,6 +459,24 @@ void Engine::lightLoop() {
   }
 }
 
+namespace {
+// The driver refuses an open for a moment after it has been replaced or its
+// service restarted (error 1072, "marked for deletion"), and briefly after a
+// hard reset (31). Giving up on the first refusal leaves the machine unshaped
+// without telling anyone, so wait a moment and ask again.
+HANDLE OpenWithRetry(const char* filter, WINDIVERT_LAYER layer, INT16 prio, UINT64 flags, DWORD& last) {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  for (int attempt = 0; attempt < 5; attempt++) {
+    h = WinDivertOpen(filter, layer, prio, flags);
+    if (h != INVALID_HANDLE_VALUE) return h;
+    last = GetLastError();
+    if (last != 1072 && last != 31) return h;
+    Sleep(200);
+  }
+  return h;
+}
+}  // namespace
+
 void Engine::flowLoop() {
   WINDIVERT_ADDRESS addr;
   while (running_) {
@@ -602,7 +621,8 @@ void Engine::openInterceptLocked(const std::string& filter) {
     net_ = nullptr;
   }
   if (netThread_.joinable()) netThread_.join();
-  HANDLE n = WinDivertOpen(filter.c_str(), WINDIVERT_LAYER_NETWORK, 0, 0);
+  DWORD openErr2 = 0;
+  HANDLE n = OpenWithRetry(filter.c_str(), WINDIVERT_LAYER_NETWORK, 0, 0, openErr2);
   if (n == INVALID_HANDLE_VALUE && filter != kPlainFilter)
     n = WinDivertOpen(kPlainFilter, WINDIVERT_LAYER_NETWORK, 0, 0);  // fall back to the full filter
   if (n == INVALID_HANDLE_VALUE) return;  // fail open: traffic untouched
