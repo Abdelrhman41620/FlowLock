@@ -1063,7 +1063,9 @@ jobs:
           $blk = Join-Path $env:TEMP "fl-blocked.exe"; $lim = Join-Path $env:TEMP "fl-limited.exe"
           Copy-Item "$env:WINDIR\System32\curl.exe" $blk -Force
           Copy-Item "$env:WINDIR\System32\curl.exe" $lim -Force
-          '{"rules":{"fl-blocked.exe":{"downKB":0,"upKB":0,"block":true},"fl-limited.exe":{"downKB":300,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
+          # A quota as well, so the Quotas card is shot with a real bar and the
+          # log is shot with a quota-blocked verdict, not just a limited one.
+          '{"rules":{"fl-blocked.exe":{"downKB":0,"upKB":0,"block":true},"fl-limited.exe":{"downKB":300,"upKB":0,"block":false}},"quotas":[{"id":"q1","app":"fl-limited.exe","limitMB":2,"dir":0,"period":2,"resetDay":1,"resetHour":0,"action":2,"throttleKB":64,"enabled":true}]}' | Set-Content (Join-Path $dir "config.json")
           $app = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 6
           $url = "https://speed.cloudflare.com/__down?bytes=3000000"

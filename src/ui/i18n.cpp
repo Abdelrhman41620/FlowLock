@@ -115,6 +115,8 @@ const Entry kEntries[] = {
     {"f_rate", "Limit", "الحد"},
     {"f_block", "Block", "حظر"},
     {"f_on", "On", "مشغّل"},
+    {"f_fields", "App, address or range, remote port, local port, protocol (6 is TCP, 17 is UDP), then the KB/s down and up. Leave a field at 0 for any.",
+     "التطبيق، العنوان أو النطاق، بورت البعيد، البورت المحلي، البروتوكول (6 يعني TCP و17 يعني UDP)، وبعدهم حدود الكيلوبايت في الثانية نزول وطلوع. سيب أي خانة 0 معناها أي حاجة."},
     {"f_domain_note", "Domains cannot be filtered. A domain name never appears in a packet, and FlowLock does not touch DNS.", "مش ممكن تفلتر الدومينات. اسم الدومين مش بيظهر في الباكت، وFlowLock مش بيلمس الـDNS."},
     {"f_order_note", "Rules are tried from the top. The first one that matches decides.", "القواعد بتتجرب من فوق. أول واحدة تطابق هي اللي بتقرر."},
     {"h_usage", "Usage by day", "الاستخدام اليومي"},

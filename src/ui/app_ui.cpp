@@ -390,12 +390,21 @@ void CardTitle(const char* title, const char* meta, const Theme& t, float scale)
   ImGui::PopStyleColor();
   ImGui::SetWindowFontScale(1.0f);
   if (meta && *meta) {
-    const float mw = ImGui::CalcTextSize(meta).x;
-    const float maxX = ImGui::GetWindowContentRegionMax().x;
-    if (maxX - mw > ImGui::GetCursorPosX() + 12 * scale) ImGui::SameLine(maxX - mw);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    Txt(meta);
-    ImGui::PopStyleColor();
+    if (gRtl) {
+      // The title already ends at the right edge in Arabic, so the note goes on
+      // its own line there. Pinning it to the far edge would draw it over the
+      // title.
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      Txt(meta);
+      ImGui::PopStyleColor();
+    } else {
+      const float mw = ImGui::CalcTextSize(meta).x;
+      const float maxX = ImGui::GetWindowContentRegionMax().x;
+      if (maxX - mw > ImGui::GetCursorPosX() + 12 * scale) ImGui::SameLine(maxX - mw);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      Txt(meta);
+      ImGui::PopStyleColor();
+    }
   }
   ImGui::Dummy(ImVec2(0, 8 * scale));
 }
@@ -2398,6 +2407,11 @@ void UiRuntime::drawLimits() {
       }
     }
     RowSep(scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::SetWindowFontScale(12.f / 14.f);
+    TxtWrap(Tr("f_fields", lang));
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
     ImGui::SetNextItemWidth(150 * scale_);
     ImGui::InputTextWithHint("##nrapp", Tr("f_app", lang), nrApp_, sizeof nrApp_);
     ImGui::SameLine(0, 6 * scale_);
@@ -2559,7 +2573,9 @@ void UiRuntime::drawHistory() {
       ImVec2 p = ImGui::GetCursorScreenPos();
       const float availW = ImGui::GetContentRegionAvail().x;
       const int n = (int)histDays_.size();
-      const float bw = (availW - (n - 1) * 4 * scale_) / (float)n;
+      // A week of days fills the width; one day alone gets a bar the width of a
+      // day, not a solid block that reads as a chart with no data in it.
+      const float bw = std::min((availW - (n - 1) * 4 * scale_) / (float)n, 56 * scale_);
       ImDrawList* dl = ImGui::GetWindowDrawList();
       for (int i = 0; i < n; i++) {
         const stats::Day& d = histDays_[(size_t)i];
