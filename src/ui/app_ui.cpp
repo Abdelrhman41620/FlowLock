@@ -463,14 +463,18 @@ void UiRuntime::draw() {
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                    ImGuiWindowFlags_NoBringToFrontOnFocus);
   ImGui::PopStyleVar(2);
-  // Layered surface: a lighter wash at the top of the window fading into the
-  // base colour, so the shell has depth without a single flat fill.
+  // The mock lights the window from a point at 78% across its top edge and
+  // fades out to the base colour. ImDrawList has no radial gradient, so the
+  // glow is a stack of concentric circles whose alphas add up to the same
+  // ramp - one step is nearly invisible, fourteen of them read as a wash.
   {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 a = vp->Pos, b = ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y);
-    ImU32 top = ImGui::ColorConvertFloat4ToU32(Mix(t.bg, t.cardHi, 0.55f));
-    ImU32 bot = ImGui::ColorConvertFloat4ToU32(t.bg);
-    dl->AddRectFilledMultiColor(a, b, top, top, bot, bot);
+    dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(t.bg));
+    const ImVec2 c(vp->Pos.x + vp->Size.x * 0.78f, vp->Pos.y - vp->Size.y * 0.05f);
+    const float maxR = std::max(vp->Size.x, vp->Size.y) * 1.25f;
+    const ImU32 glow = IM_COL32(255, 255, 255, 1);
+    for (int i = 0; i < 14; i++) dl->AddCircleFilled(c, maxR * (1.0f - i * 0.062f), glow, 96);
   }
   drawTopBar();
   ImGui::Dummy(ImVec2(0, 8 * scale_));
