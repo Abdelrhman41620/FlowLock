@@ -100,7 +100,8 @@ void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
 // opposite side, which is what makes the rail read as mirrored rather than
 // translated.
 bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float scale, bool rtl) {
-  const float h = 42 * scale;
+  // The mock's rail row: 40px tall, 12px inset, a 6px dot 11px from the label.
+  const float h = 40 * scale;
   ImVec2 p = ImGui::GetCursorScreenPos();
   float w = ImGui::GetContentRegionAvail().x;
   ImGui::InvisibleButton(id, ImVec2(w, h));
@@ -112,12 +113,14 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
   if (sel)
     dl->AddLine(ImVec2(p.x + 12 * scale, p.y + 0.5f), ImVec2(p.x + w - 12 * scale, p.y + 0.5f),
                 IM_COL32(255, 255, 255, 30), 1.0f);
+  ImGui::SetWindowFontScale(13.5f / 17.f);
   ImVec2 ts = ImGui::CalcTextSize(label);
-  float tx = rtl ? (p.x + w - 16 * scale - ts.x) : (p.x + 16 * scale);
+  float tx = rtl ? (p.x + w - 29 * scale - ts.x) : (p.x + 29 * scale);
   dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(sel ? t.text : t.dim), label);
-  float cx = rtl ? (p.x + 16 * scale) : (p.x + w - 16 * scale);
-  dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), 3.2f * scale,
+  float cx = rtl ? (p.x + 15 * scale) : (p.x + w - 15 * scale);
+  dl->AddCircleFilled(ImVec2(cx, p.y + h * 0.5f), 3.0f * scale,
                       ImGui::ColorConvertFloat4ToU32(sel ? t.accent : Mix(t.dim, t.card, 0.45f)));
+  ImGui::SetWindowFontScale(1.0f);
   return hit;
 }
 
@@ -501,7 +504,9 @@ void UiRuntime::drawRail(float w, float h) {
   }
   const Theme& t = GetTheme(theme);
   const bool rtl = lang == 1;
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8 * scale_, 4 * scale_));
+  // The mock's rail: 18/12 padding and 4px between rows.
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * scale_, 18 * scale_));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 4 * scale_));
   ImGui::BeginChild("##rail", ImVec2(w, h), ImGuiChildFlags_None);
   // Four views are the product. Everything else is secondary and sits at the
   // bottom of the rail, out of the way of the daily ones.
@@ -509,7 +514,7 @@ void UiRuntime::drawRail(float w, float h) {
       {"apps", 0}, {"game", 1}, {"ping", 2}, {"doctor", 3}};
   static const struct { const char* key; int tab; } kSecondary[] = {
       {"voicefix", 7}, {"settings", 4}, {"features", 5}, {"about", 6}};
-  const float itemH = (42 + ImGui::GetStyle().ItemSpacing.y) * scale_;
+  const float itemH = (40 + ImGui::GetStyle().ItemSpacing.y) * scale_;
   for (const auto& it : kPrimary) {
     if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
   }
@@ -526,7 +531,7 @@ void UiRuntime::drawRail(float w, float h) {
     if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
   }
   ImGui::EndChild();
-  ImGui::PopStyleVar();
+  ImGui::PopStyleVar(2);
 }
 
 void UiRuntime::drawTopBar() {
