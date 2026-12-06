@@ -92,6 +92,9 @@ class Engine {
   int prioLevelOf(const std::string& exe);
   // The result of an active measurement of the line, bytes/second.
   void setLineMeasured(double downBps, double upBps);
+  // Starts a measurement now (the Measure button). False when one is already running.
+  bool measureLineNow();
+  bool measuringLine() const { return measuring_; }
   // The intercept handle is the only thing that can add latency: packets wait
   // for the app while it is open. It exists only while there is narrowing to
   // enforce. At idle the app keeps a passive tap instead, which copies packets
@@ -204,6 +207,10 @@ class Engine {
   std::atomic<double> lineDown_{0}, lineUp_{0};        // the capacity in use
   std::atomic<double> learnedDown_{0}, learnedUp_{0};  // best seen or measured
   std::atomic<bool> prioClamp_{false};
+  std::atomic<bool> measuring_{false};
+  std::thread measureThread_;
+  std::chrono::steady_clock::time_point lastMeasure_{};
+  std::atomic<bool> idleNow_{false};
   double avgDown_ = 0, avgUp_ = 0;                     // controlLoop only
   std::chrono::steady_clock::time_point lastSaveLine_{};
   void updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol, bool pingActive);
