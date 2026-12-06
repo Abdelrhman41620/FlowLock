@@ -183,6 +183,18 @@ bool WriteAtomically(const std::filesystem::path& path, const std::string& text,
 // The window runs elevated (the manifest asks for administrator), so a command
 // that changes something must come from an administrator or from SYSTEM. A plain
 // user on the same machine may read status and history and nothing else.
+// The window lives in the session the user is looking at. A command from another
+// session on a shared machine is not the window, even when it only reads.
+bool ClientInActiveSession(HANDLE pipe) {
+  ULONG pid = 0;
+  DWORD sid = 0;
+  if (!GetNamedPipeClientProcessId(pipe, &pid)) return false;
+  if (!ProcessIdToSessionId(pid, &sid)) return false;
+  const DWORD active = WTSGetActiveConsoleSessionId();
+  if (active == 0xFFFFFFFF) return true;  // no console session: nothing to compare
+  return sid == active;
+}
+
 bool ClientIsAdmin(HANDLE pipe) {
   ULONG pid = 0;
   if (!GetNamedPipeClientProcessId(pipe, &pid)) return false;
@@ -207,7 +219,7 @@ bool ClientIsAdmin(HANDLE pipe) {
   return admin;
 }
 
-std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok, bool admin) {
+std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok, bool admin, bool ownSession) {
   json req = json::parse(body, nullptr, false);
   ok = false;
   if (req.is_discarded() || !req.is_object() || !req.contains("cmd")) {
@@ -231,6 +243,13 @@ std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok, 
         return out.dump();
       }
     }
+  }
+  // Events are taken out of the queue when they are read, so a read from another
+  // session would quietly steal the window's quota alerts.
+  if (!ownSession && (c == ipc::cmd::kEvents || c == ipc::cmd::kSnapshot)) {
+    out["ok"] = false;
+    out["error"] = "this command belongs to the session in front of the user";
+    return out.dump();
   }
 
   if (c == ipc::cmd::kStatus) {
@@ -409,6 +428,7 @@ bool WaitOverlapped(HANDLE pipe, OVERLAPPED& ov, DWORD& got, bool& stopped) {
 void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
   ipc::Parser parser;
   const bool admin = ClientIsAdmin(pipe);
+  const bool ownSession = ClientInActiveSession(pipe);
   char buf[16384];
   for (;;) {
     OVERLAPPED ov{};
@@ -431,7 +451,7 @@ void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
     while (parser.next(type, body)) {
       if (type != ipc::Type::Request) continue;
       bool ok = false;
-      std::string reply = Handle(eng, cfg, body, ok, admin);
+      std::string reply = Handle(eng, cfg, body, ok, admin, ownSession);
       std::string frame = ipc::Encode(ipc::Type::Reply, reply);
       if (frame.empty())
         frame = ipc::Encode(ipc::Type::Reply,
@@ -636,7 +656,11 @@ int ServerOwner(HANDLE pipe) {
 bool Call(const std::string& request, std::string& reply, std::wstring& err) {
   HANDLE h = INVALID_HANDLE_VALUE;
   DWORD last = 0;
+  // The clock starts before the connect: waiting for the pipe is part of the
+  // wait the window can afford, not something that happens outside it.
+  const ULONGLONG deadline = GetTickCount64() + 3000;
   for (int attempt = 0; attempt < 40; attempt++) {
+    if (GetTickCount64() >= deadline) break;
     h = CreateFileW(ipc::kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                     FILE_FLAG_OVERLAPPED, nullptr);
     if (h != INVALID_HANDLE_VALUE) break;
@@ -656,9 +680,8 @@ bool Call(const std::string& request, std::string& reply, std::wstring& err) {
     err = L"another process is holding the FlowLock pipe";
     return false;
   }
-  // Every wait below has a deadline. A service that stops answering costs one
-  // failed call, never a window that has to be killed from Task Manager.
-  const ULONGLONG deadline = GetTickCount64() + 3000;
+  // Every wait below shares that same deadline: a service that stops answering
+  // costs one failed call, never a window killed from Task Manager.
   std::string frame = ipc::Encode(ipc::Type::Request, request);
   if (frame.empty()) {
     CloseHandle(h);
