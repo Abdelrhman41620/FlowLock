@@ -277,6 +277,7 @@ bool Parse(const std::string& body, std::vector<Relay>& out) {
     if (r.config.empty() || !DecodeConfig(r.config, cfg)) continue;
     if (cfg.find("remote ") == std::string::npos) continue;
     ReadProtoPort(cfg, r);
+    r.seq = (int)rows.size();
     rows.push_back(r);
   }
 

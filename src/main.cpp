@@ -357,7 +357,8 @@ static int SelfTestVpnConnect(std::string code) {
   check("configured", vpn::Configured(), std::string(vpn::ProblemKey()));
   const bool started = vpn::Start(code);
   check("start", started, started ? "Start accepted" : "Start refused");
-  for (int i = 0; i < 90; i++) {
+  // Four relays can be tried, and a blocked dial can take a minute each.
+  for (int i = 0; i < 260; i++) {
     const vpn::State st = vpn::GetState();
     if (st == vpn::State::Connected || st == vpn::State::Error) break;
     Sleep(1000);

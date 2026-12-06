@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -52,14 +53,22 @@ void ConnectWorker(std::string code) {
     g_busy = false;
     return;
   }
-  // Not every published relay answers every transport, so up to five are tried
-  // in the country before the tab reports a failure.
-  std::vector<vpngate::Relay> tries{relay};
-  for (const auto& r : relays::Relays()) {
-    if (tries.size() >= 5) break;
-    if (r.countryCode != code || r.ip == relay.ip) continue;
+  // Not every published relay answers every transport. The published order is
+  // the only evidence about which ones do, so the attempts follow it, and the
+  // best-by-ping relay goes first.
+  std::vector<vpngate::Relay> cands;
+  for (const auto& r : relays::Relays())
+    if (r.countryCode == code && !r.config.empty()) cands.push_back(r);
+  std::sort(cands.begin(), cands.end(),
+            [](const vpngate::Relay& a, const vpngate::Relay& b) { return a.seq < b.seq; });
+  // Published order first, because that is the order the relay that answered
+  // L2TP came from; the ping ranking is only used when the list has nothing.
+  std::vector<vpngate::Relay> tries;
+  for (const auto& r : cands) {
+    if (tries.size() >= 4) break;
     tries.push_back(r);
   }
+  if (tries.empty()) tries.push_back(relay);
   std::string errKey;
   bool up = false;
   for (const auto& r : tries) {

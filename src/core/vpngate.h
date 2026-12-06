@@ -18,6 +18,7 @@ struct Relay {
   std::string config;       // base64 OpenVPN config, as published
   std::string proto;        // "tcp" or "udp", read from the config itself
   int port = 0;             // read from the config itself
+  int seq = 0;              // position in the published list, for trying in that order
   int ping = 0;             // 0 = not measured, not dead
   int speed = 0;            // bits per second
   int score = 0;

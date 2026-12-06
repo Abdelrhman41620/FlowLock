@@ -348,7 +348,7 @@ jobs:
           Write-Host "PROBE done"
       - name: VPN connect test (real relay, watchdog, repair)
         shell: pwsh
-        timeout-minutes: 8
+        timeout-minutes: 14
         continue-on-error: true
         run: |
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP" -PassThru -Wait
