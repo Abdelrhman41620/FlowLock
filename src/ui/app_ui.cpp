@@ -88,7 +88,7 @@ void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
   ImVec2 pad(14, 7);
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  float s = ImGui::GetFontSize() / 17.f;
+  float s = ImGui::GetFontSize() / 14.f;
   ImVec2 sz(ts.x + pad.x * 2 * s, ts.y + pad.y * 2 * s);
   dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(col), sz.y * 0.5f);
   dl->AddText(ImVec2(p.x + pad.x * s, p.y + pad.y * s), ImGui::ColorConvertFloat4ToU32(txt), text);
@@ -113,7 +113,7 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
   if (sel)
     dl->AddLine(ImVec2(p.x + 12 * scale, p.y + 0.5f), ImVec2(p.x + w - 12 * scale, p.y + 0.5f),
                 IM_COL32(255, 255, 255, 30), 1.0f);
-  ImGui::SetWindowFontScale(13.5f / 17.f);
+  ImGui::SetWindowFontScale(13.5f / 14.f);
   ImVec2 ts = ImGui::CalcTextSize(label);
   float tx = rtl ? (p.x + w - 29 * scale - ts.x) : (p.x + 29 * scale);
   dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(sel ? t.text : t.dim), label);
@@ -197,7 +197,7 @@ void SpeedCell(double bps, double scaleMax, const Theme& t) {
   ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.dim, t.text, 0.25f));
   ImFont* mono = gMono;
   if (mono) ImGui::PushFont(mono);
-  ImGui::SetWindowFontScale(12.5f / 17.f);
+  ImGui::SetWindowFontScale(12.5f / 14.f);
   ImGui::TextUnformatted(s.c_str());
   ImGui::SetWindowFontScale(1.0f);
   if (mono) ImGui::PopFont();
@@ -299,7 +299,10 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   ImGuiIO& io = ImGui::GetIO();
   io.IniFilename = nullptr;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-  const float fs = 17.0f * scale_;
+  // The mock sets body text at 13.5-14px, not 17. The atlas is built at 14 and
+  // every explicit size below is expressed against 14, so the numbers in the
+  // mock are the numbers on screen.
+  const float fs = 14.0f * scale_;
   static const ImWchar arRanges[] = {0x0600, 0x06FF, 0xFB50, 0xFDFF, 0xFE70, 0xFEFF, 0};
   ImFont* base = nullptr;
   if (GetFileAttributesW(L"C:\\Windows\\Fonts\\segoeui.ttf") != INVALID_FILE_ATTRIBUTES)
@@ -560,7 +563,7 @@ void UiRuntime::drawTopBar() {
   char db[48], ub[48];
   std::snprintf(db, sizeof db, "%s  %s", Tr("down", lang), Rate(st_->eng->totalDownBps()).c_str());
   std::snprintf(ub, sizeof ub, "%s  %s", Tr("up", lang), Rate(st_->eng->totalUpBps()).c_str());
-  const float s = ImGui::GetFontSize() / 17.f;
+  const float s = ImGui::GetFontSize() / 14.f;
   const float availW = ImGui::GetContentRegionAvail().x;
   const float padX = ImGui::GetStyle().WindowPadding.x;
   const float rowY = ImGui::GetCursorPosY();
@@ -689,13 +692,13 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   const ImVec4 meta = Mix(t.dim, t.bg, 0.15f);
   const ImVec4 kvVal = Mix(t.accent, ImVec4(1, 1, 1, 1), 0.35f);
   const ImVec4 bigCol = Mix(t.text, ImVec4(1, 1, 1, 1), 0.28f);
-  ImGui::SetWindowFontScale(15.f / 17.f);
+  ImGui::SetWindowFontScale(15.f / 14.f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
   ImGui::TextUnformatted(Tr("ping_now", lang));
   ImGui::PopStyleColor();
   {
     const char* lab = Tr("last30", lang);
-    ImGui::SetWindowFontScale(11.f / 17.f);
+    ImGui::SetWindowFontScale(11.f / 14.f);
     float tw = ImGui::CalcTextSize(lab).x;
     float x = ImGui::GetWindowContentRegionMax().x - tw;
     ImGui::SameLine(x);
@@ -723,7 +726,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     // cursor down inside the same line keeps it on that line; setting a screen
     // position above the line start made ImGui wrap it to the next one.
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (bigH - smallH) - 2 * scale_);
-    ImGui::SetWindowFontScale(13.f / 17.f);
+    ImGui::SetWindowFontScale(13.f / 14.f);
     ImGui::PushStyleColor(ImGuiCol_Text, meta);
     ImGui::TextUnformatted("ms");
     ImGui::PopStyleColor();
@@ -731,7 +734,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   }
   // The three figures that explain the reading.
   ImGui::Dummy(ImVec2(0, 6 * scale_));
-  ImGui::SetWindowFontScale(11.5f / 17.f);
+  ImGui::SetWindowFontScale(11.5f / 14.f);
   {
     char b1[32], b2[32], b3[32];
     std::snprintf(b1, sizeof b1, "%.0f", st_->eng->pingBaseline());
@@ -766,7 +769,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     line = Tr("ping_st_line", lang);
     col = t.danger;
   }
-  ImGui::SetWindowFontScale(12.f / 17.f);
+  ImGui::SetWindowFontScale(12.f / 14.f);
   const float stateH = ImGui::CalcTextSize(line, nullptr, false, ImGui::GetContentRegionAvail().x).y +
                        14 * scale_ + 1.0f;
   const float chartH = std::max(60 * scale_, ImGui::GetContentRegionAvail().y - stateH - 4 * scale_);
@@ -803,11 +806,11 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // Heading on the reading start side, the show-all control where the mock
   // puts its 11px note, both at the mock's sizes.
   const ImVec4 meta = Mix(t.dim, t.bg, 0.15f);
-  ImGui::SetWindowFontScale(15.f / 17.f);
+  ImGui::SetWindowFontScale(15.f / 14.f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
   ImGui::TextUnformatted(Tr("apps", lang));
   ImGui::PopStyleColor();
-  ImGui::SetWindowFontScale(11.f / 17.f);
+  ImGui::SetWindowFontScale(11.f / 14.f);
   {
     bool sa = showAll;
     const char* lab = Tr("show_all", lang);
@@ -874,7 +877,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     const ColDef& d = defs[colAt(i)];
     ImGui::TableSetupColumn(Tr(d.key, lang), d.flags, d.w);
   }
-  ImGui::SetWindowFontScale(11.f / 17.f);
+  ImGui::SetWindowFontScale(11.f / 14.f);
   ImGui::PushStyleColor(ImGuiCol_Text, meta);
   ImGui::TableHeadersRow();
   ImGui::PopStyleColor();
@@ -901,7 +904,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       switch (colAt(i)) {
         case 0: {
           ImGui::AlignTextToFramePadding();
-          ImGui::SetWindowFontScale(13.5f / 17.f);
+          ImGui::SetWindowFontScale(13.5f / 14.f);
           // A long executable name is clipped inside its cell instead of
           // running under the throughput numbers next to it.
           const ImVec2 cellP = ImGui::GetCursorScreenPos();
@@ -933,7 +936,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           }
           if (tag) {
             ImGui::SameLine(0, 8 * scale_);
-            ImGui::SetWindowFontScale(10.f / 17.f);
+            ImGui::SetWindowFontScale(10.f / 14.f);
             ImVec2 ts = ImGui::CalcTextSize(tag);
             ImVec2 p = ImGui::GetCursorScreenPos();
             const float padx = 8 * scale_, pady = 2 * scale_;
