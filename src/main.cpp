@@ -23,6 +23,7 @@
 #include "core/priority_selftest.h"
 #include "core/quota_selftest.h"
 #include "core/connlimit_selftest.h"
+#include "core/stats_selftest.h"
 #include "core/linebw.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
@@ -400,6 +401,62 @@ static int SelfTestConn() {
   return RunConnTests(f);
 }
 
+static int SelfTestStats() {
+  std::ofstream f(DataDir() / L"stats-selftest.txt", std::ios::trunc);
+  return RunStatsTests(f);
+}
+
+// Export what the app has recorded: the daily history as one CSV, and every
+// connection decision as another, into the folder the user picks.
+static int ExportStats(const std::wstring& dir) {
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  stats::History h;
+  {
+    std::ifstream f(DataDir() / L"stats.txt");
+    if (f) {
+      std::string t((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      h.load(t);
+    }
+  }
+  {
+    std::ofstream out(std::filesystem::path(dir) / L"flowlock-history.csv", std::ios::trunc);
+    if (!out) return 2;
+    out << h.csv();
+  }
+  {
+    std::ofstream out(std::filesystem::path(dir) / L"flowlock-connections.csv", std::ios::trunc);
+    if (!out) return 2;
+    out << "time,app,remote,remote_port,protocol,verdict,rule\n";
+    std::vector<std::filesystem::path> logs;
+    for (auto& e : std::filesystem::directory_iterator(DataDir(), ec)) {
+      std::wstring n = e.path().filename().wstring();
+      if (n.rfind(L"conn-log-", 0) == 0 && e.path().extension() == L".txt") logs.push_back(e.path());
+    }
+    std::sort(logs.begin(), logs.end());
+    for (auto& p : logs) {
+      std::ifstream in(p);
+      std::string line;
+      while (std::getline(in, line)) {
+        stats::Entry en;
+        if (!stats::ParseEntry(line, &en)) continue;
+        SYSTEMTIME st;
+        time_t tt = (time_t)en.ts;
+        struct tm tmv {};
+        localtime_s(&tmv, &tt);
+        char when[32];
+        snprintf(when, sizeof(when), "%04d-%02d-%02d %02d:%02d:%02d", tmv.tm_year + 1900, tmv.tm_mon + 1,
+                 tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+        out << when << "," << en.app << "," << en.remote << "," << en.remotePort << ","
+            << (en.proto == 6 ? "tcp" : en.proto == 17 ? "udp" : "other") << ","
+            << stats::VerdictName(en.verdict) << "," << en.rule << "\n";
+      }
+    }
+    (void)st;
+  }
+  return 0;
+}
+
 static int SelfTestQuota() {
   std::ofstream f(DataDir() / L"quota-selftest.txt", std::ios::trunc);
   return RunQuotaTests(f);
@@ -774,6 +831,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--tunnelmask-selftest") != std::wstring::npos) return SelfTestTunnelMask();
     if (c0.find(L"--conn-selftest") != std::wstring::npos) return SelfTestConn();
     if (c0.find(L"--quota-selftest") != std::wstring::npos) return SelfTestQuota();
+    if (c0.find(L"--stats-selftest") != std::wstring::npos) return SelfTestStats();
+    {
+      size_t ep = c0.find(L"--export-stats=");
+      if (ep != std::wstring::npos) return ExportStats(c0.substr(ep + 15));
+    }
     if (c0.find(L"--prio-selftest") != std::wstring::npos) return SelfTestPriority();
     if (c0.find(L"--linemeasure-test") != std::wstring::npos) return SelfTestLineMeasure();
     if (c0.find(L"--ping-selftest") != std::wstring::npos) return SelfTestPingGuard();
