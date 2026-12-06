@@ -1064,13 +1064,31 @@ jobs:
             Get-Content $probeOut -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST service probe $_" }
             Write-Host "TEST service probe-exit=$($pr.ExitCode)"
             if ($pr.ExitCode -ne 0) { throw "the service did not answer the window" }
+            # While it runs, traffic must still flow: a service that enforces by
+            # cutting the line is the failure this whole stage exists to avoid.
+            $during = $false
+            for ($k = 0; $k -lt 3 -and -not $during; $k++) {
+              try { $r = Invoke-WebRequest "https://www.cloudflare.com/cdn-cgi/trace" -TimeoutSec 15 -UseBasicParsing; $during = $r.StatusCode -eq 200 } catch { Start-Sleep -Seconds 2 }
+            }
+            Write-Host "TEST service https-while-running=$during"
+            if (-not $during) { throw "the machine could not reach the internet while the service was running" }
             Stop-Service FlowLockSvc
             Start-Sleep -Seconds 3
             $s.Refresh()
             Write-Host "TEST service state-after-stop=$($s.Status)"
-            $online = Test-Connection 1.1.1.1 -Count 3 -Quiet
-            Write-Host "TEST service internet-after-stop=$online"
+            # ICMP is blocked on these runners (the doctor step shows 8 of 8 lost
+            # even to the gateway), so it cannot answer this question. Ask over
+            # HTTPS and TCP instead, and give the stack a few seconds to settle.
+            $online = $false
+            for ($k = 0; $k -lt 5 -and -not $online; $k++) {
+              try { $r = Invoke-WebRequest "https://www.cloudflare.com/cdn-cgi/trace" -TimeoutSec 15 -UseBasicParsing; $online = $r.StatusCode -eq 200 } catch { Start-Sleep -Seconds 2 }
+            }
+            $tcp = $false
+            try { $tcp = (Test-NetConnection 1.1.1.1 -Port 443 -InformationLevel Quiet -WarningAction SilentlyContinue) } catch { $tcp = $false }
+            $icmp = Test-Connection 1.1.1.1 -Count 2 -Quiet
+            Write-Host "TEST service https-after-stop=$online tcp443-after-stop=$tcp icmp-after-stop=$icmp (icmp is blocked here either way)"
             if (-not $online) { throw "the machine lost internet when the service stopped" }
+            if (-not $tcp) { throw "TCP to 1.1.1.1:443 failed after the service stopped" }
           } finally {
             $u = Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait
             Write-Host "TEST service uninstall-exit=$($u.ExitCode)"
