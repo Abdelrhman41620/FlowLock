@@ -427,7 +427,7 @@ static int ExportStats(const std::wstring& dir) {
   {
     std::ofstream out(std::filesystem::path(dir) / L"flowlock-connections.csv", std::ios::trunc);
     if (!out) return 2;
-    out << "time,app,remote,remote_port,protocol,verdict,rule\n";
+    out << "\xEF\xBB\xBF" << "time,app,remote,remote_port,protocol,verdict,rule\n";
     std::vector<std::filesystem::path> logs;
     for (auto& e : std::filesystem::directory_iterator(DataDir(), ec)) {
       std::wstring n = e.path().filename().wstring();
@@ -447,9 +447,9 @@ static int ExportStats(const std::wstring& dir) {
         char when[32];
         snprintf(when, sizeof(when), "%04d-%02d-%02d %02d:%02d:%02d", tmv.tm_year + 1900, tmv.tm_mon + 1,
                  tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
-        out << when << "," << en.app << "," << en.remote << "," << en.remotePort << ","
-            << (en.proto == 6 ? "tcp" : en.proto == 17 ? "udp" : "other") << ","
-            << stats::VerdictName(en.verdict) << "," << en.rule << "\n";
+        out << when << "," << stats::CsvCell(en.app) << "," << stats::CsvCell(en.remote) << ","
+            << en.remotePort << "," << (en.proto == 6 ? "tcp" : en.proto == 17 ? "udp" : "other") << ","
+            << stats::VerdictName(en.verdict) << "," << stats::CsvCell(en.rule) << "\n";
       }
     }
     (void)st;

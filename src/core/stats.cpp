@@ -107,12 +107,36 @@ void History::load(const std::string& text) {
   }
 }
 
+std::string CsvCell(const std::string& v) {
+  // A cell that starts with one of these is a formula to Excel and Sheets, and
+  // an app name can start with any of them. A leading apostrophe makes it text.
+  bool risky = !v.empty() && (v[0] == '=' || v[0] == '+' || v[0] == '-' || v[0] == '@' || v[0] == '\t' ||
+                              v[0] == '\r');
+  bool quote = v.find(',') != std::string::npos || v.find('"') != std::string::npos ||
+               v.find('\n') != std::string::npos;
+  std::string out = risky ? "'" + v : v;
+  if (quote) {
+    std::string q = "\"";
+    for (char ch : out) {
+      if (ch == '"') q += "\"\"";
+      else q += ch;
+    }
+    q += "\"";
+    return q;
+  }
+  return out;
+}
+
 std::string History::csv() const {
   std::ostringstream o;
+  // The byte order mark: without it Excel on an Arabic Windows reads the file
+  // in the local code page and shows app names as garbage.
+  o << "\xEF\xBB\xBF";
   o << "app,day,date,down_bytes,up_bytes\n";
   for (auto& kv : h_)
     for (auto& d : kv.second)
-      o << kv.first << ',' << d.first << ',' << DayText(d.first) << ',' << d.second.down << ',' << d.second.up << '\n';
+      o << CsvCell(kv.first) << ',' << d.first << ',' << DayText(d.first) << ',' << d.second.down << ','
+        << d.second.up << '\n';
   return o.str();
 }
 

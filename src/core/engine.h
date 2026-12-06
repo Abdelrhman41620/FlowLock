@@ -236,8 +236,12 @@ class Engine {
   std::mutex statsMu_;
   std::string connLogBuf_;
   std::unordered_map<uint64_t, std::string> loggedFlows_;  // flow key -> "verdict|rule"
-  std::unordered_map<uint64_t, uint32_t> flowRemote_;      // flow key -> remote address (host order)
-  std::mutex flowRemoteMu_;
+  // Where each connection goes, recorded from the packet path with no lock:
+  // a fixed table of (key, address) slots written and read with atomics. A
+  // collision just loses a log line's address, never a packet or a decision.
+  static constexpr size_t kRemoteSlots = 4096;
+  std::unique_ptr<std::atomic<uint64_t>[]> remoteKeys_{new std::atomic<uint64_t>[kRemoteSlots]};
+  std::unique_ptr<std::atomic<uint32_t>[]> remoteAddrs_{new std::atomic<uint32_t>[kRemoteSlots]};
   std::chrono::steady_clock::time_point lastStatsFlush_{};
   int64_t lastStatsDay_ = 0;
   void updateStats(const std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>>& deltas);

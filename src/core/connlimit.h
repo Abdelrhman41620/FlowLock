@@ -57,14 +57,21 @@ std::string ToText(uint32_t v);
 // so a specific rule placed above a general one wins.
 const Rule* Match(const std::vector<Rule>& rules, const std::string& app, const Key& k);
 
-// Token buckets, one per connection and direction. A connection that is over
-// its limit has its packets dropped, which is what makes TCP back off; nothing
-// is held, because a held packet is latency the user feels.
+// The position of that rule, or -1. The position is the identity of the rule's
+// budget: every connection the rule catches draws from the same one.
+int MatchIndex(const std::vector<Rule>& rules, const std::string& app, const Key& k);
+
+// Token buckets, one per rule and direction, shared by every connection that
+// rule catches. Not one per connection: a browser or Steam opens dozens of
+// connections for one download, and a per-connection bucket would multiply the
+// limit by the connection count. A connection that is over the rule's limit has
+// its packets dropped, which is what makes TCP back off; nothing is held,
+// because a held packet is latency the user feels.
 class Buckets {
  public:
-  // True when this packet must be dropped.
-  bool over(const Key& k, uint64_t rateBps, unsigned len, bool outbound, double nowSec);
-  void forget(const Key& k);
+  // True when this packet must be dropped. `id` is the rule's position.
+  bool over(uint32_t id, uint64_t rateBps, unsigned len, bool outbound, double nowSec);
+  void forget(uint32_t id);
   size_t size() const { return b_.size(); }
   // Drop buckets that have been idle for a while, so a long session does not
   // grow one entry per connection forever.
@@ -75,7 +82,7 @@ class Buckets {
     double tokens[2] = {0, 0};  // 0 down, 1 up
     double last = 0;
   };
-  std::map<Key, B> b_;
+  std::map<uint32_t, B> b_;
 };
 
 }  // namespace connlimit

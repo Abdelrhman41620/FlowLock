@@ -43,24 +43,28 @@ inline int RunConnTests(std::ostream& f) {
   double t = 0;
   int passed = 0;
   for (int i = 0; i < 200; i++) {
-    if (!b.over(k, 100 * 1024, 1024, false, t)) passed++;
+    if (!b.over(0, 100 * 1024, 1024, false, t)) passed++;
     t += 0.001;  // 200 KB offered in 0.2 s at 100 KB/s
   }
   check("rate-about-right", passed >= 15 && passed <= 25, "passed=" + std::to_string(passed));
-  connlimit::Key k3 = k;
-  k3.remotePort = 80;
-  int p2 = 0;
-  double t2 = 0;
-  for (int i = 0; i < 200; i++) {
-    if (!b.over(k3, 100 * 1024, 1024, false, t2)) p2++;
-    t2 += 0.001;
+  // The point of one budget per rule: twenty connections of the same rule
+  // together must not get twenty times the rate.
+  connlimit::Buckets shared;
+  double ts = 0;
+  int sharedPassed = 0;
+  for (int round = 0; round < 200; round++) {
+    for (int c = 0; c < 20; c++) {
+      if (!shared.over(7, 100 * 1024, 1024, false, ts)) sharedPassed++;
+    }
+    ts += 0.001;
   }
-  check("per-connection-independent", p2 >= 15 && p2 <= 25, "passed=" + std::to_string(p2));
+  check("one-budget-per-rule", shared.size() == 1 && sharedPassed >= 15 && sharedPassed <= 40,
+        "20 connections together passed=" + std::to_string(sharedPassed));
   connlimit::Buckets b2;
   double t3 = 0;
   int p3 = 0;
   for (int i = 0; i < 200; i++) {
-    if (!b2.over(k, 0, 1024, false, t3)) p3++;
+    if (!b2.over(0, 0, 1024, false, t3)) p3++;
     t3 += 0.01;
   }
   check("no-rate-no-limit", p3 == 200, "rate 0 passes everything");
