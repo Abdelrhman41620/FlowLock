@@ -79,6 +79,15 @@ bool Configure(const std::string& server) {
   return code == 0;
 }
 
+// Drops the connection entry entirely, so nothing is left behind in Windows'
+// VPN list after a failure.
+void Remove() {
+  const std::wstring ps = L"powershell.exe -NoProfile -NonInteractive -Command \"" +
+                          std::wstring(L"Remove-VpnConnection -Name '") + std::wstring(kEntry) +
+                          L"' -Force -ErrorAction SilentlyContinue\"";
+  Run(ps, 30000);
+}
+
 }  // namespace
 
 const wchar_t* EntryName() { return kEntry; }
@@ -88,6 +97,9 @@ std::string LastDetail() { return g_detail; }
 bool Up(const vpngate::Relay& relay, std::string& errKey) {
   errKey.clear();
   if (!Configure(relay.ip)) {
+    // A half-created entry would sit in his VPN list forever, so a failed setup
+    // removes it again before returning.
+    Remove();
     errKey = "vpn_e_install";
     return false;
   }
@@ -96,6 +108,8 @@ bool Up(const vpngate::Relay& relay, std::string& errKey) {
   if (code != 0) {
     // 691 is a rejected credential, 868 an unreachable server, 720 no PPP.
     errKey = (code == 691) ? "vpn_e_auth" : "vpn_e_tunnel";
+    Down();
+    Remove();
     return false;
   }
   return Alive();
