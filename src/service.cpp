@@ -410,7 +410,7 @@ HANDLE CreateServerPipe() {
 
 // Wait for an overlapped operation to finish, but give up the wait every so
 // often so a stop request is never stuck behind a client that went quiet.
-bool WaitOverlapped(HANDLE pipe, OVERLAPPED& ov, DWORD& got, bool& stopped) {
+bool WaitOverlapped(HANDLE pipe, OVERLAPPED& ov, DWORD& got, bool& stopped, ULONGLONG deadline = 0) {
   stopped = false;
   for (;;) {
     DWORD w = WaitForSingleObject(ov.hEvent, 200);
@@ -421,6 +421,14 @@ bool WaitOverlapped(HANDLE pipe, OVERLAPPED& ov, DWORD& got, bool& stopped) {
       stopped = true;
       return false;
     }
+    // A deadline of 0 means wait as long as the service runs (the accept loop
+    // is allowed to sit for hours). Inside a client connection it is set: one
+    // local process must not be able to own the only client slot by connecting
+    // and then going quiet, or by never reading the reply.
+    if (deadline && GetTickCount64() >= deadline) {
+      CancelIo(pipe);
+      return false;
+    }
   }
   return GetOverlappedResult(pipe, &ov, &got, FALSE) != 0;
 }
@@ -429,6 +437,11 @@ void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
   ipc::Parser parser;
   const bool admin = ClientIsAdmin(pipe);
   const bool ownSession = ClientInActiveSession(pipe);
+  // There is exactly one client slot. A local process that connects and then
+  // sends nothing (or stops reading) would hold it for the life of the service,
+  // and the window would look like the service had gone. The connection is
+  // dropped after this long, and the slot goes back to the accept loop.
+  const ULONGLONG deadline = GetTickCount64() + 30000;
   char buf[16384];
   for (;;) {
     OVERLAPPED ov{};
@@ -441,7 +454,7 @@ void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
     if (started) {
       okRead = GetOverlappedResult(pipe, &ov, &got, TRUE) != 0;
     } else if (GetLastError() == ERROR_IO_PENDING) {
-      okRead = WaitOverlapped(pipe, ov, got, stopped);
+      okRead = WaitOverlapped(pipe, ov, got, stopped, deadline);
     }
     CloseHandle(ov.hEvent);
     if (stopped || !okRead || got == 0) return;
@@ -469,7 +482,7 @@ void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
         okWrite = GetOverlappedResult(pipe, &wov, &written, TRUE) != 0;
       } else if (GetLastError() == ERROR_IO_PENDING) {
         bool stopped = false;
-        okWrite = WaitOverlapped(pipe, wov, written, stopped);
+        okWrite = WaitOverlapped(pipe, wov, written, stopped, deadline);
         if (stopped) okWrite = false;
       }
       CloseHandle(wov.hEvent);
