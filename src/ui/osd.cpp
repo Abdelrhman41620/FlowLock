@@ -340,8 +340,8 @@ void OsdShutdown() {
 }
 
 void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
-  bool on;
-  int theme;
+  bool forced, inGame;
+  int layout, corner, mask, othm, theme;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     forced = cfg.osd;
