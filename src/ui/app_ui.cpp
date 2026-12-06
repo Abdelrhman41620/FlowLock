@@ -935,16 +935,18 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
         case 0: {
           ImGui::AlignTextToFramePadding();
           ImGui::SetWindowFontScale(13.5f / 14.f);
-          // A long executable name is clipped inside its cell instead of
-          // running under the throughput numbers next to it.
-          const ImVec2 cellP = ImGui::GetCursorScreenPos();
+          // A long executable name is shortened with an ellipsis inside its
+          // cell rather than running under the numbers beside it.
           const float cellW = ImGui::GetContentRegionAvail().x;
-          ImGui::PushClipRect(cellP, ImVec2(cellP.x + cellW, cellP.y + ImGui::GetTextLineHeight() + 2),
-                              true);
+          std::string shown = r.name;
+          if (ImGui::CalcTextSize(shown.c_str()).x > cellW) {
+            while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > cellW)
+              shown.pop_back();
+            shown += "...";
+          }
           ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : Mix(t.text, t.dim, 0.15f));
-          ImGui::TextUnformatted(r.name.c_str());
+          ImGui::TextUnformatted(shown.c_str());
           ImGui::PopStyleColor();
-          ImGui::PopClipRect();
           // One tag at most, in the mock's sand: what the row is doing, where
           // the mock puts it.
           const char* tag = nullptr;
