@@ -296,6 +296,56 @@ jobs:
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-selftest" -PassThru -Wait
           Write-Host "TEST vpn-selftest exit=$($p.ExitCode) (0 = no-config and bad-config refused, good config accepted, nothing connected)"
           Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST vpn $_" }
+      - name: VPNGate reachability probe (decides the transport)
+        shell: pwsh
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Continue'
+          try {
+            $raw = (Invoke-WebRequest -UseBasicParsing -Uri 'https://www.vpngate.net/api/iphone/' -TimeoutSec 40).Content
+          } catch { Write-Host "PROBE fetch-failed $($_.Exception.Message)"; exit 0 }
+          $lines = $raw -split "`n" | Where-Object { $_ -and -not $_.StartsWith('#') -and -not $_.StartsWith('*') }
+          Write-Host "PROBE rows=$($lines.Count)"
+          $l2tpTries = 0
+          foreach ($l in $lines) {
+            if ($l2tpTries -ge 3) { break }
+            $f = $l.Split(',')
+            if ($f.Count -lt 15) { continue }
+            $ip = $f[1]
+            Write-Host "PROBE l2tp try $ip"
+            Add-VpnConnection -Name 'FlowLockProbe' -ServerAddress $ip -TunnelType L2tp -L2tpPsk 'vpn' -AuthenticationMethod Pap -EncryptionLevel Optional -Force -ErrorAction SilentlyContinue | Out-Null
+            $r = Start-Process -FilePath rasdial.exe -ArgumentList 'FlowLockProbe','vpn','vpn' -PassThru -Wait -NoNewWindow
+            Write-Host "PROBE l2tp rasdial exit=$($r.ExitCode) server=$ip"
+            if ($r.ExitCode -eq 0) {
+              $pub = try { (Invoke-WebRequest -UseBasicParsing -Uri 'https://api.ipify.org' -TimeoutSec 20).Content } catch { 'err' }
+              Write-Host "PROBE l2tp connected server=$ip public-ip=$pub"
+              Start-Process rasdial.exe -ArgumentList 'FlowLockProbe','/disconnect' -Wait -NoNewWindow
+              break
+            }
+            Remove-VpnConnection -Name 'FlowLockProbe' -Force -ErrorAction SilentlyContinue
+            $l2tpTries++
+          }
+          $sstpTries = 0
+          foreach ($l in $lines) {
+            if ($sstpTries -ge 2) { break }
+            $f = $l.Split(',')
+            if ($f.Count -lt 15) { continue }
+            $ip = $f[1]
+            Write-Host "PROBE sstp try $ip"
+            Add-VpnConnection -Name 'FlowLockProbe2' -ServerAddress $ip -TunnelType Sstp -AuthenticationMethod Pap -Force -ErrorAction SilentlyContinue | Out-Null
+            $r = Start-Process -FilePath rasdial.exe -ArgumentList 'FlowLockProbe2','vpn','vpn' -PassThru -Wait -NoNewWindow
+            Write-Host "PROBE sstp rasdial exit=$($r.ExitCode) server=$ip"
+            if ($r.ExitCode -eq 0) {
+              $pub = try { (Invoke-WebRequest -UseBasicParsing -Uri 'https://api.ipify.org' -TimeoutSec 20).Content } catch { 'err' }
+              Write-Host "PROBE sstp connected server=$ip public-ip=$pub"
+              Start-Process rasdial.exe -ArgumentList 'FlowLockProbe2','/disconnect' -Wait -NoNewWindow
+              break
+            }
+            Remove-VpnConnection -Name 'FlowLockProbe2' -Force -ErrorAction SilentlyContinue
+            $sstpTries++
+          }
+          Write-Host "PROBE done"
       - name: Wizard tour (screenshot the setup pages)
         shell: pwsh
         timeout-minutes: 4
