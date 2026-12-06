@@ -18,6 +18,7 @@ inline int RunConnTests(std::ostream& f) {
   connlimit::Rule specific;
   specific.app = "chrome.exe";
   specific.remoteV4 = connlimit::ParseV4("1.1.1.1");
+  specific.prefixBits = 32;
   specific.remotePort = 443;
   specific.proto = 6;
   specific.downBps = 100 * 1024;
@@ -65,5 +66,37 @@ inline int RunConnTests(std::ostream& f) {
   check("no-rate-no-limit", p3 == 200, "rate 0 passes everything");
   b.prune(1000, 60);
   check("prune", b.size() == 0, "idle buckets removed");
+
+  // Filters: address ranges and ports, without naming an app.
+  {
+    uint32_t a = 0;
+    uint8_t bits = 0;
+    check("cidr-parse", connlimit::ParseCidr("192.168.0.0/16", a, bits) && a == connlimit::ParseV4("192.168.0.0") && bits == 16, "192.168.0.0/16");
+    check("cidr-plain", connlimit::ParseCidr("1.1.1.1", a, bits) && bits == 32, "no prefix means one address");
+    check("cidr-bad", !connlimit::ParseCidr("1.1.1.1/33", a, bits) && !connlimit::ParseCidr("nope/8", a, bits), "rejects");
+    connlimit::Rule lan;
+    lan.remoteV4 = connlimit::ParseV4("192.168.0.0");
+    lan.prefixBits = 16;
+    lan.block = true;
+    check("range-matches-inside", connlimit::InRange(lan, connlimit::ParseV4("192.168.5.9")), "192.168.5.9 inside /16");
+    check("range-excludes-outside", !connlimit::InRange(lan, connlimit::ParseV4("192.169.5.9")), "192.169.5.9 outside");
+    connlimit::Rule exact;
+    exact.remoteV4 = connlimit::ParseV4("1.1.1.1");
+    exact.prefixBits = 32;
+    check("exact-not-neighbour", connlimit::InRange(exact, connlimit::ParseV4("1.1.1.1")) && !connlimit::InRange(exact, connlimit::ParseV4("1.1.1.2")), "/32");
+    connlimit::Rule any;
+    check("no-address-matches-all", connlimit::InRange(any, connlimit::ParseV4("8.8.8.8")), "any");
+    connlimit::Rule byLocal;
+    byLocal.localPort = 6881;
+    byLocal.block = true;
+    std::vector<connlimit::Rule> f{byLocal};
+    connlimit::Key kk;
+    kk.localPort = 6881;
+    kk.remote = connlimit::ParseV4("8.8.8.8");
+    kk.remotePort = 443;
+    check("local-port-filter", connlimit::Match(f, "any.exe", kk) == &f[0], "local port 6881");
+    kk.localPort = 6882;
+    check("local-port-filter-miss", connlimit::Match(f, "any.exe", kk) == nullptr, "6882");
+  }
   return fails ? 1 : 0;
 }

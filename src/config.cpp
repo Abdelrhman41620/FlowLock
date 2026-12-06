@@ -82,7 +82,14 @@ void Config::load() {
       for (auto& c : j["connRules"]) {
         connlimit::Rule r;
         r.app = Lower(c.value("app", std::string()));
-        r.remoteV4 = connlimit::ParseV4(c.value("remote", std::string()));
+        {
+          uint32_t a = 0;
+          uint8_t bits = 0;
+          if (connlimit::ParseCidr(c.value("remote", std::string()), a, bits)) {
+            r.remoteV4 = a;
+            r.prefixBits = bits;
+          }
+        }
         r.remotePort = (uint16_t)std::clamp(c.value("port", 0), 0, 65535);
         r.proto = (uint8_t)std::clamp(c.value("proto", 0), 0, 17);
         r.downBps = (uint64_t)std::max(0, c.value("downKB", 0)) * 1024ull;
@@ -155,7 +162,9 @@ void Config::save() {
     {
       json ca = json::array();
       for (auto& r : connRules)
-        ca.push_back({{"app", r.app}, {"remote", connlimit::ToText(r.remoteV4)}, {"port", r.remotePort},
+        ca.push_back({{"app", r.app},
+                      {"remote", r.prefixBits == 0 ? std::string() : connlimit::ToText(r.remoteV4) + "/" + std::to_string((int)r.prefixBits)},
+                      {"port", r.remotePort}, {"localPort", r.localPort},
                       {"proto", r.proto}, {"downKB", (int)(r.downBps / 1024ull)}, {"upKB", (int)(r.upBps / 1024ull)},
                       {"block", r.block}, {"enabled", r.enabled}});
       j["connRules"] = ca;
