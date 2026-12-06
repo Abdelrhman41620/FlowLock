@@ -1340,7 +1340,7 @@ void UiRuntime::drawVpn() {
     std::string host = vpn::RelayHost();
     if (host.empty() && st_->vpnDemo > 0) {
       vpngate::Relay demoRelay;
-      if (relays::PickRelay(selCode, demoRelay)) host = demoRelay.host;
+      if (relays::PickRelay(selCode, demoRelay)) host = demoRelay.ip;
     }
     if (!host.empty()) {
       ImGui::Dummy(ImVec2(0, 6));

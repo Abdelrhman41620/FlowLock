@@ -26,9 +26,10 @@ void Stop();
 State GetState();
 // i18n key explaining a failure ("" when there is none).
 const char* ErrorKey();
-// The published relay the live tunnel goes through, as the list names it.
-// Empty unless a tunnel is up. The tab shows it so "Connected" names a server
-// rather than only a country.
+// The address of the relay the live tunnel goes through: the published IP,
+// which is what the dial used. The published host label is a bare name
+// ("public-vpn-136") and means nothing to him on its own, so it is not shown.
+// Empty unless a tunnel is up.
 std::string RelayHost();
 // Stops the watchdog and joins the workers. Used before a test process exits.
 void Shutdown();

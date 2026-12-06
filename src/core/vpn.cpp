@@ -83,7 +83,7 @@ void ConnectWorker(std::string code) {
     if (g_cancel) break;
     if (tunnel::Up(r, errKey)) {
       up = true;
-      usedHost = r.host;
+      usedHost = r.ip;
       break;
     }
   }
