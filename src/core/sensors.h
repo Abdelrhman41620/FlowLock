@@ -6,7 +6,7 @@
 // Read-only machine figures for the in-game overlay. Nothing here touches the
 // game: no process injection, no Present hook, no kernel driver. Every value is
 // something Windows reports to any ordinary program, which is the whole point -
-// documented Windows telemetry only. Vanguard compatibility is unverified until tested.
+// documented Windows telemetry only. Whether Vanguard accepts it is untested.
 namespace sensors {
 
 struct Snapshot {

@@ -9,7 +9,7 @@
 // The Game mode badge. One small pane of glass at the top of the screen: the
 // FlowLock mark, what it is doing, and the game it is doing it for. It is a
 // layered, never-activating, always-on-top window with no injection into the
-// game and no hooks, and no hooks. Compatibility with anti-cheat is unverified until tested on a real session.
+// game and no hooks, and no hooks. Behaviour under anti-cheat is untested on a real session.
 namespace {
 HWND g_w = nullptr;
 Engine* g_eng = nullptr;

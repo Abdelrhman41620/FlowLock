@@ -18,7 +18,7 @@ using std::max;
 // never-activating window that sits above the game - the same shape of window
 // the Windows volume bar uses. Nothing is injected into the game, nothing hooks
 // its Present, and no kernel driver is loaded to read a sensor, which is what
-// is the design intent. Compatibility with any anti-cheat is unverified until tested on a real session.
+// is the design intent. Behaviour under any anti-cheat is untested on a real session.
 namespace {
 HWND g_osd = nullptr;
 HFONT g_hero = nullptr, g_val = nullptr, g_lab = nullptr, g_name = nullptr;
