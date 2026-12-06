@@ -408,14 +408,14 @@ void RowSep(float scale) {
 }
 
 void CardEnd() {
-  {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 p = ImGui::GetWindowPos();
-    const ImVec2 sz = ImGui::GetWindowSize();
-    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y),
-                ImGui::ColorConvertFloat4ToU32(g_cardEdge), g_cardRad, 0, 1.0f);
-  }
+  // Stroked into the parent's draw list, after the child closes: a 1px line
+  // drawn inside the child sits half outside its clip rect and comes back as a
+  // faint half-pixel, which is the same invisible seam in the end.
+  const ImVec2 p = ImGui::GetWindowPos();
+  const ImVec2 sz = ImGui::GetWindowSize();
   ImGui::EndChild();
+  ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y),
+                                     ImGui::ColorConvertFloat4ToU32(g_cardEdge), g_cardRad, 0, 1.0f);
   ImGui::PopStyleVar(3);
   ImGui::PopStyleColor(2);
 }
