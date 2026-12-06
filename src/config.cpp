@@ -42,6 +42,10 @@ void Config::load() {
     osd = j.value("osd", osd);
     autoGameMode = j.value("autoGameMode", autoGameMode);
     osdInGame = j.value("osdInGame", osdInGame);
+    osdLayout = j.value("osdLayout", osdLayout);
+    osdCorner = j.value("osdCorner", osdCorner);
+    osdMask = j.value("osdMask", osdMask);
+    osdTheme = j.value("osdTheme", osdTheme);
     showAll = j.value("showAll", showAll);
     autostart = j.value("autostart", autostart);
     noDriver = j.value("noDriver", noDriver);
@@ -85,6 +89,10 @@ void Config::save() {
     j["osd"] = osd;
     j["autoGameMode"] = autoGameMode;
     j["osdInGame"] = osdInGame;
+    j["osdLayout"] = osdLayout;
+    j["osdCorner"] = osdCorner;
+    j["osdMask"] = osdMask;
+    j["osdTheme"] = osdTheme;
     j["showAll"] = showAll;
     j["autostart"] = autostart;
     j["noDriver"] = noDriver;

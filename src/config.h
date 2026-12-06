@@ -27,6 +27,10 @@ struct Config {
   int theme = 7;                           // see theme.h (7 = Stealth Glass, the default look)
   int lang = 0;                            // 0 = English, 1 = Arabic
   bool gameMode = true;                    // game mode feature: show the button when a game runs
+  int osdLayout = 0;                        // 0 row, 1 stack, 2 grid
+  int osdCorner = 0;                        // 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
+  int osdMask = 31;                         // bits: 1 fps, 2 temp, 4 ram, 8 ping, 16 net, 32 cpu
+  int osdTheme = 0;                         // colour set
   bool osdInGame = true;                    // show the readout over a detected game
   bool autoGameMode = true;                 // turn game mode on by itself when a game owns the screen
   bool strictCut = true;                   // game mode: true = cut everything else, false = slow it down

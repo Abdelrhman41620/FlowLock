@@ -24,6 +24,8 @@ HWND g_osd = nullptr;
 HFONT g_hero = nullptr, g_val = nullptr, g_lab = nullptr, g_name = nullptr;
 int g_dpi = 96;
 int g_theme = 0;
+double g_netDown = 0;
+int g_osdTheme = 0;
 std::wstring g_pingText = L"--";
 double g_pingMs = -1;
 bool g_timingStarted = false;
@@ -47,41 +49,168 @@ std::wstring Num(double v, const wchar_t* unit, int dec = 0) {
   return b;
 }
 
-bool HasTemp() { return g_snap.cpuTempC > 0; }
-int BarW() { return S(440); }
-int BarH() { return S(34); }
-
 ULONG_PTR g_gdipTok = 0;
 
 using namespace Gdiplus;
 
-// Text with no panel behind it: a soft dark halo drawn first, then the figure.
-// The halo is what keeps white digits readable on a bright map and on a dark one.
-float Txt(Graphics& g, const FontFamily& ff, float px, int style, const std::wstring& t, float x, float y,
-          Color col) {
-  Font f(&ff, px, style, UnitPixel);
+struct Reading {
+  const wchar_t* cap;
+  std::wstring val;
+  const wchar_t* unit;
+  Color col;
+};
+
+const FontFamily& Family() {
+  static FontFamily* f = nullptr;
+  if (!f) {
+    const wchar_t* names[] = {L"Cascadia Mono", L"JetBrains Mono", L"Consolas"};
+    for (const wchar_t* n : names) {
+      FontFamily* c = new FontFamily(n);
+      if (c->IsAvailable()) { f = c; break; }
+      delete c;
+    }
+    if (!f) f = new FontFamily(L"Courier New");
+  }
+  return *f;
+}
+
+float Measure(Graphics& g, float px, int style, const std::wstring& t) {
+  Font f(&Family(), px, style, UnitPixel);
   StringFormat sf(StringFormat::GenericTypographic());
   sf.SetFormatFlags(sf.GetFormatFlags() | StringFormatFlagsMeasureTrailingSpaces | StringFormatFlagsNoWrap);
   RectF box;
   g.MeasureString(t.c_str(), -1, &f, PointF(0, 0), &sf, &box);
-  const float h = box.Height;
-  y = y - h / 2;
+  return box.Width;
+}
+
+// Text with no panel behind it: a hard dark halo and a short drop shadow, drawn
+// first, then the figure. That is what keeps the digits readable on a white sky
+// and on a dark corridor. y is the vertical centre of the line.
+float Txt(Graphics& g, float px, int style, const std::wstring& t, float x, float y, Color col) {
+  Font f(&Family(), px, style, UnitPixel);
+  StringFormat sf(StringFormat::GenericTypographic());
+  sf.SetFormatFlags(sf.GetFormatFlags() | StringFormatFlagsMeasureTrailingSpaces | StringFormatFlagsNoWrap);
+  RectF box;
+  g.MeasureString(t.c_str(), -1, &f, PointF(0, 0), &sf, &box);
+  y -= box.Height / 2;
   const float d = (float)S(1);
-  SolidBrush halo(Color(120, 0, 0, 0));
+  SolidBrush halo(Color(190, 0, 0, 0));
   const float off[8][2] = {{-d, 0}, {d, 0}, {0, -d}, {0, d}, {-d, -d}, {d, d}, {-d, d}, {d, -d}};
   for (auto& o : off) g.DrawString(t.c_str(), -1, &f, PointF(x + o[0], y + o[1]), &sf, &halo);
-  SolidBrush shadow(Color(150, 0, 0, 0));
+  SolidBrush shadow(Color(200, 0, 0, 0));
   g.DrawString(t.c_str(), -1, &f, PointF(x + d, y + d * 1.5f), &sf, &shadow);
   SolidBrush br(col);
   g.DrawString(t.c_str(), -1, &f, PointF(x, y), &sf, &br);
   return x + box.Width;
 }
 
+std::wstring Rate(double bps, std::wstring& unit) {
+  wchar_t b[24];
+  const double kb = bps / 1024.0;
+  if (kb < 1000) { swprintf(b, 24, L"%.0f", kb < 0 ? 0 : kb); unit = L"KB/s"; }
+  else { swprintf(b, 24, L"%.1f", kb / 1024.0); unit = L"MB/s"; }
+  return b;
+}
+
+// Colour themes: one soft tone per readout. Ping and temperature still shift to
+// amber and red when they are bad, whatever the theme.
+const unsigned kPal[4][5] = {
+    // FPS, TEMP, RAM, PING, NET
+    {0xF8FAFC, 0xFBBF77, 0xB9A7F5, 0x5EEAD4, 0x7DD3FC},  // Soft: pastel, one tone each
+    {0xF1F5F9, 0xE2E8F0, 0xE2E8F0, 0x5EEAD4, 0xE2E8F0},  // Mono: white, only ping coloured
+    {0x39FF88, 0xFFB020, 0xC77DFF, 0x00E5FF, 0x4D9DFF},  // Neon
+    {0xFFF1D6, 0xFFB86B, 0xFFA3A3, 0xB8E986, 0xF7D774}}; // Warm
+Color Pal(int i) {
+  const unsigned v = kPal[g_osdTheme & 3][i];
+  return Color(255, (v >> 16) & 255, (v >> 8) & 255, v & 255);
+}
+
+std::vector<Reading> Readings(int mask) {
+  const Color capCol(255, 0xCB, 0xD5, 0xE1);
+  std::vector<Reading> r;
+  if (mask & 1) r.push_back({L"FPS", g_snap.fps >= 0 ? Num(g_snap.fps, L"") : L"--", L"", Pal(0)});
+  if ((mask & 2) && g_snap.cpuTempC > 0) {
+    Color c = Pal(1);
+    if (g_snap.cpuTempC > 88) c = Color(255, 0xF4, 0x3F, 0x5E);
+    else if (g_snap.cpuTempC > 78) c = Color(255, 0xF5, 0x9E, 0x0B);
+    r.push_back({L"TEMP", Num(g_snap.cpuTempC, L""), L"\u00B0C", c});
+  }
+  if (mask & 4) r.push_back({L"RAM", Num(g_snap.ramPct, L""), L"%", Pal(2)});
+  if (mask & 8) {
+    Color c = Pal(3);
+    if (g_pingMs > 100) c = Color(255, 0xF4, 0x3F, 0x5E);
+    else if (g_pingMs > 65) c = Color(255, 0xF5, 0x9E, 0x0B);
+    r.push_back({L"PING", g_pingMs > 0 ? Num(g_pingMs, L"") : L"--", L"ms", c});
+  }
+  if (mask & 16) {
+    std::wstring u;
+    std::wstring v = Rate(g_netDown, u);
+    r.push_back({L"NET", v, nullptr, Pal(4)});
+    r.back().unit = (u == L"MB/s") ? L"MB/s" : L"KB/s";
+  }
+  if (mask & 32) r.push_back({L"CPU", Num(g_snap.cpuPct, L""), L"%", Color(255, 0xFD, 0xA4, 0xAF)});
+  (void)capCol;
+  return r;
+}
+
 // The overlay is a fully transparent layered window: only digits are drawn, with
-// per-pixel alpha. The Valorant minimap sits in the top-left, so the readout is
-// one thin line. Nothing is injected into the game; it is a separate window.
-void Render() {
-  const int w = BarW(), h = BarH();
+// per-pixel alpha, so there is no card, no background and nothing to cover. Three
+// layouts (row, stack, grid) pin tight to a chosen corner. It is a separate
+// window; nothing is injected into the game.
+void Render(int layout, int corner, int mask) {
+  Bitmap scratch(1, 1, PixelFormat32bppPARGB);
+  Graphics mg(&scratch);
+  mg.SetTextRenderingHint(TextRenderingHintAntiAlias);
+  const float numPx = (float)S(14), capPx = (float)S(14), unitPx = (float)S(14);
+  const float gapCap = (float)S(4), gapRow = (float)S(14);
+  std::vector<Reading> rs = Readings(mask);
+  if (rs.empty()) return;
+  const int n = (int)rs.size();
+  const float minVal = Measure(mg, numPx, FontStyleBold, L"8888");
+  std::vector<float> cw(n), vw(n), uw(n);
+  for (int i = 0; i < n; i++) {
+    cw[i] = Measure(mg, capPx, FontStyleBold, rs[i].cap);
+    vw[i] = Measure(mg, numPx, FontStyleBold, rs[i].val);
+    uw[i] = rs[i].unit && *rs[i].unit ? Measure(mg, unitPx, FontStyleBold, rs[i].unit) + S(2) : 0.f;
+  }
+  const float lineH = (float)S(20);
+  // Pixel positions of every item, relative to the content's top-left.
+  struct P { float x, y; float capW, valW; };
+  std::vector<P> ps(n);
+  float cw_total = 0, ch_total = 0;
+  if (layout == 1) {  // stack: caption rail left, values right-aligned in a fixed rail
+    float capRail = 0, valRail = 0;
+    for (int i = 0; i < n; i++) { capRail = std::max(capRail, cw[i]); valRail = std::max(valRail, std::max(vw[i], S(36) * 1.0f) + uw[i]); }
+    for (int i = 0; i < n; i++) ps[i] = {0, i * (lineH + S(4)), capRail, valRail};
+    cw_total = capRail + S(8) + valRail;
+    ch_total = n * lineH + (n - 1) * S(4);
+  } else if (layout == 2) {  // grid: 2 rows, as many columns as needed
+    const int cols = (n + 1) / 2;
+    std::vector<float> colW(cols, 0);
+    for (int i = 0; i < n; i++) {
+      const int c = i % cols;
+      const float w = cw[i] + gapCap + std::max(vw[i], minVal * 0.8f) + uw[i];
+      colW[c] = std::max(colW[c], w);
+    }
+    float x = 0;
+    std::vector<float> colX(cols);
+    for (int c = 0; c < cols; c++) { colX[c] = x; x += colW[c] + S(16); }
+    for (int i = 0; i < n; i++) ps[i] = {colX[i % cols], (i / cols) * (lineH + S(6)), 0, 0};
+    cw_total = x - S(16);
+    ch_total = 2 * lineH + S(6);
+    if (n == 1) ch_total = lineH;
+  } else {  // row
+    float x = 0;
+    for (int i = 0; i < n; i++) {
+      ps[i] = {x, 0, 0, 0};
+      x += cw[i] + gapCap + std::max(vw[i], minVal * 0.8f) + uw[i] + gapRow;
+    }
+    cw_total = x - gapRow;
+    ch_total = lineH;
+  }
+  const int pad = S(4);
+  const int w = (int)(cw_total + 2 * pad + 2), h = (int)(ch_total + 2 * pad + 2);
+
   BITMAPINFO bi{};
   bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   bi.bmiHeader.biWidth = w;
@@ -101,39 +230,26 @@ void Render() {
     Graphics g(&bm);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetTextRenderingHint(TextRenderingHintAntiAlias);
-    FontFamily ff(L"Consolas");
-    const Color teal(255, 0x2D, 0xD4, 0xBF), capc(255, 0xB4, 0xC0, 0xD0), valc(255, 0xF1, 0xF5, 0xF9);
-    float x = (float)S(4);
-    const float cy = h / 2.0f;
-    {
-      SolidBrush dot(g_engaged ? teal : Color(255, 0x94, 0xA3, 0xB8));
-      g.FillEllipse(&dot, x, cy - S(3), (float)S(6), (float)S(6));
-      x += S(12);
-      x = Txt(g, ff, (float)S(11), FontStyleBold, g_engaged ? L"GAME" : L"LIVE", x, cy,
-              g_engaged ? teal : capc) + S(14);
-    }
-    std::wstring f = g_snap.fps >= 0 ? Num(g_snap.fps, L"") : L"--";
-    x = Txt(g, ff, (float)S(20), FontStyleBold, f, x, cy, Color(255, 255, 255, 255)) + S(4);
-    x = Txt(g, ff, (float)S(11), FontStyleBold, L"FPS", x, cy + S(2), capc) + S(16);
-    Color pc = teal;
-    if (g_pingMs > 100) pc = Color(255, 0xF4, 0x3F, 0x5E);
-    else if (g_pingMs > 65) pc = Color(255, 0xF5, 0x9E, 0x0B);
-    struct It { const wchar_t* cap; std::wstring v; Color c; };
-    std::vector<It> its = {{L"PING", g_pingText, g_pingMs > 0 ? pc : valc},
-                           {L"CPU", Num(g_snap.cpuPct, L"%"), valc},
-                           {L"RAM", Num(g_snap.ramPct, L"%"), valc}};
-    if (HasTemp()) its.push_back({L"TEMP", Num(g_snap.cpuTempC, L"\u00B0C"), valc});
-    for (auto& it : its) {
-      x = Txt(g, ff, (float)S(11), FontStyleBold, it.cap, x, cy + S(1), capc) + S(5);
-      x = Txt(g, ff, (float)S(15), FontStyleBold, it.v, x, cy, it.c) + S(16);
+    const Color capCol(255, 0xCB, 0xD5, 0xE1);
+    for (int i = 0; i < n; i++) {
+      const float x0 = pad + 1 + ps[i].x, cy = pad + 1 + ps[i].y + lineH / 2;
+      Txt(g, capPx, FontStyleBold, rs[i].cap, x0, cy, Color(255, 0xA8, 0xB4, 0xC6));
+      float vx;
+      if (layout == 1) vx = x0 + ps[i].capW + S(8) + (ps[i].valW - uw[i] - vw[i]);  // right-align in the rail
+      else vx = x0 + cw[i] + gapCap;
+      const float ex = Txt(g, numPx, FontStyleBold, rs[i].val, vx, cy, rs[i].col);
+      if (rs[i].unit && *rs[i].unit) Txt(g, unitPx, FontStyleBold, rs[i].unit, ex + S(2), cy, Color(255, 0xA8, 0xB4, 0xC6));
     }
   }
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-  POINT dst{wa.left + S(14), wa.top + S(8)};
+  const int inX = S(10), inY = S(6);
+  POINT dst{(corner == 1 || corner == 3) ? wa.right - inX - w : wa.left + inX,
+            (corner == 2 || corner == 3) ? wa.bottom - inY - h : wa.top + inY};
   POINT src{0, 0};
   SIZE sz{w, h};
   BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+  SetWindowPos(g_osd, HWND_TOPMOST, dst.x, dst.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
   UpdateLayeredWindow(g_osd, scr, &dst, &sz, mem, &src, 0, &bf, ULW_ALPHA);
   SelectObject(mem, old);
   DeleteObject(bmp);
@@ -210,11 +326,16 @@ void OsdShutdown() {
 
 void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
   bool forced, inGame;
+  int layout, corner, mask, othm;
   int theme;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     forced = cfg.osd;
     inGame = cfg.osdInGame;
+    layout = cfg.osdLayout;
+    corner = cfg.osdCorner;
+    mask = cfg.osdMask;
+    othm = cfg.osdTheme;
     theme = cfg.theme;
   }
   // The overlay belongs to a game: it appears the moment one is detected (or
@@ -243,6 +364,7 @@ void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
     else wcscpy(b, L"--");
     g_pingText = b;
   }
-  ShowWindow(g_osd, SW_SHOWNOACTIVATE);
-  Render();
+  g_osdTheme = othm;
+  g_netDown = eng.totalDownBps();
+  Render(layout, corner, mask);
 }

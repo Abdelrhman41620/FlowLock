@@ -1461,6 +1461,7 @@ void UiRuntime::drawGame() {
   bool ov = cfg.overlay;
   bool autoGm = cfg.autoGameMode;
   bool osdIn = cfg.osdInGame;
+  int oLay = cfg.osdLayout, oCor = cfg.osdCorner, oMask = cfg.osdMask, oThm = cfg.osdTheme;
   int bg = cfg.bgLimitKB;
   std::vector<std::string> games = cfg.games;
   std::vector<std::string> allow = cfg.allow;
@@ -1609,6 +1610,23 @@ void UiRuntime::drawGame() {
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("osd_hint", lang));
   ImGui::PopStyleColor();
+  {
+    const char* lay[3] = {"osd_row", "osd_stack", "osd_grid"};
+    const char* cor[4] = {"osd_tl", "osd_tr", "osd_bl", "osd_br"};
+    const char* thm[4] = {"osd_th0", "osd_th1", "osd_th2", "osd_th3"};
+    const char* rd[5] = {"FPS", "TEMP", "RAM", "PING", "NET"};
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::PushID("osdopts");
+    for (int i = 0; i < 3; i++) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(Lbl(lay[i], lang, ("ol" + std::to_string(i)).c_str()).c_str(), oLay == i)) { oLay = i; changed = true; } }
+    for (int i = 0; i < 4; i++) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(Lbl(cor[i], lang, ("oc" + std::to_string(i)).c_str()).c_str(), oCor == i)) { oCor = i; changed = true; } }
+    for (int i = 0; i < 4; i++) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(Lbl(thm[i], lang, ("ot" + std::to_string(i)).c_str()).c_str(), oThm == i)) { oThm = i; changed = true; } }
+    for (int i = 0; i < 5; i++) {
+      if (i) ImGui::SameLine();
+      bool on = (oMask >> i) & 1;
+      if (ImGui::Checkbox((std::string(rd[i]) + "##orm" + std::to_string(i)).c_str(), &on)) { oMask = on ? (oMask | (1 << i)) : (oMask & ~(1 << i)); changed = true; }
+    }
+    ImGui::PopID();
+  }
 
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
@@ -1696,6 +1714,10 @@ void UiRuntime::drawGame() {
     cfg.overlay = ov;
     cfg.autoGameMode = autoGm;
     cfg.osdInGame = osdIn;
+    cfg.osdLayout = oLay;
+    cfg.osdCorner = oCor;
+    cfg.osdMask = oMask;
+    cfg.osdTheme = oThm;
     cfg.bgLimitKB = bg;
     cfg.games = games;
     cfg.allow = allow;
