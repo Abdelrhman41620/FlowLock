@@ -147,17 +147,28 @@ void Down() {
   }
   // Also ask Windows directly, in case the handle is gone (app restarted).
   Run(L"rasdial.exe \"" + std::wstring(kEntry) + L"\" /disconnect", 20000);
+  // Give the adapter time to go away before anyone checks the connection again.
+  for (int i = 0; i < 20; i++) {
+    if (!Alive()) break;
+    Sleep(500);
+  }
 }
 
 bool Alive() {
-  DWORD count = 0, size = 0;
-  RasEnumConnections(nullptr, &size, &count);
-  if (size == 0) return false;
-  std::vector<BYTE> buf(size);
-  count = 0;
-  if (RasEnumConnectionsW((LPRASCONN)buf.data(), &size, &count) != 0) return false;
-  auto* conns = (LPRASCONN)buf.data();
-  for (DWORD i = 0; i < count; i++)
+  // The handle we dialled with is the direct answer; the enumeration is only a
+  // fallback for a connection this process did not make.
+  if (g_conn) {
+    RASCONNSTATUS status{};
+    status.dwSize = sizeof(status);
+    if (RasGetConnectStatusW(g_conn, &status) == 0) return status.rasconnstate == RASCS_Connected;
+    g_conn = nullptr;
+  }
+  RASCONN conns[8];
+  ZeroMemory(conns, sizeof(conns));
+  conns[0].dwSize = sizeof(RASCONN);
+  DWORD size = sizeof(conns), count = 0;
+  if (RasEnumConnectionsW(conns, &size, &count) != 0) return false;
+  for (DWORD i = 0; i < count && i < 8; i++)
     if (wcscmp(conns[i].szEntryName, kEntry) == 0) return true;
   return false;
 }

@@ -87,8 +87,17 @@ void ConnectWorker(std::string code) {
     return;
   }
   // It is only connected once the tunnel actually carries traffic: DNS resolves
-  // and a real HTTPS request answers through it.
-  const bool ok = netguard::InternetOk() && !netguard::PublicIp().empty();
+  // and a real HTTPS request answers through it. Right after a dial the pushed
+  // routes and DNS can take a moment to settle, so it is given up to 20 seconds
+  // rather than being called a failure on the first try.
+  bool ok = false;
+  for (int i = 0; i < 20; i++) {
+    if (netguard::InternetOk() && !netguard::PublicIp().empty()) {
+      ok = true;
+      break;
+    }
+    Sleep(1000);
+  }
   if (!ok) {
     tunnel::Down();
     std::string note;
