@@ -119,9 +119,17 @@ inline int RunConnTests(std::ostream& f) {
     kk.remote = connlimit::ParseV4("1.1.1.1");
     kk.remotePort = 443;
     kk.proto = 6;
-    check("reorder-top-wins", connlimit::MatchIndex(r, "chrome.exe", kk) == 0, "the narrow rule wins from the top");
-    check("reorder-down", connlimit::Move(r, 0, 1) && connlimit::MatchIndex(r, "chrome.exe", kk) == 1, "moved down, the broad rule wins");
-    check("reorder-back", connlimit::Move(r, 1, 0) && connlimit::MatchIndex(r, "chrome.exe", kk) == 0, "moved back, the narrow rule wins again");
+    // The winner is named by what it does (100 KB/s is the narrow rule, 50 the
+    // broad one), not by its index: the broad rule matches every connection, so
+    // it wins from whatever position it sits in.
+    check("reorder-top-wins", connlimit::Match(r, "chrome.exe", kk) == &r[0] && r[0].downBps == 100 * 1024,
+          "the narrow rule wins from the top");
+    check("reorder-down",
+          connlimit::Move(r, 0, 1) && connlimit::Match(r, "chrome.exe", kk) == &r[0] && r[0].downBps == 50 * 1024,
+          "moved down, the broad rule wins");
+    check("reorder-back",
+          connlimit::Move(r, 1, 0) && connlimit::Match(r, "chrome.exe", kk) == &r[0] && r[0].downBps == 100 * 1024,
+          "moved back, the narrow rule wins again");
     check("reorder-keeps-everything", r.size() == 2 && r[0].app == "chrome.exe" && r[1].downBps == 50 * 1024, "no rule added or lost");
     check("reorder-bad-index", !connlimit::Move(r, 0, 7) && !connlimit::Move(r, -1, 0) && r.size() == 2 && r[0].app == "chrome.exe", "an out of range move changes nothing");
   }
