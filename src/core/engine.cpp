@@ -1333,6 +1333,8 @@ int Engine::prioLevelOf(const std::string& exe) {
 }
 
 bool Engine::measureLineNow() {
+  // Asked by the user: the attempt counter starts again.
+  measureFails_ = 0;
   if (measuring_.exchange(true)) return false;
   // Two threads can ask at once (the window and the service pipe), and moving or
   // joining a running thread outside a lock is undefined behaviour.
@@ -1341,7 +1343,11 @@ bool Engine::measureLineNow() {
   lastMeasure_ = Clock::now();
   measureThread_ = std::thread([this]() {
     linebw::Result r = linebw::Measure(6, &running_);
-    if (r.ok && running_) setLineMeasured(r.downBps, r.upBps);
+    if (r.ok && running_) {
+      setLineMeasured(r.downBps, r.upBps);
+    } else if (running_) {
+      measureFails_++;  // no number: wait longer before spending more data
+    }
     measuring_ = false;
   });
   return true;
@@ -1385,10 +1391,21 @@ void Engine::updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, co
   // With no capacity known, or a stale one, measure it while the line is idle:
   // first run, and again after a day. Never while a game is engaged.
   if (pol.prioOn && manualD <= 0 && manualU <= 0 && idleNow_ && !engaged_ && !measuring_ && !pingActive) {
+    // A measurement is real data spent on the user's line, so a line that keeps
+    // refusing to give a number is not asked again every two minutes forever:
+    // each failure doubles the wait (2, 4, 8, 16 minutes) and after five tries
+    // the app stops asking until he asks himself.
     bool never = lastMeasure_.time_since_epoch().count() == 0;
     bool unknown = learnedDown_ == 0 || learnedUp_ == 0;
     double since = never ? 1e9 : std::chrono::duration<double>(now - lastMeasure_).count();
-    if (never || (unknown && since > 120.0) || since > 86400.0) measureLineNow();
+    const double wait = measureFails_ == 0 ? 120.0 : std::min(1800.0, 120.0 * std::pow(2.0, (double)measureFails_));
+    if (never) {
+      if (measureFails_ < 5) measureLineNow();
+    } else if (unknown && measureFails_ < 5 && since > wait) {
+      measureLineNow();
+    } else if (since > 86400.0) {
+      measureLineNow();
+    }
   }
   avgDown_ = avgDown_ * 0.8 + totDown_.load() * 0.2;
   avgUp_ = avgUp_ * 0.8 + totUp_.load() * 0.2;

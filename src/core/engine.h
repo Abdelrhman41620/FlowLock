@@ -232,7 +232,8 @@ class Engine {
   std::atomic<bool> panic_{false};
   std::atomic<bool> engaged_{false};
   std::atomic<uint32_t> gamePid_{0};
-  int etwFails_ = 0;  // control thread only
+  int etwFails_ = 0;       // control thread only
+  int measureFails_ = 0;   // control thread only: how many line measurements came back empty
   mutable std::mutex snapMu_;
   sensors::Snapshot snap_;
   std::atomic<bool> autoEngaged_{false};
