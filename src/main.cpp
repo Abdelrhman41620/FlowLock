@@ -1071,6 +1071,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   }
   bool startInTray = std::wstring(cmdLine ? cmdLine : L"").find(L"--tray") != std::wstring::npos;
 
+  // First run is decided before the config is loaded: no file means this is the
+  // first time the app has ever started on this machine.
+  g_state.firstRun = !std::filesystem::exists(FlowLockDataDir() / L"config.json");
   g_cfg.load();
   relays::SetHttpsOnly(g_cfg.vpnHttpsOnly);
   std::string engageArg;  // --engage=<exe>: tests force game mode on for a name
@@ -1092,6 +1095,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.vpnDemo = num(L"--vpn-demo=", 0);
     g_state.vpnList = num(L"--vpn-list=", 0);
     g_state.limitsDemo = num(L"--limits=", 0);
+    g_state.bannerDemo = num(L"--banner-demo=", 0);
     if (c.find(L"--relay-demo") != std::wstring::npos) relays::UseDemoList();
     if (c.find(L"--vf-confirm") != std::wstring::npos) g_state.vfPreview = 2;
     if (c.find(L"--vf-downloading") != std::wstring::npos) g_state.vfPreview = 4;

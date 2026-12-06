@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <chrono>
+#include <utility>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -306,7 +307,10 @@ class Engine {
   std::mutex pendMu_;
   std::vector<std::shared_ptr<Proc>> pending_;
   std::mutex histMu_;
-  std::deque<float> hist_;
+  // Stamped probes, pooled to 1Hz on read: the chart wants 180 one-second
+  // samples, the guard wants every 500ms probe. Pooling on read serves both
+  // without the plot changing shape when the probe cadence changes.
+  std::deque<std::pair<double, float>> hist_;
   std::mutex polMu_;
   std::shared_ptr<const Policy> policy_;
   std::mutex nameMu_;

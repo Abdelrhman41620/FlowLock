@@ -22,6 +22,8 @@ struct AppState {
   int vpnList = 0;            // CI only: open the VPN country list on the first frame
   int autoDoctor = 0;       // seconds; >0 starts a test at launch (CI screenshots)
   int limitsDemo = 0;       // CI only: which Limits pill to open (0 priorities, 1 quotas, 2 filters)
+  bool firstRun = false;    // no config file existed at launch: show the setup card
+  int bannerDemo = 0;       // CI only: force one state banner (1 engine/UAC, 2 light, 3 vpn, 4 panic, 5 first run)
 };
 
 void SetAutostart(bool on);
@@ -66,6 +68,7 @@ class UiRuntime {
   // Limits cards is showing, which app's history is picked, and the text of a
   // half-filled new row.
   int limitsPill_ = 0;
+  bool firstRunClosed_ = false;
   int histApp_ = 0;
   int connFilter_ = 0;
   double histAt_ = -1, connAt_ = -1;

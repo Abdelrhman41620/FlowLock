@@ -1889,8 +1889,23 @@ std::vector<ProcRow> Engine::snapshot() {
 }
 
 std::vector<float> Engine::pingHistory() {
+  // 180 samples at 1Hz: one bucket per second, the worst probe in each bucket
+  // wins, so a 900ms timeout is never averaged away by the good probe beside
+  // it. Empty leading buckets are trimmed, so a freshly started app draws a
+  // short line instead of three minutes of invented loss.
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  std::vector<float> out(180, -1.0f);
   std::lock_guard<std::mutex> lk(histMu_);
-  return std::vector<float>(hist_.begin(), hist_.end());
+  for (const auto& e : hist_) {
+    const double age = now - e.first;
+    if (age < 0 || age >= 180.0) continue;
+    const size_t idx = 179 - (size_t)age;
+    float& slot = out[idx];
+    if (slot < 0 || e.second > slot) slot = e.second;
+  }
+  size_t first = 0;
+  while (first < out.size() && out[first] < 0) first++;
+  return std::vector<float>(out.begin() + (long)first, out.end());
 }
 
 void Engine::pingLoop() {
@@ -1937,8 +1952,9 @@ void Engine::pingLoop() {
     }
     {
       std::lock_guard<std::mutex> lk(histMu_);
-      hist_.push_back((float)ms);
-      while (hist_.size() > 120) hist_.pop_front();
+      hist_.push_back({std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+                       (float)ms});
+      while (hist_.size() > 800) hist_.pop_front();
     }
     if (ms >= 0) pingMs_ = ms;
     guard_.setThreshold(threshold);
