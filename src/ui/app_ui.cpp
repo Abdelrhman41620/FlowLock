@@ -670,7 +670,9 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
   int x = wa.left + ((wa.right - wa.left) - w) / 2, y = wa.top + ((wa.bottom - wa.top) - h) / 2;
-  hwnd_ = CreateWindowExW(0, kUiClass, L"FlowLock", WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, inst,
+  wchar_t winTitle[64];
+  std::swprintf(winTitle, 64, L"FlowLock %hs", FLOWLOCK_VERSION);
+  hwnd_ = CreateWindowExW(0, kUiClass, winTitle, WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr, inst,
                           nullptr);
   if (!hwnd_) return false;
   if (!createDevice()) {
@@ -926,21 +928,12 @@ void UiRuntime::drawRail(float w, float h) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * scale_, 18 * scale_));
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 4 * scale_));
   ImGui::BeginChild("##rail", ImVec2(w, h), ImGuiChildFlags_None);
-  // Four views are the product. Everything else is secondary and sits at the
-  // bottom of the rail, out of the way of the daily ones.
-  static const struct { const char* key; int tab; } kPrimary[] = {
-      {"apps", 0}, {"game", 1}, {"ping", 2}, {"limits", 9}, {"history", 10}};
-  static const struct { const char* key; int tab; } kSecondary[] = {
+  // One continuous list, eleven rows, no gap and no separator: the daily views
+  // come first and the rest follow straight on.
+  static const struct { const char* key; int tab; } kRail[] = {
+      {"apps", 0}, {"game", 1}, {"ping", 2}, {"limits", 9}, {"history", 10},
       {"doctor", 3}, {"voicefix", 4}, {"vpn", 5}, {"settings", 6}, {"features", 7}, {"about", 8}};
-  const float itemH = 40 * scale_ + ImGui::GetStyle().ItemSpacing.y;
-  for (const auto& it : kPrimary) {
-    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
-  }
-  // Reserve the secondary block at the bottom: five rows plus the gap above it.
-  float spacer = ImGui::GetContentRegionAvail().y - itemH * 6 - 12 * scale_;
-  if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
-  ImGui::Dummy(ImVec2(0, 10 * scale_));
-  for (const auto& it : kSecondary) {
+  for (const auto& it : kRail) {
     if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
   }
   ImGui::EndChild();
