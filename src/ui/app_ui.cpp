@@ -881,7 +881,8 @@ void UiRuntime::draw() {
   // on top of it and the empty half of the sheet read as a hole in the layout.
   // The page background belongs here, not a surface.
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-  ImGui::BeginChild("##content", ImVec2(contentW, bandH), ImGuiChildFlags_None);
+  ImGui::BeginChild("##content", ImVec2(contentW, bandH),
+                    rtl ? ImGuiChildFlags_AlwaysUseWindowPadding : ImGuiChildFlags_None);
   ImGui::PopStyleVar(3);
   switch (tab_) {
     case 0: drawApps(); break;
@@ -900,6 +901,17 @@ void UiRuntime::draw() {
   // A little air under the last card so a scrolled tab does not end flush
   // against the window edge.
   ImGui::Dummy(ImVec2(0, 16 * scale_));
+  if (std::getenv("FLOWLOCK_UIDEBUG")) {
+    static int dbgN = 0;
+    if (dbgN++ < 3) {
+      std::ofstream f(FlowLockDataDir() / "uidebug.txt", std::ios::app);
+      f << "tab=" << tab_ << " rtl=" << rtl << " maxY=" << ImGui::GetScrollMaxY()
+        << " cursorY=" << ImGui::GetCursorPosY() << " winH=" << ImGui::GetWindowSize().y
+        << " winW=" << ImGui::GetWindowSize().x << " pos=" << ImGui::GetWindowPos().x << ","
+        << ImGui::GetWindowPos().y << " crm=" << ImGui::GetWindowContentRegionMin().x << ","
+        << ImGui::GetWindowContentRegionMin().y << "\n";
+    }
+  }
   if (rtl) DrawReadingScrollbar(scale_);
   ImGui::EndChild();
   ImGui::PopStyleColor(4);
