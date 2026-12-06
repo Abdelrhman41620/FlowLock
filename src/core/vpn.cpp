@@ -375,7 +375,9 @@ void Stop() {
 State GetState() {
   if (!Configured()) return State::NoProvider;
   std::lock_guard<std::mutex> lk(g_m);
-  return g_state;
+  // A configured install with no live transition reads as Ready: "NoProvider"
+  // is only ever the honest answer when the .conf or WireGuard is missing.
+  return g_state == State::NoProvider ? State::Ready : g_state;
 }
 
 const char* ErrorKey() {
