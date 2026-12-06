@@ -135,7 +135,7 @@ std::vector<Reading> Readings(int mask) {
     else if (g_snap.cpuTempC > 78) c = Color(255, 0xF5, 0x9E, 0x0B);
     r.push_back({L"TEMP", Num(g_snap.cpuTempC, L""), L"\u00B0C", c});
   }
-  if (mask & 4) r.push_back({L"RAM", Num(g_snap.ramPct, L""), L"%", Pal(2)});
+  if (mask & 4) r.push_back({L"RAM", g_snap.ramUsedMb >= 0 ? Num(g_snap.ramUsedMb / 1024.0, L"", 1) : L"--", L"GB", Pal(2)});
   if (mask & 8) {
     Color c = Pal(3);
     if (g_pingMs > 100) c = Color(255, 0xF4, 0x3F, 0x5E);
