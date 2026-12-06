@@ -49,6 +49,10 @@ std::string DayText(int64_t day);
 enum class Verdict { Allowed, Blocked, Limited, QuotaBlocked, GameMode, Panic };
 const char* VerdictName(Verdict v);
 
+// One CSV cell: neutralised against formula injection and quoted when it needs
+// to be, so an app called "-something" cannot run as a formula in the sheet.
+std::string CsvCell(const std::string& v);
+
 struct Entry {
   int64_t ts = 0;          // unix seconds
   std::string app;

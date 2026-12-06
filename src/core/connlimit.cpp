@@ -59,6 +59,20 @@ bool ParseCidr(const std::string& text, uint32_t& addr, uint8_t& bits) {
   return addr != 0 || ip == "0.0.0.0";
 }
 
+int MatchIndex(const std::vector<Rule>& rules, const std::string& app, const Key& k) {
+  for (size_t i = 0; i < rules.size(); i++) {
+    const Rule& r = rules[i];
+    if (!r.enabled) continue;
+    if (!r.app.empty() && r.app != app) continue;
+    if (r.proto && r.proto != k.proto) continue;
+    if (r.remotePort && r.remotePort != k.remotePort) continue;
+    if (r.localPort && r.localPort != k.localPort) continue;
+    if (!InRange(r, k.remote)) continue;
+    return (int)i;
+  }
+  return -1;
+}
+
 const Rule* Match(const std::vector<Rule>& rules, const std::string& app, const Key& k) {
   for (const Rule& r : rules) {
     if (!r.enabled) continue;
@@ -72,21 +86,28 @@ const Rule* Match(const std::vector<Rule>& rules, const std::string& app, const 
   return nullptr;
 }
 
-bool Buckets::over(const Key& k, uint64_t rate, unsigned len, bool outbound, double now) {
+// Burst allowance: 18 ms of the rule's rate, but never less than 1.5 MTU, so a
+// single packet is never starved by the burst cap itself.
+static double burstOf(uint64_t rate) {
+  double b = (double)rate * 0.018;
+  return b < 2250.0 ? 2250.0 : b;
+}
+
+bool Buckets::over(uint32_t id, uint64_t rate, unsigned len, bool outbound, double now) {
   if (rate == 0) return false;
-  auto it = b_.find(k);
+  auto it = b_.find(id);
   if (it == b_.end()) {
     B b;
-    // A small start, not a full bucket: a new connection must not get a free
-    // burst of a whole second's worth of data at a low limit.
-    b.tokens[0] = b.tokens[1] = (double)rate * 0.05;
+    // A small start, not a full bucket: a new rule must not hand out a free
+    // second's worth of data at a low limit.
+    b.tokens[0] = b.tokens[1] = burstOf(rate);
     b.last = now;
-    it = b_.emplace(k, b).first;
+    it = b_.emplace(id, b).first;
   }
   B& b = it->second;
   double dt = std::max(0.0, now - b.last);
   b.last = now;
-  double cap = (double)rate * 0.05;  // at most 50 ms of credit, so bursts stay small
+  double cap = burstOf(rate);
   for (int d = 0; d < 2; d++) b.tokens[d] = std::min(cap, b.tokens[d] + dt * (double)rate);
   int d = outbound ? 1 : 0;
   if (b.tokens[d] >= (double)len) {
@@ -96,7 +117,7 @@ bool Buckets::over(const Key& k, uint64_t rate, unsigned len, bool outbound, dou
   return true;
 }
 
-void Buckets::forget(const Key& k) { b_.erase(k); }
+void Buckets::forget(uint32_t id) { b_.erase(id); }
 
 void Buckets::prune(double now, double idleSec) {
   for (auto it = b_.begin(); it != b_.end();) {

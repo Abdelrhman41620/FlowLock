@@ -34,7 +34,10 @@ inline int RunStatsTests(std::ostream& f) {
   h3.load(bad);
   check("bad-line-skipped", h3.totalDown("chrome.exe") == 10, "only the good line");
   std::string csv = h.csv();
-  check("csv-header", csv.rfind("app,day,date,down_bytes,up_bytes\n", 0) == 0, "header");
+  check("csv-bom", csv.rfind("\xEF\xBB\xBF" "app,day,date,down_bytes,up_bytes\n", 0) == 0, "BOM then header");
+  check("csv-formula-safe", stats::CsvCell("=cmd|x") == "'=cmd|x" && stats::CsvCell("chrome.exe") == "chrome.exe" &&
+                                stats::CsvCell("a,b") == "\"a,b\"",
+        "formula and comma");
   check("csv-date", csv.find("2026-12-06") != std::string::npos, "date column");
 
   h.prune(today, 1);
