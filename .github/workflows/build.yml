@@ -1064,6 +1064,11 @@ jobs:
             Get-Content $probeOut -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST service probe $_" }
             Write-Host "TEST service probe-exit=$($pr.ExitCode)"
             if ($pr.ExitCode -ne 0) { throw "the service did not answer the window" }
+            $cfgOut = Join-Path $env:TEMP "service-config-probe.txt"
+            $cr = Start-Process -FilePath $exe -ArgumentList "--service-config-probe" -PassThru -Wait -RedirectStandardOutput $cfgOut
+            Get-Content $cfgOut -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST service $_" }
+            Write-Host "TEST service config-probe-exit=$($cr.ExitCode)"
+            if ($cr.ExitCode -ne 0) { throw "the service did not take a config write and give it back" }
             # While it runs, traffic must still flow: a service that enforces by
             # cutting the line is the failure this whole stage exists to avoid.
             $during = $false
