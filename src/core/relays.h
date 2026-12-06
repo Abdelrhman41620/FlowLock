@@ -3,27 +3,23 @@
 #include <string>
 #include <vector>
 
-// The country/relay list behind the VPN tab's Location picker.
+#include "core/vpngate.h"
+
+// The country list behind the VPN tab's Location picker.
 //
-// The transport underneath is deliberately not chosen yet, so this module owns
-// only the shape of the data and how it is kept:
-//   - one row per country that currently has a relay, with a count;
-//   - refreshed when the picker opens, when Start is pressed, and every 30 min;
-//   - the last good list is cached on disk and shown as stale when a refresh
-//     fails;
+// It owns when the list is fetched and what is shown while a fetch fails:
+//   - one row per country that currently has a relay, with the count;
+//   - refreshed when the picker opens, when Start is pressed, and every 30
+//     minutes while the tab is open (nothing runs at startup);
+//   - the last good response is cached on disk and shown as stale when a
+//     refresh fails;
 //   - the chosen country is remembered and never changed silently: if it drops
 //     out of the list the tab says so and keeps the choice.
-// Where the list comes from is a URL in relays-url.txt, so the source can be
-// pointed somewhere else (or swapped for another module) without touching the
-// picker. With no URL there is no fetch at all, which is the state while the
-// data source is unapproved.
+// The list itself comes from vpngate, so a different source means replacing
+// that module, not this one.
 namespace relays {
 
-struct Country {
-  std::string code;  // ISO 3166-1 alpha-2, upper case
-  std::string name;
-  int relays = 0;
-};
+using Country = vpngate::Country;
 
 struct Snapshot {
   std::vector<Country> countries;
@@ -31,28 +27,28 @@ struct Snapshot {
   bool stale = false;      // a refresh failed; this is the last good list
   bool demo = false;       // CI only: a fixed list, no network
   uint64_t fetchedAt = 0;  // unix seconds of the data shown
+  int relays = 0;          // total relays in the list
 };
 
-// The URL the list is fetched from ("" when none is set).
-std::string UrlText();
-void SetUrl(const std::string& url);
 std::string CachePathText();
 
-Snapshot Current();  // loads the cache on first use
-void Tick();         // per frame: the 30-minute refresh timer
-void RefreshAsync(); // fetch in the background; no-op when unset or already busy
-bool RefreshNow();   // fetch on this thread; true when it produced a list
+Snapshot Current();   // loads the cache on first use
+void Tick();          // per frame: the 30-minute refresh timer
+void RefreshAsync();  // fetch in the background; no-op when already busy
+bool RefreshNow();    // fetch on this thread; true when it produced a list
 
 std::string SelectedCode();
 void Select(const std::string& code);  // "" clears the choice
-// The chosen country, when it is in the list.
-bool FindSelected(Country* out);
-// True when a country is chosen but has no relay in the list right now.
-bool MissingRelay();
+bool FindSelected(Country* out);       // the chosen country, when it is listed
+bool MissingRelay();                   // chosen but no relay right now
 int TotalRelays();
 
-// Parsing is separate so the source can be swapped without touching it.
-bool ParseJson(const std::string& body, std::vector<Country>& out);
+// The relays of the last good list.
+std::vector<vpngate::Relay> Relays();
+// The relay to connect through in a country: reachable first (a real TCP
+// connect for the tcp ones), lowest ping, then fastest.
+bool PickRelay(const std::string& code, vpngate::Relay& out);
+
 // CI and the self-test only.
 void UseDemoList();
 void DebugSet(const std::vector<Country>& list, bool have, bool stale);

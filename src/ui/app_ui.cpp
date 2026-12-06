@@ -390,6 +390,17 @@ void UiRuntime::drawHeader() {
 
   ImGui::Dummy(ImVec2(0, 4));
   const char* keys[9] = {"apps", "game", "ping", "doctor", "voicefix", "vpn", "settings", "features", "about"};
+  // Nine tabs, one of them now long ("Voice Fix in Valorant"): measure the row
+  // first and shrink the button padding until it fits, so no label is ever cut
+  // off or pushed out of the window in either language.
+  const float spacing = ImGui::GetStyle().ItemSpacing.x;
+  float textSum = 0;
+  for (int i = 0; i < 9; i++) textSum += ImGui::CalcTextSize(Tr(keys[i], lang)).x;
+  const float avail = ImGui::GetWindowWidth() - 2 * ImGui::GetStyle().WindowPadding.x;
+  float padX = 20 * scale_;
+  const float needed = textSum + spacing * 8 + 2 * padX * 9;
+  if (needed > avail) padX = (avail - textSum - spacing * 8) / 18.0f;
+  if (padX < 7 * scale_) padX = 7 * scale_;
   for (int i = 0; i < 9; i++) {
     if (i) ImGui::SameLine();
     bool sel = tab_ == i;
@@ -397,7 +408,7 @@ void UiRuntime::drawHeader() {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Mix(t.cardHi, t.accent, sel ? 0.45f : 0.2f));
     ImGui::PushStyleColor(ImGuiCol_Text, sel ? t.text : t.dim);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 22 * scale_);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(20 * scale_, 8 * scale_));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padX, 8 * scale_));
     std::string id = Lbl(keys[i], lang, keys[i]);
     if (ImGui::Button(id.c_str())) tab_ = i;
     ImGui::PopStyleVar(2);

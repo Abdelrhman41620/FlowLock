@@ -82,7 +82,7 @@ const Entry kEntries[] = {
     {"ping", "Ping Guard", "حارس البينج"},
     {"settings", "Settings", "الإعدادات"},
     {"about", "About", "حول"},
-    {"voicefix", "Voice Fix", "إصلاح الصوت"},
+    {"voicefix", "Voice Fix in Valorant", "إصلاح الصوت في فالورانت"},
     {"vf_head", "Voice chat that actually connects", "فويس شات يشتغل بجد"},
     {"vf_desc", "Voice chat blocked? TalkU is a free community tool made by Egyptian developers that fixes voice chat in games like Valorant and in Discord. It tunnels voice traffic only, so your game ping stays exactly as it is, and it never modifies the game itself. It is installed on your PC as its own app, made by its own authors (not VYRON), and when it runs, your voice passes through TalkU's server.", "الفويس شات محظور؟ TalkU أداة مجانية معمولة بمطورين مصريين بتصلّح الفويس شات في ألعاب زي فالورانت وفي ديسكورد. بيمرّر ترافيك الصوت بس، عشان بينج اللعبة يفضل زي ما هو بالظبط، ومش بيعدّل اللعبة نفسها أبدًا. بيتسطب على الجهاز كبرنامج مستقل، معمول بمطورين مستقلين (مش VYRON)، ولما بيشتغل، صوتك بيعدّي على السيرفر بتاع TalkU."},
     {"vf_honest", "FlowLock itself never tunnels, inspects or changes voice traffic, and this tab changes nothing about your ping. TalkU runs as its own app: Connect and Disconnect live inside it.", "FlowLock نفسه مش بيعمل تونل ولا بيفحص ولا بيغيّر ترافيك الصوت، والتبويب ده مش بيغيّر حاجة في البينج. TalkU بيشتغل كبرنامج مستقل: زرار الاتصال والفصل جواه."},

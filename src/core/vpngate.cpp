@@ -1,0 +1,384 @@
+#include "core/vpngate.h"
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <winhttp.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+#include "util.h"
+
+namespace vpngate {
+namespace {
+
+std::string Trim(const std::string& s) {
+  size_t a = 0, b = s.size();
+  while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) a++;
+  while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) b--;
+  return s.substr(a, b - a);
+}
+
+bool IsUpper2(const std::string& s) {
+  return s.size() == 2 && isalpha((unsigned char)s[0]) && isalpha((unsigned char)s[1]) &&
+         isupper((unsigned char)s[0]) && isupper((unsigned char)s[1]);
+}
+
+bool IsIpv4(const std::string& s) {
+  int parts = 0;
+  size_t i = 0;
+  while (i < s.size()) {
+    int digits = 0, value = 0;
+    while (i < s.size() && isdigit((unsigned char)s[i])) {
+      value = value * 10 + (s[i] - '0');
+      digits++;
+      i++;
+    }
+    if (digits == 0 || digits > 3 || value > 255) return false;
+    parts++;
+    if (i < s.size()) {
+      if (s[i] != '.') return false;
+      i++;
+    }
+  }
+  return parts == 4;
+}
+
+void SplitComma(const std::string& line, std::vector<std::string>& out) {
+  out.clear();
+  size_t start = 0;
+  for (size_t i = 0; i <= line.size(); i++) {
+    if (i == line.size() || line[i] == ',') {
+      out.push_back(line.substr(start, i - start));
+      start = i + 1;
+    }
+  }
+}
+
+// Code -> short label for the dropdown. CountryShort is the stable key; the
+// published long name is the fallback, and it is wrong for a menu ("Korea
+// Republic of", "Viet Nam").
+struct NameRow {
+  const char* code;
+  const char* name;
+};
+const NameRow kNames[] = {
+    {"JP", "Japan"},          {"KR", "Korea"},        {"RU", "Russia"},      {"US", "United States"},
+    {"GB", "United Kingdom"}, {"UA", "Ukraine"},      {"VN", "Vietnam"},     {"TH", "Thailand"},
+    {"EC", "Ecuador"},        {"CA", "Canada"},       {"GD", "Grenada"},     {"IN", "India"},
+    {"NL", "Netherlands"},    {"DE", "Germany"},      {"FR", "France"},      {"IT", "Italy"},
+    {"ES", "Spain"},          {"SE", "Sweden"},       {"NO", "Norway"},      {"FI", "Finland"},
+    {"DK", "Denmark"},        {"PL", "Poland"},       {"CZ", "Czechia"},     {"AT", "Austria"},
+    {"CH", "Switzerland"},    {"BE", "Belgium"},      {"IE", "Ireland"},     {"PT", "Portugal"},
+    {"RO", "Romania"},        {"BG", "Bulgaria"},     {"HU", "Hungary"},     {"GR", "Greece"},
+    {"TR", "Turkey"},         {"IL", "Israel"},       {"AE", "UAE"},         {"SA", "Saudi Arabia"},
+    {"EG", "Egypt"},          {"ZA", "South Africa"}, {"NG", "Nigeria"},     {"KE", "Kenya"},
+    {"BR", "Brazil"},         {"AR", "Argentina"},    {"CL", "Chile"},       {"MX", "Mexico"},
+    {"AU", "Australia"},      {"NZ", "New Zealand"},  {"SG", "Singapore"},   {"MY", "Malaysia"},
+    {"ID", "Indonesia"},      {"PH", "Philippines"},  {"HK", "Hong Kong"},   {"TW", "Taiwan"},
+    {"CN", "China"},          {"PK", "Pakistan"},     {"BD", "Bangladesh"},  {"LK", "Sri Lanka"},
+    {"KZ", "Kazakhstan"},     {"AM", "Armenia"},      {"GE", "Georgia"},     {"MD", "Moldova"},
+    {"LT", "Lithuania"},      {"LV", "Latvia"},       {"EE", "Estonia"},     {"SK", "Slovakia"},
+    {"SI", "Slovenia"},       {"HR", "Croatia"},      {"RS", "Serbia"},      {"MK", "North Macedonia"},
+    {"AL", "Albania"},        {"BA", "Bosnia"},       {"ME", "Montenegro"},  {"CY", "Cyprus"},
+    {"MT", "Malta"},          {"IS", "Iceland"},      {"LU", "Luxembourg"},  {"MC", "Monaco"},
+    {"CO", "Colombia"},       {"PE", "Peru"},         {"UY", "Uruguay"},     {"PY", "Paraguay"},
+    {"BO", "Bolivia"},        {"CR", "Costa Rica"},   {"PA", "Panama"},      {"DO", "Dominican Republic"},
+    {"GT", "Guatemala"},      {"SV", "El Salvador"},  {"HN", "Honduras"},    {"NI", "Nicaragua"},
+    {"BZ", "Belize"},         {"BB", "Barbados"},     {"TT", "Trinidad and Tobago"}, {"JM", "Jamaica"},
+    {"BS", "Bahamas"},        {"PR", "Puerto Rico"},  {"CW", "Curacao"},     {"AW", "Aruba"},
+    {"BQ", "Bonaire"},        {"SX", "Sint Maarten"}, {"KN", "Saint Kitts"}, {"LC", "Saint Lucia"},
+    {"VC", "Saint Vincent"},  {"DM", "Dominica"},     {"AG", "Antigua"},     {"KY", "Cayman Islands"},
+    {"BM", "Bermuda"},        {"GL", "Greenland"},    {"MA", "Morocco"},     {"DZ", "Algeria"},
+    {"TN", "Tunisia"},        {"LY", "Libya"},        {"JO", "Jordan"},      {"LB", "Lebanon"},
+    {"KW", "Kuwait"},         {"QA", "Qatar"},        {"BH", "Bahrain"},     {"OM", "Oman"},
+    {"IQ", "Iraq"},           {"IR", "Iran"},         {"AF", "Afghanistan"}, {"NP", "Nepal"},
+    {"MM", "Myanmar"},        {"KH", "Cambodia"},     {"LA", "Laos"},        {"MN", "Mongolia"},
+    {"UZ", "Uzbekistan"},     {"KG", "Kyrgyzstan"},   {"TJ", "Tajikistan"},  {"AZ", "Azerbaijan"},
+    {"BY", "Belarus"},        {"MO", "Macao"},        {"BN", "Brunei"},      {"MV", "Maldives"},
+    {"FJ", "Fiji"},           {"PG", "Papua New Guinea"}, {"GU", "Guam"},    {"VU", "Vanuatu"},
+    {"WS", "Samoa"},          {"TO", "Tonga"},        {"SN", "Senegal"},     {"CI", "Cote d'Ivoire"},
+    {"GH", "Ghana"},          {"CM", "Cameroon"},     {"UG", "Uganda"},      {"TZ", "Tanzania"},
+    {"ZW", "Zimbabwe"},       {"ZM", "Zambia"},       {"MZ", "Mozambique"},  {"AO", "Angola"},
+    {"NA", "Namibia"},        {"BW", "Botswana"},     {"MU", "Mauritius"},   {"MG", "Madagascar"},
+    {"RW", "Rwanda"},         {"ET", "Ethiopia"},     {"SD", "Sudan"},       {"SO", "Somalia"},
+};
+
+// Where a published config says to connect. Read from the config, never
+// assumed: ports are random and both protocols are in use.
+void ReadProtoPort(const std::string& cfg, Relay& relay) {
+  size_t i = 0;
+  while (i < cfg.size()) {
+    size_t end = cfg.find('\n', i);
+    if (end == std::string::npos) end = cfg.size();
+    const std::string line = Trim(cfg.substr(i, end - i));
+    i = end + 1;
+    std::string low;
+    low.reserve(line.size());
+    for (char c : line) low.push_back((char)tolower((unsigned char)c));
+    if (low.rfind("remote ", 0) == 0) {
+      // remote <host> <port> [proto]
+      std::string rest = Trim(line.substr(7));
+      std::vector<std::string> tok;
+      size_t start = 0;
+      for (size_t k = 0; k <= rest.size(); k++) {
+        if (k == rest.size() || rest[k] == ' ' || rest[k] == '\t') {
+          if (k > start) tok.push_back(rest.substr(start, k - start));
+          start = k + 1;
+        }
+      }
+      if (tok.size() >= 2) relay.port = atoi(tok[1].c_str());
+      if (tok.size() >= 3) {
+        std::string p = tok[2];
+        for (auto& c : p) c = (char)tolower((unsigned char)c);
+        if (p == "tcp" || p == "udp") relay.proto = p;
+      }
+    } else if (low.rfind("proto ", 0) == 0) {
+      std::string p = Trim(low.substr(6));
+      if (p == "tcp" || p == "udp") relay.proto = p;
+    }
+  }
+  if (relay.port <= 0 || relay.port > 65535) relay.port = 1194;
+  if (relay.proto.empty()) relay.proto = "udp";
+}
+
+}  // namespace
+
+const char* Endpoint() { return "https://www.vpngate.net/api/iphone/"; }
+
+bool Fetch(std::string& body) {
+  body.clear();
+  URL_COMPONENTS uc{};
+  uc.dwStructSize = sizeof(uc);
+  wchar_t host[256] = {0};
+  wchar_t path[1024] = {0};
+  uc.lpszHostName = host;
+  uc.dwHostNameLength = 255;
+  uc.lpszUrlPath = path;
+  uc.dwUrlPathLength = 1023;
+  if (!WinHttpCrackUrl(Widen(Endpoint()).c_str(), 0, 0, &uc)) return false;
+  HINTERNET ses = WinHttpOpen(L"FlowLock/1.3", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!ses) return false;
+  WinHttpSetTimeouts(ses, 15000, 15000, 15000, 15000);
+  HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
+  if (!con) {
+    WinHttpCloseHandle(ses);
+    return false;
+  }
+  const DWORD flags = uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
+  HINTERNET req = WinHttpOpenRequest(con, L"GET", path[0] ? path : L"/", nullptr,
+                                     WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+  bool ok = false;
+  if (req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0,
+                                0) &&
+      WinHttpReceiveResponse(req, nullptr)) {
+    DWORD status = 0, len = sizeof status;
+    WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &len, WINHTTP_NO_HEADER_INDEX);
+    if (status == 200) {
+      char buf[8192];
+      DWORD got = 0;
+      while (WinHttpReadData(req, buf, sizeof buf, &got) && got > 0) {
+        body.append(buf, got);
+        if (body.size() > 4 * 1024 * 1024) break;
+      }
+      ok = !body.empty();
+    }
+  }
+  if (req) WinHttpCloseHandle(req);
+  WinHttpCloseHandle(con);
+  WinHttpCloseHandle(ses);
+  return ok;
+}
+
+bool DecodeConfig(const std::string& b64, std::string& out) {
+  out.clear();
+  if (b64.size() < 32) return false;
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+' || c == '-') return 62;
+    if (c == '/' || c == '_') return 63;
+    return -1;
+  };
+  int acc = 0, bits = 0;
+  for (char c : b64) {
+    if (c == '=' ) break;
+    if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
+    const int v = val(c);
+    if (v < 0) return false;
+    acc = (acc << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back((char)((acc >> bits) & 0xFF));
+    }
+    if (out.size() > 256 * 1024) break;
+  }
+  return !out.empty();
+}
+
+bool Parse(const std::string& body, std::vector<Relay>& out) {
+  out.clear();
+  // The header is the only thing that says this is really VPNGate's CSV and not
+  // an error page or an empty body.
+  size_t pos = body.find("#HostName");
+  if (pos == std::string::npos) return false;
+  const size_t lineEnd = body.find('\n', pos);
+  if (lineEnd == std::string::npos) return false;
+  pos = lineEnd + 1;
+
+  std::vector<std::string> tok;
+  std::vector<Relay> rows;
+  while (pos < body.size()) {
+    size_t end = body.find('\n', pos);
+    if (end == std::string::npos) end = body.size();
+    const std::string line = Trim(body.substr(pos, end - pos));
+    pos = end + 1;
+    if (line.empty() || line[0] == '#' || line[0] == '*') continue;
+    SplitComma(line, tok);
+    if (tok.size() < 15) continue;
+    // Parse from both ends: the head fields are fixed and the config is the last
+    // field, so a comma inside CountryLong or Message cannot shift the columns
+    // that matter.
+    Relay r;
+    r.host = Trim(tok[0]);
+    r.ip = Trim(tok[1]);
+    if (r.host.empty() || !IsIpv4(r.ip)) continue;
+    r.score = atoi(Trim(tok[2]).c_str());
+    r.ping = atoi(Trim(tok[3]).c_str());
+    r.speed = atoi(Trim(tok[4]).c_str());
+    // CountryShort is a two-letter code sitting a known distance from the end:
+    // after it come Sessions, Uptime, TotalUsers, TotalTraffic, LogType,
+    // Operator, Message, Config.
+    int codeAt = -1;
+    for (int i = 5; i < (int)tok.size() - 8; i++) {
+      if (IsUpper2(Trim(tok[i]))) {
+        codeAt = i;
+        break;
+      }
+    }
+    if (codeAt < 0) continue;
+    r.countryCode = Trim(tok[codeAt]);
+    std::string longName;
+    for (int i = 5; i < codeAt; i++) {
+      if (i > 5) longName += ",";
+      longName += tok[i];
+    }
+    r.countryLong = Trim(longName);
+    r.config = Trim(tok.back());
+    std::string cfg;
+    if (r.config.empty() || !DecodeConfig(r.config, cfg)) continue;
+    if (cfg.find("remote ") == std::string::npos) continue;
+    ReadProtoPort(cfg, r);
+    rows.push_back(r);
+  }
+
+  // Dedupe by IP, then by host name: the same machine is listed once.
+  std::vector<std::string> seenIp, seenHost;
+  for (auto& r : rows) {
+    bool dup = false;
+    for (const auto& ip : seenIp)
+      if (ip == r.ip) dup = true;
+    if (!dup)
+      for (const auto& h : seenHost)
+        if (h == r.host) dup = true;
+    if (dup) continue;
+    seenIp.push_back(r.ip);
+    seenHost.push_back(r.host);
+    out.push_back(r);
+  }
+
+  // Measured relays first (lowest ping), then fastest; ping 0 means not
+  // measured, so those sort last rather than disappearing.
+  std::sort(out.begin(), out.end(), [](const Relay& a, const Relay& b) {
+    const bool am = a.ping > 0, bm = b.ping > 0;
+    if (am != bm) return am;
+    if (am && a.ping != b.ping) return a.ping < b.ping;
+    return a.speed > b.speed;
+  });
+  return !out.empty();
+}
+
+std::string NameForCode(const std::string& code, const std::string& fallback) {
+  for (const auto& n : kNames)
+    if (code == n.code) return n.name;
+  return fallback.empty() ? code : fallback;
+}
+
+std::vector<Country> Countries(const std::vector<Relay>& relays) {
+  std::vector<Country> out;
+  for (const auto& r : relays) {
+    bool found = false;
+    for (auto& c : out)
+      if (c.code == r.countryCode) {
+        c.relays++;
+        found = true;
+        break;
+      }
+    if (!found) out.push_back(Country{r.countryCode, NameForCode(r.countryCode, r.countryLong), 1});
+  }
+  std::sort(out.begin(), out.end(),
+            [](const Country& a, const Country& b) { return a.name < b.name; });
+  return out;
+}
+
+const Relay* Best(const std::vector<Relay>& relays, const std::string& code) {
+  const Relay* best = nullptr;
+  for (const auto& r : relays) {
+    if (r.countryCode != code || r.config.empty()) continue;
+    if (!best) {
+      best = &r;
+      continue;
+    }
+    const bool am = best->ping > 0, bm = r.ping > 0;
+    if (bm && !am) best = &r;
+    else if (bm == am && bm && r.ping < best->ping) best = &r;
+    else if (bm == am && !bm && r.speed > best->speed) best = &r;
+  }
+  return best;
+}
+
+bool Probe(const Relay& relay, int timeoutMs) {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    WSADATA w;
+    WSAStartup(MAKEWORD(2, 2), &w);
+  });
+  addrinfo hints{};
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfo* res = nullptr;
+  const std::string port = std::to_string(relay.port > 0 ? relay.port : 1194);
+  if (getaddrinfo(relay.ip.c_str(), port.c_str(), &hints, &res) != 0 || !res) return false;
+  bool ok = false;
+  SOCKET s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+  if (s != INVALID_SOCKET) {
+    u_long nb = 1;
+    ioctlsocket(s, FIONBIO, &nb);
+    connect(s, res->ai_addr, (int)res->ai_addrlen);
+    fd_set wf, ef;
+    FD_ZERO(&wf);
+    FD_SET(s, &wf);
+    FD_ZERO(&ef);
+    FD_SET(s, &ef);
+    timeval tv{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
+    const int sel = select(0, nullptr, &wf, &ef, &tv);
+    if (sel > 0 && FD_ISSET(s, &wf)) {
+      int err = 0, len = sizeof err;
+      getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &len);
+      ok = (err == 0);
+    }
+    closesocket(s);
+  }
+  freeaddrinfo(res);
+  return ok;
+}
+
+}  // namespace vpngate

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <vector>
 #include <string>
 #include "config.h"
 #include "core/engine.h"
@@ -12,6 +13,7 @@
 #include "core/light.h"
 #include "core/vpn.h"
 #include "core/relays.h"
+#include "core/vpngate.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
 #include "ui/voicefix.h"
@@ -367,32 +369,68 @@ static int SelfTestVpn() {
   DeleteFileW(path.c_str());
   if (had) MoveFileW(keep.c_str(), path.c_str());
 
-  // The country list: parsed from the source's shape, kept as the last good
-  // list when a refresh fails, and never switched behind the user's back.
+  // The list: VPNGate's own shape, parsed the way the published format needs,
+  // then kept and shown the way the picker promises.
   {
-    std::vector<relays::Country> list;
-    const std::string body =
-        "{\"countries\":[{\"code\":\"in\",\"name\":\"India\",\"relays\":3},"
-        "{\"code\":\"NL\",\"name\":\"Netherlands\",\"relays\":0},"
-        "{\"code\":\"DE\",\"name\":\"Germany\",\"relays\":5}]}";
-    const bool parsed = relays::ParseJson(body, list);
-    f << "INFO relay-parse n=" << list.size() << "\n";
-    check("relay-parse", parsed && list.size() == 2, "0-relay country dropped, lower-case code accepted");
-    check("relay-counts", list.size() == 2 && list[0].name == "Germany" && list[0].relays == 5 &&
-                              list[1].name == "India" && list[1].relays == 3,
-          "counts kept, rows in name order");
-    relays::DebugSet(list, true, true);
+    const std::string cfgTcp =
+        "Y2xpZW50CmRldiB0dW4KcHJvdG8gdGNwCnJlbW90ZSAyMTkuMTAwLjM3LjEgNDQzCnJlc29sdi1yZXRyeSBpbmZpbml0ZQo=";
+    const std::string cfgUdp =
+        "Y2xpZW50CmRldiB0dW4KcHJvdG8gdWRwCnJlbW90ZSAyMTkuMTAwLjM3LjIgMTE5NApyZXNvbHYtcmV0cnkgaW5maW5pdGUK";
+    // Row 1 and 3 are Japan (one tcp on 443, one udp), row 2 is a country whose
+    // long name contains a comma, which is exactly what shifts columns in a
+    // naive split. Row 4 repeats row 1's IP and must be dropped.
+    std::string body =
+        "#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,Sessions,Uptime,TotalUsers,"
+        "TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64\n";
+    body += "vpn1.opengw.net,219.100.37.1,100,20,9000000,Japan,JP,10,100,1,100,2weeks,op1,hi," + cfgTcp + "\n";
+    body += "vpn2.opengw.net,45.12.3.4,90,0,5000000,\"Bonaire, Sint Eustatius and Saba\",BQ,4,50,1,50,1week,op2,hi," + cfgUdp + "\n";
+    body += "vpn3.opengw.net,219.100.37.2,80,0,3000000,Korea Republic of,KR,4,50,1,50,1week,op3,hi," + cfgUdp + "\n";
+    body += "vpn1dup.opengw.net,219.100.37.1,100,20,9000000,Japan,JP,10,100,1,100,2weeks,op1,hi," + cfgTcp + "\n";
+    body += "vpn4.opengw.net,10.0.0.9,10,10,10,Japan,JP,1,1,1,1,x,op4,hi,NOTBASE64\n";
+    body += "*vpn_servers\n";
+    std::vector<vpngate::Relay> list;
+    const bool parsed = vpngate::Parse(body, list);
+    f << "INFO relay-rows n=" << list.size() << "\n";
+    check("relay-parse", parsed && list.size() == 3, "3 usable rows: comma in the long name kept, dup IP and bad config dropped");
+    const std::vector<vpngate::Country> countries = vpngate::Countries(list);
+    f << "INFO relay-countries n=" << countries.size() << "\n";
+    check("relay-countries", countries.size() == 3, "one row per country with a relay");
+    bool jp = false, kr = false;
+    for (const auto& c : countries) {
+      if (c.code == "JP") jp = (c.relays == 1 && c.name == "Japan");
+      if (c.code == "KR") kr = (c.name == "Korea");
+    }
+    check("relay-names", jp && kr, "code table names the country, not the published long form");
+    const vpngate::Relay* best = vpngate::Best(list, "JP");
+    check("relay-best", best && best->proto == "tcp" && best->port == 443,
+          "best relay has the lowest measured ping, proto and port read from its config");
+    check("relay-header", !vpngate::Parse("<html>not vpngate</html>", list),
+          "a response without the #HostName header is refused");
+    relays::DebugSet(countries, true, true);
     check("relay-stale", relays::Current().stale && relays::Current().have,
           "last good list kept and marked stale after a failed refresh");
-    relays::DebugSet(list, true, false);
+    relays::DebugSet(countries, true, false);
     const std::string prev = relays::SelectedCode();
     relays::Select("ZZ");
     check("relay-keep", relays::SelectedCode() == "ZZ" && relays::MissingRelay(),
-          "chosen country kept when it has no relay, not switched to another");
+          "chosen country kept when it has no relay, never switched to another");
     relays::Select(prev);
     check("relay-back", prev.empty() ? relays::SelectedCode().empty()
                                      : relays::SelectedCode() == prev,
           "previous choice restored");
+    std::string live;
+    if (vpngate::Fetch(live)) {
+      std::vector<vpngate::Relay> liveList;
+      const bool ok = vpngate::Parse(live, liveList);
+      const std::vector<vpngate::Country> liveCountries = vpngate::Countries(liveList);
+      f << "INFO relay-live bytes=" << live.size() << " relays=" << liveList.size()
+        << " countries=" << liveCountries.size() << "\n";
+      for (const auto& c : liveCountries)
+        f << "INFO relay-live-country " << c.code << " " << c.relays << " " << c.name << "\n";
+      check("relay-live", ok && !liveCountries.empty(), "the published endpoint answers and parses");
+    } else {
+      f << "INFO relay-live unavailable (no network or endpoint down); the cached list is used\n";
+    }
   }
 
   f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
