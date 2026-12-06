@@ -500,7 +500,11 @@ void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
 // The mock's card heading: the title in the accent, with a small muted note
 // pinned to the far edge of the same line.
 void CardTitle(const char* title, const char* meta, const Theme& t, float scale) {
-  ImGui::SetWindowFontScale(15.f / 14.f);
+  // A card title has to sit a clear step above the body, not half a point: at
+  // 15px against a 13.5px body every screen read as one flat wall of text,
+  // which is what made it look scattered. 17.5px is the step, and it still
+  // fits the 30px title block the card heights are measured with.
+  ImGui::SetWindowFontScale(17.5f / 14.f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
   Txt(title);
   ImGui::PopStyleColor();
