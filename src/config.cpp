@@ -8,10 +8,15 @@
 
 using nlohmann::json;
 
+static std::atomic<bool> g_machineStorage{false};
+
+void UseMachineStorage(bool on) { g_machineStorage.store(on); }
+
 static std::filesystem::path ConfigPath() {
   PWSTR p = nullptr;
   std::filesystem::path dir;
-  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) {
+  const KNOWNFOLDERID folder = g_machineStorage.load() ? FOLDERID_ProgramData : FOLDERID_RoamingAppData;
+  if (SUCCEEDED(SHGetKnownFolderPath(folder, 0, nullptr, &p))) {
     dir = std::filesystem::path(p) / L"FlowLock";
     CoTaskMemFree(p);
   } else {

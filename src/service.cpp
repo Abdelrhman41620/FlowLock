@@ -1,0 +1,484 @@
+#include "service.h"
+
+#include <windows.h>
+#include <sddl.h>
+
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <thread>
+
+#include "config.h"
+#include "core/engine.h"
+#include "core/ipc.h"
+#include "core/stats.h"
+
+using nlohmann::json;
+
+namespace svc {
+namespace {
+
+constexpr wchar_t kName[] = L"FlowLockSvc";
+constexpr wchar_t kDisplay[] = L"FlowLock Service";
+constexpr wchar_t kAbout[] = L"Keeps FlowLock's limits, priorities and quotas enforced after the window closes.";
+
+SERVICE_STATUS_HANDLE g_handle = nullptr;
+SERVICE_STATUS g_status{};
+HANDLE g_stop = nullptr;
+std::atomic<bool> g_running{false};
+Engine* g_engine = nullptr;
+
+void Report(DWORD state, DWORD code = NO_ERROR, DWORD waitHint = 0) {
+  g_status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+  g_status.dwCurrentState = state;
+  g_status.dwWin32ExitCode = code;
+  g_status.dwWaitHint = waitHint;
+  g_status.dwControlsAccepted =
+      (state == SERVICE_RUNNING) ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_POWEREVENT) : 0;
+  if (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING)
+    g_status.dwCheckPoint++;
+  else
+    g_status.dwCheckPoint = 0;
+  if (g_handle) SetServiceStatus(g_handle, &g_status);
+}
+
+DWORD WINAPI Handler(DWORD control, DWORD, void*, void*) {
+  switch (control) {
+    case SERVICE_CONTROL_STOP:
+    case SERVICE_CONTROL_SHUTDOWN:
+      // Ask the engine to stop before telling the manager anything: the stop
+      // order is what keeps the machine online, and it happens inside Run().
+      Report(SERVICE_STOP_PENDING, NO_ERROR, 5000);
+      if (g_stop) SetEvent(g_stop);
+      return NO_ERROR;
+    case SERVICE_CONTROL_POWEREVENT:
+      // Waking from sleep jumps the clock; the engine clamps its own deltas,
+      // and the packet threads are still alive, so there is nothing to rebuild.
+      return NO_ERROR;
+    case SERVICE_CONTROL_INTERROGATE:
+      Report(g_status.dwCurrentState);
+      return NO_ERROR;
+    default:
+      return ERROR_CALL_NOT_IMPLEMENTED;
+  }
+}
+
+json StatusJson(Engine& eng, Config& cfg) {
+  json j;
+  j["downBps"] = eng.totalDownBps();
+  j["upBps"] = eng.totalUpBps();
+  j["gameMode"] = eng.engaged();
+  j["engagedGame"] = eng.engagedGame();
+  j["panic"] = eng.panic();
+  j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
+  j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
+  j["connTracked"] = (long long)eng.connTracked();
+  j["pid"] = (int)GetCurrentProcessId();
+  json apps = json::array();
+  for (const auto& r : eng.snapshot()) {
+    if (r.downBps + r.upBps < 1024.0 && !r.throttled) continue;
+    apps.push_back({{"name", r.name},
+                    {"downBps", r.downBps},
+                    {"upBps", r.upBps},
+                    {"level", r.level},
+                    {"throttled", r.throttled}});
+  }
+  j["apps"] = apps;
+  json qs = json::array();
+  for (const auto& q : eng.quotaStatus())
+    qs.push_back({{"id", q.id},
+                  {"app", q.app},
+                  {"usedMB", q.used / (1024ull * 1024ull)},
+                  {"limitMB", q.limit / (1024ull * 1024ull)},
+                  {"reached", q.reached},
+                  {"action", q.action}});
+  j["quotas"] = qs;
+  return j;
+}
+
+// Write a file whole or not at all: a half written config on a power cut is a
+// config the next start cannot read.
+bool WriteAtomically(const std::filesystem::path& path, const std::string& text, std::string& err) {
+  auto tmp = path;
+  tmp += L".tmp";
+  {
+    std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
+    if (!f) {
+      err = "cannot write " + tmp.string();
+      return false;
+    }
+    f << text;
+    f.flush();
+    if (!f) {
+      err = "cannot finish writing " + tmp.string();
+      return false;
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(tmp, path, ec);
+  if (ec) {
+    // Rename over an existing file can fail on Windows; replace it explicitly.
+    std::filesystem::remove(path, ec);
+    ec.clear();
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+      err = "cannot replace " + path.string();
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok) {
+  json req = json::parse(body, nullptr, false);
+  ok = false;
+  if (req.is_discarded() || !req.is_object() || !req.contains("cmd")) {
+    return json{{"ok", false}, {"error", "request is not JSON with a cmd"}}.dump();
+  }
+  json out;
+  out["id"] = req.value("id", (unsigned long long)0);
+  const std::string c = req.value("cmd", std::string());
+  const json args = req.value("args", json::object());
+
+  if (c == ipc::cmd::kStatus) {
+    out["status"] = StatusJson(eng, cfg);
+  } else if (c == ipc::cmd::kSnapshot) {
+    json apps = json::array();
+    for (const auto& r : eng.snapshot())
+      apps.push_back({{"name", r.name},
+                      {"pid", (int)r.pid},
+                      {"downBps", r.downBps},
+                      {"upBps", r.upBps},
+                      {"level", r.level},
+                      {"throttled", r.throttled},
+                      {"blocked", r.blocked}});
+    out["apps"] = apps;
+  } else if (c == ipc::cmd::kPanic) {
+    eng.setPanic(args.value("on", false));
+    out["panic"] = eng.panic();
+  } else if (c == ipc::cmd::kGameEngage) {
+    const std::string game = args.value("game", std::string());
+    if (game.empty()) {
+      return json{{"ok", false}, {"error", "game.engage needs a game"}}.dump();
+    }
+    eng.engage(game);
+    out["engagedGame"] = eng.engagedGame();
+  } else if (c == ipc::cmd::kGameDisengage) {
+    eng.disengage();
+  } else if (c == ipc::cmd::kQuotaTopUp) {
+    const std::string id = args.value("id", std::string());
+    const long long mb = args.value("mb", (long long)0);
+    bool found = false;
+    {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      for (auto& q : cfg.quotas) {
+        if (q.id != id) continue;
+        if (mb > 0) q.extraBytes += (uint64_t)mb * 1024ull * 1024ull;
+        found = true;
+      }
+    }
+    if (!found) return json{{"ok", false}, {"error", "no quota with that id"}}.dump();
+    cfg.save();
+    out["quotas"] = json::array();
+    for (const auto& q : eng.quotaStatus())
+      out["quotas"].push_back({{"id", q.id}, {"usedMB", q.used / (1024ull * 1024ull)}});
+  } else if (c == ipc::cmd::kQuotaReset) {
+    eng.resetQuota(args.value("id", std::string()));
+  } else if (c == ipc::cmd::kHistory) {
+    const std::string app = args.value("app", std::string());
+    json days = json::array();
+    for (const auto& d : eng.appHistory(app))
+      days.push_back({{"day", d.day}, {"date", stats::DayText(d.day)}, {"down", d.down}, {"up", d.up}});
+    out["app"] = app;
+    out["days"] = days;
+    out["apps"] = eng.historyApps();
+  } else if (c == ipc::cmd::kConnections) {
+    const size_t max = (size_t)args.value("max", (long long)200);
+    json rows = json::array();
+    for (const auto& e : eng.recentConnections(max))
+      rows.push_back({{"ts", e.ts},
+                      {"app", e.app},
+                      {"remote", e.remote},
+                      {"remotePort", e.remotePort},
+                      {"proto", (int)e.proto},
+                      {"verdict", stats::VerdictName(e.verdict)},
+                      {"rule", e.rule}});
+    out["connections"] = rows;
+  } else if (c == ipc::cmd::kExport) {
+    const std::string dir = args.value("dir", std::string());
+    if (dir.empty()) return json{{"ok", false}, {"error", "export needs a dir"}}.dump();
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(dir), ec);
+    std::string err;
+    if (!WriteAtomically(std::filesystem::path(dir) / L"flowlock-history.csv", eng.exportHistoryCsv(), err))
+      return json{{"ok", false}, {"error", err}}.dump();
+    json rows;
+    std::string conn = "time,app,remote,remote_port,protocol,verdict,rule\n";
+    for (const auto& e : eng.recentConnections(20000))
+      conn += std::to_string(e.ts) + "," + stats::CsvCell(e.app) + "," + stats::CsvCell(e.remote) + "," +
+              std::to_string(e.remotePort) + "," + (e.proto == 6 ? "tcp" : e.proto == 17 ? "udp" : "other") +
+              "," + stats::VerdictName(e.verdict) + "," + stats::CsvCell(e.rule) + "\n";
+    if (!WriteAtomically(std::filesystem::path(dir) / L"flowlock-connections.csv", conn, err))
+      return json{{"ok", false}, {"error", err}}.dump();
+    out["dir"] = dir;
+  } else if (c == ipc::cmd::kGetConfig) {
+    std::ifstream f(FlowLockDataDir() / L"config.json");
+    out["config"] = f ? std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>())
+                      : std::string("{}");
+  } else if (c == ipc::cmd::kSetConfig) {
+    const std::string text = args.value("config", std::string());
+    json parsed = json::parse(text, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object())
+      return json{{"ok", false}, {"error", "config is not a JSON object"}}.dump();
+    std::string err;
+    if (!WriteAtomically(FlowLockDataDir() / L"config.json", text, err))
+      return json{{"ok", false}, {"error", err}}.dump();
+    // The engine re-reads the config every tick, so loading it here is all a
+    // change needs: no live structure is mutated from this thread.
+    cfg.load();
+    out["reloaded"] = true;
+  } else {
+    return json{{"ok", false}, {"error", "unknown command: " + c}}.dump();
+  }
+  out["ok"] = true;
+  ok = true;
+  return out.dump();
+}
+
+HANDLE CreateServerPipe() {
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  // The service and administrators may do anything; a signed-in user may read
+  // and write (that is the window), and nobody else may touch the pipe.
+  if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)",
+                                                           SDDL_REVISION_1, &sd, nullptr)) {
+    sa.lpSecurityDescriptor = sd;
+  }
+  HANDLE h = CreateNamedPipeW(ipc::kPipeName, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                              PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0,
+                              sa.lpSecurityDescriptor ? &sa : nullptr);
+  if (sd) LocalFree(sd);
+  return h;
+}
+
+// Wait for an overlapped operation to finish, but give up the wait every so
+// often so a stop request is never stuck behind a client that went quiet.
+bool WaitOverlapped(HANDLE pipe, OVERLAPPED& ov, DWORD& got, bool& stopped) {
+  stopped = false;
+  for (;;) {
+    DWORD w = WaitForSingleObject(ov.hEvent, 200);
+    if (w == WAIT_OBJECT_0) break;
+    if (w != WAIT_TIMEOUT) return false;
+    if (!g_running) {
+      CancelIo(pipe);
+      stopped = true;
+      return false;
+    }
+  }
+  return GetOverlappedResult(pipe, &ov, &got, FALSE) != 0;
+}
+
+void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
+  ipc::Parser parser;
+  char buf[16384];
+  for (;;) {
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) return;
+    DWORD got = 0;
+    bool stopped = false;
+    BOOL started = ReadFile(pipe, buf, sizeof(buf), nullptr, &ov);
+    bool okRead = false;
+    if (started) {
+      okRead = GetOverlappedResult(pipe, &ov, &got, TRUE) != 0;
+    } else if (GetLastError() == ERROR_IO_PENDING) {
+      okRead = WaitOverlapped(pipe, ov, got, stopped);
+    }
+    CloseHandle(ov.hEvent);
+    if (stopped || !okRead || got == 0) return;
+    parser.feed(buf, got);
+    ipc::Type type{};
+    std::string body;
+    while (parser.next(type, body)) {
+      if (type != ipc::Type::Request) continue;
+      bool ok = false;
+      std::string reply = Handle(eng, cfg, body, ok);
+      std::string frame = ipc::Encode(ipc::Type::Reply, reply);
+      DWORD written = 0;
+      if (!WriteFile(pipe, frame.data(), (DWORD)frame.size(), &written, nullptr)) return;
+    }
+    if (parser.bad()) return;
+  }
+}
+
+void PipeLoop(Engine* eng, Config* cfg) {
+  while (g_running) {
+    HANDLE pipe = CreateServerPipe();
+    if (pipe == INVALID_HANDLE_VALUE) {
+      Sleep(500);
+      continue;
+    }
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) {
+      CloseHandle(pipe);
+      return;
+    }
+    BOOL connected = ConnectNamedPipe(pipe, &ov);
+    DWORD got = 0;
+    bool stopped = false;
+    if (!connected && GetLastError() == ERROR_IO_PENDING) {
+      connected = WaitOverlapped(pipe, ov, got, stopped);
+    } else if (!connected && GetLastError() == ERROR_PIPE_CONNECTED) {
+      connected = TRUE;
+    }
+    CloseHandle(ov.hEvent);
+    if (!g_running || stopped) {
+      CloseHandle(pipe);
+      break;
+    }
+    if (connected) ServeClient(pipe, *eng, *cfg);
+    FlushFileBuffers(pipe);
+    DisconnectNamedPipe(pipe);
+    CloseHandle(pipe);
+  }
+}
+
+void WINAPI ServiceMain(DWORD, wchar_t**) {
+  g_handle = RegisterServiceCtrlHandlerExW(kName, Handler, nullptr);
+  if (!g_handle) return;
+  Report(SERVICE_START_PENDING, NO_ERROR, 10000);
+
+  g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (!g_stop) {
+    Report(SERVICE_STOPPED, GetLastError());
+    return;
+  }
+
+  // The service's files live where the service can find them again: under
+  // ProgramData, not under the profile of whoever happens to be logged in.
+  UseMachineStorage(true);
+
+  static Config cfg;
+  cfg.load();
+  static Engine engine(cfg);
+  std::string err;
+  // Order: config, then the pipe, then the driver handle. A window that
+  // connects before the engine is up gets a clear error, not a hang.
+  if (!engine.start(err)) {
+    // No driver means no enforcement. Say so and stop, rather than run and
+    // pretend: the window reports the service is not running.
+    Report(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
+    return;
+  }
+  g_engine = &engine;
+  g_running = true;
+  std::thread pipes(PipeLoop, &engine, &cfg);
+  Report(SERVICE_RUNNING);
+
+  WaitForSingleObject(g_stop, INFINITE);
+
+  g_running = false;
+  Report(SERVICE_STOP_PENDING, NO_ERROR, 10000);
+  // Stop order matters more than start order: the engine shuts its handles
+  // down first so the machine's traffic flows natively again, and only then
+  // are the threads joined.
+  engine.stop();
+  if (pipes.joinable()) pipes.join();
+  g_engine = nullptr;
+  CloseHandle(g_stop);
+  g_stop = nullptr;
+  Report(SERVICE_STOPPED);
+}
+
+}  // namespace
+
+int Run() {
+  SERVICE_TABLE_ENTRYW table[] = {{(LPWSTR)kName, ServiceMain}, {nullptr, nullptr}};
+  if (!StartServiceCtrlDispatcherW(table)) {
+    // Not started by the manager: that is not an error worth a dialog, but the
+    // caller should know it did nothing.
+    return 2;
+  }
+  return 0;
+}
+
+bool Install(std::wstring& err) {
+  wchar_t path[MAX_PATH]{};
+  if (!GetModuleFileNameW(nullptr, path, MAX_PATH)) {
+    err = L"cannot find the exe path";
+    return false;
+  }
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE);
+  if (!scm) {
+    err = L"cannot open the service manager (administrator rights are needed)";
+    return false;
+  }
+  std::wstring cmd = L"\"" + std::wstring(path) + L"\" --service";
+  SC_HANDLE svc = CreateServiceW(scm, kName, kDisplay, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
+                                 SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, cmd.c_str(), nullptr, nullptr,
+                                 nullptr, L"LocalSystem", nullptr);
+  if (!svc) {
+    DWORD e = GetLastError();
+    CloseServiceHandle(scm);
+    if (e == ERROR_SERVICE_EXISTS) {
+      err = L"the service is already installed";
+    } else {
+      err = L"cannot create the service (error " + std::to_wstring(e) + L")";
+    }
+    return false;
+  }
+  // If it dies, the manager brings it back: enforcement is the point.
+  SC_ACTION actions[3] = {{SC_ACTION_RESTART, 1000}, {SC_ACTION_RESTART, 2000}, {SC_ACTION_NONE, 0}};
+  SERVICE_FAILURE_ACTIONSW fa{};
+  fa.dwResetPeriod = 60;
+  fa.cActions = 3;
+  fa.lpsaActions = actions;
+  ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS, &fa);
+  SERVICE_DESCRIPTIONW desc{};
+  desc.lpDescription = (LPWSTR)kAbout;
+  ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &desc);
+  CloseServiceHandle(svc);
+  CloseServiceHandle(scm);
+  return true;
+}
+
+bool ServiceRunning() {
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!scm) return false;
+  SC_HANDLE svc = OpenServiceW(scm, kName, SERVICE_QUERY_STATUS);
+  bool running = false;
+  if (svc) {
+    SERVICE_STATUS st{};
+    if (QueryServiceStatus(svc, &st)) running = st.dwCurrentState == SERVICE_RUNNING;
+    CloseServiceHandle(svc);
+  }
+  CloseServiceHandle(scm);
+  return running;
+}
+
+bool Uninstall(std::wstring& err) {
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!scm) {
+    err = L"cannot open the service manager (administrator rights are needed)";
+    return false;
+  }
+  SC_HANDLE svc = OpenServiceW(scm, kName, SERVICE_STOP | DELETE | SERVICE_QUERY_STATUS);
+  if (!svc) {
+    CloseServiceHandle(scm);
+    err = L"the service is not installed";
+    return false;
+  }
+  SERVICE_STATUS st{};
+  ControlService(svc, SERVICE_CONTROL_STOP, &st);
+  bool ok = DeleteService(svc) != 0;
+  if (!ok) err = L"cannot delete the service (error " + std::to_wstring(GetLastError()) + L")";
+  CloseServiceHandle(svc);
+  CloseServiceHandle(scm);
+  return ok;
+}
+
+}  // namespace svc

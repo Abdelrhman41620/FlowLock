@@ -23,8 +23,11 @@ struct Rule {
   bool block = false;
 };
 
-// %APPDATA%\FlowLock, created if missing.
+// %APPDATA%\FlowLock, created if missing. When the engine runs as a Windows
+// service this is C:\ProgramData\FlowLock instead, because LocalSystem has a
+// different %APPDATA% than the person logged in and both sides must agree.
 std::filesystem::path FlowLockDataDir();
+void UseMachineStorage(bool on);
 
 struct Config {
   std::mutex m;
