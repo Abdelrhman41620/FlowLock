@@ -1,73 +1,66 @@
-<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FlowLock {{VERSION}}</title>
-<meta name="description" content="FlowLock: أداة ويندوز للبينج ووضع الألعاب وإصلاح الصوت والـVPN. تحميل مباشر.">
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #0e1116; color: #e8ecf3;
-         font: 16px/1.7 "Segoe UI", Tahoma, system-ui, sans-serif; }
-  .wrap { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
-  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -.3px; }
-  .sub { color: #93a0b4; margin: 0 0 28px; }
-  .card { background: #161b23; border: 1px solid #222a36; border-radius: 14px;
-          padding: 22px; margin: 0 0 18px; }
-  .dl { display: inline-block; background: #4c8dff; color: #08101c; font-weight: 700;
-        text-decoration: none; padding: 14px 26px; border-radius: 10px; font-size: 18px; }
-  .dl:hover { background: #6ba0ff; }
-  .meta { color: #93a0b4; font-size: 14px; margin-top: 12px; }
-  code { background: #0b0f14; border: 1px solid #1e2632; border-radius: 6px;
-         padding: 2px 6px; font-size: 13px; word-break: break-all; }
-  h2 { font-size: 19px; margin: 0 0 10px; }
-  ul { margin: 0; padding-inline-start: 20px; }
-  li { margin: 6px 0; }
-  .en { direction: ltr; text-align: left; }
-  a { color: #7fb0ff; }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <h1>FlowLock {{VERSION}}</h1>
-  <p class="sub">أداة ويندوز واحدة: البينج، وضع الألعاب، إصلاح الصوت، والـVPN.</p>
-
-  <div class="card">
-    <a class="dl" href="{{FILE}}" download="FlowLock-{{VERSION}}-setup.exe">تحميل FlowLock {{VERSION}}</a>
-    <div class="meta">
-      الإصدار {{VERSION}} · {{SIZE}} · ويندوز 10/11 (64-بت)<br>
-      SHA-256: <code>{{SHA256}}</code>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>قبل ما تسطّب</h2>
-    <ul>
-      <li>التسطيب محتاج صلاحية أدمن، لأن FlowLock بيحمّل درايفر شبكة (WinDivert) عشان يعدّل الترافيك.</li>
-      <li>التطبيق مفتوح المصدر (MIT)، مفيش حسابات ولا تتبّع، والإعدادات بتفضل على جهازك.</li>
-      <li>نسخة 1.2.0 لسه موجودة لو حصلت مشكلة: <a href="FlowLock-Setup-1.2.0.bin" download="FlowLock-Setup-1.2.0.exe">تحميل 1.2.0</a></li>
-    </ul>
-  </div>
-
-  <div class="card">
-    <h2>الـVPN</h2>
-    <ul>
-      <li>اختار دولة من القائمة، وادوس ابدأ. القائمة بتتحدّث وقت ما تفتحها وكل نص ساعة.</li>
-      <li>لو النفق وقع، FlowLock بيرجّع نتك العادي ويقولك. مفيش kill switch.</li>
-      <li>السيرفرات مجانية من شبكة VPNGate بتاعة جامعة تسوكوبا، وبيانات الدخول vpn/vpn زي ما هي منشورة عندهم.</li>
-    </ul>
-  </div>
-
-  <div class="card en">
-    <h2>English</h2>
-    <ul>
-      <li>FlowLock {{VERSION}} for Windows 10/11 (64-bit). The installer needs Administrator because the app loads a network driver (WinDivert).</li>
-      <li>Open source (MIT), no accounts, no telemetry. Settings stay on your PC.</li>
-      <li>The VPN uses free relays published by VPNGate (University of Tsukuba) with their published vpn/vpn credentials. If a tunnel drops, your normal connection is restored and the app says so.</li>
-      <li>Download size {{SIZE}}, SHA-256 <code>{{SHA256}}</code>.</li>
-    </ul>
-  </div>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FlowLock - VYRON Windows gaming tool</title><meta name="description" content="FlowLock: VYRON's Windows gaming tool. It detects your game, puts one button over your screen, and cuts all network traffic except your game and Discord. Free."><link rel="icon" href="/assets/flowlock-logo.png"><link rel="stylesheet" href="/assets/site.css?v=98"><link rel="stylesheet" href="/assets/releases.css"><style>
+.fl-logo{width:66px;height:66px;border-radius:20px;display:block}
+.fl-hero{display:grid;gap:30px;align-items:center}
+.fl-cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
+.fl-cta a.fy-dlbtn{display:flex;align-items:center;justify-content:center;width:auto;min-height:58px;padding:16px 28px;font-size:15px;font-weight:800;background:linear-gradient(110deg,#7b2cbf,#9d4edd);color:#fff;border-radius:14px;text-decoration:none}
+.fl-cta a.fy-ghost{display:flex;align-items:center;justify-content:center;min-height:58px;padding:16px 24px;border-radius:14px;text-decoration:none}
+.fl-meta{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:18px;color:#80768e;font-size:12.5px;align-items:center}
+.fl-meta b{color:#c7c2d1;font-weight:600}
+.fl-free{display:inline-block;padding:4px 11px;border-radius:999px;font-size:10.5px;font-weight:800;letter-spacing:.6px;color:#0b1013;background:linear-gradient(110deg,#00f0ff,#7ce7ff)}
+.fl-shot{background:#0c0a15;border:5px solid #332844;border-bottom-width:16px;border-radius:18px;box-shadow:0 0 65px #6e239a30;padding:14px;min-height:300px}
+.fl-bar{display:flex;gap:5px;align-items:center;border-bottom:1px solid #30233e;padding-bottom:12px}
+.fl-bar i{width:6px;height:6px;border-radius:50%;background:#8a41c7}
+.fl-bar b{margin-inline-start:12px;color:#00f0ff;letter-spacing:4px;font-size:11px}
+.fl-orb{width:124px;height:124px;border-radius:50%;margin:26px auto;display:grid;place-items:center;background:radial-gradient(circle at 40% 35%,#ff9a2e,#a5310f);box-shadow:0 0 60px #ff8a1f55;font-weight:900;font-size:14px;color:#1a0f06;text-align:center;line-height:1.2;letter-spacing:.5px}
+.fl-row{padding:13px 12px;margin:9px 0;border:1px solid #3c254c;background:#191023;border-radius:10px;font-size:13px;color:#cfc8dc;display:flex;justify-content:space-between;gap:10px;align-items:center}
+.fl-row span.v{color:#00f0ff;white-space:nowrap}
+.fl-shot small{display:block;text-align:center;color:#80768e;font-size:11px;margin-top:10px}
+.fl-note{color:#80768e;font-size:11.5px;margin-top:12px;direction:ltr;text-align:start;word-break:break-all;font-family:ui-monospace,Menlo,monospace}
+.fl-steps li{margin-bottom:10px}
+.fl-hash{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.fl-hash button{border:1px solid #49315d;color:#c4bad6;background:#15101e;padding:7px 12px;border-radius:999px;font:inherit;font-size:11.5px;cursor:pointer}
+@media(min-width:1024px){.fl-hero{grid-template-columns:1.05fr 1fr}}
+@media(max-width:760px){.fl-hero{gap:22px}.fl-cta a.fy-dlbtn,.fl-cta a.fy-ghost{width:100%}.fl-shot{min-height:0}}
+.fl-feat{margin-top:38px}
+.fl-feat h2{font-size:clamp(22px,3vw,30px);margin:0 0 10px;color:#efe9f7}
+.fl-feat-sub{color:#a49bb4;font-size:14.5px;line-height:1.75;max-width:72ch;margin:0 0 22px}
+.fl-feat-grid{counter-reset:flf;display:grid;gap:14px;grid-template-columns:1fr}
+.fl-feat-grid article{counter-increment:flf;position:relative;background:linear-gradient(160deg,#0e0b1a,#141026);border:1px solid #2e2140;border-radius:16px;padding:20px 18px 18px;box-shadow:0 0 40px #6e239a1a}
+.fl-feat-grid article::before{content:counter(flf);position:absolute;top:15px;inset-inline-end:16px;font-size:12px;font-weight:800;color:#00f0ff;letter-spacing:1px;opacity:.8}
+.fl-feat-grid h3{margin:0 0 8px;font-size:15.5px;color:#efe9f7;line-height:1.45;padding-inline-end:28px}
+.fl-feat-grid p{margin:0;color:#a79db8;font-size:13.5px;line-height:1.75}
+.fl-doctor-note{display:block;margin-top:12px;padding-top:10px;border-top:1px dashed #3a2a4d;color:#8d839c;font-size:12px;line-height:1.7}
+@media(min-width:760px){.fl-feat-grid{grid-template-columns:1fr 1fr}}
+@media(min-width:1024px){.fl-feat-grid{grid-template-columns:repeat(3,1fr)}}
+.fl-feat+.dl-bottom{margin-top:14px}</style></head><body class="fy-download"><header id="fy-bar"></header><main class="dl-wrap">
+<section class="fl-hero"><div class="dl-copy">
+<span data-dlen="VYRON GAMING TOOL &middot; WINDOWS" data-dlar="أداة جيمنج من VYRON &middot; ويندوز" class="fy-hbadge">VYRON GAMING TOOL &middot; WINDOWS</span>
+<h1>FlowLock</h1>
+<p data-dlen="FlowLock is VYRON's Windows gaming tool. It spots when your game starts and puts one button over your screen: press it and all network traffic is cut except your game and Discord, so nothing in the background is eating your connection. You can also cap any app's speed or block it outright, and switch on a VPN to a country of your choice when you need one. 100% free." data-dlar="FlowLock أداة من VYRON للويندوز: بتعرف إنك دخلت اللعبة، وتطلّع لك زرار واحد فوق الشاشة. تدوس عليه، والنت يتقفل على كل حاجة إلا اللعبة وديسكورد، فمفيش تحميل ولا تطبيق في الخلفية بياخد من السرعة. وكمان تقدر تحدّد سرعة أي تطبيق أو تحظره. مجاني 100%.">FlowLock is VYRON's Windows gaming tool. It spots when your game starts and puts one button over your screen: press it and all network traffic is cut except your game and Discord, so nothing in the background is eating your connection. You can also cap any app's speed or block it outright. 100% free.</p>
+<div class="fl-cta"><a class="fy-dlbtn" href="{{FILE}}" download="{{EXE}}"><span data-dlen="Download FlowLock for Windows" data-dlar="تحميل FlowLock للويندوز">Download FlowLock for Windows</span></a><a class="fy-btn fy-ghost" href="#install" data-dlen="How to install" data-dlar="إزاي تثبته؟">How to install</a></div>
+<div class="fl-meta"><span class="fl-free" data-dlen="100% FREE" data-dlar="مجاني 100%">100% FREE</span><span><span data-dlen="Version" data-dlar="الإصدار">Version</span> <b>{{VERSION}}</b></span><span><span data-dlen="Size" data-dlar="الحجم">Size</span> <b>{{SIZE}}</b></span><span><span data-dlen="Windows 10/11" data-dlar="ويندوز 10/11">Windows 10/11</span> <span dir="ltr">64-bit</span></span></div>
 </div>
-</body>
-</html>
+<div class="dl-visual"><div class="fl-shot"><div class="fl-bar"><i></i><i></i><i></i><b>FLOWLOCK</b></div><div class="fl-orb">GAME<br>MODE</div><div class="fl-row"><span data-dlen="Game detected:" data-dlar="اللعبة متعرّفة:">Game detected:</span><span dir="ltr">Valorant</span><span class="v" data-dlen="ready" data-dlar="جاهز">ready</span></div><div class="fl-row"><span data-dlen="Speed cap:" data-dlar="حد السرعة:">Speed cap:</span><span dir="ltr">200 KB/s</span><span class="v" data-dlen="locked" data-dlar="مقفول">locked</span></div><div class="fl-row"><span data-dlen="Allowed:" data-dlar="السماح:">Allowed:</span><span dir="auto" data-dlen="game + Discord" data-dlar="اللعبة + Discord">game + Discord</span><span class="v" data-dlen="on" data-dlar="مفعّل">on</span></div><small data-dlen="Illustrative preview" data-dlar="معاينة للشكل بس">Illustrative preview</small></div></div>
+</section>
+<section class="dl-perks"><article><h3 data-dlen="Detects your game" data-dlar="بيكشف اللعبة لوحده">Detects your game</h3><p data-dlen="The button appears over your screen when the game opens. Nothing is cut before you press it." data-dlar="الزرار يظهر فوق الشاشة أول ما اللعبة تفتح، ومفيش قطع للنت قبل ما تدوس.">The button appears over your screen when the game opens. Nothing is cut before you press it.</p></article><article><h3 data-dlen="Network for the game only" data-dlar="النت للعبة بس">Network for the game only</h3><p data-dlen="After the press, everything is closed except your game and Discord. The rest waits." data-dlar="بعد الضغط، كل حاجة تتقفل إلا اللعبة وديسكورد، والباقي يفضل مستني.">After the press, everything is closed except your game and Discord. The rest waits.</p></article><article><h3 data-dlen="Speed cap and blocking" data-dlar="تحكم في السرعة">Speed cap and blocking</h3><p data-dlen="Set any app's speed limit or block it completely, without digging through Windows settings." data-dlar="حدّد سرعة أي تطبيق أو احظره بالكامل من غير ما تلمس إعدادات الويندوز.">Set any app's speed limit or block it completely, without digging through Windows settings.</p></article></section>
+<section class="fl-feat" id="features"><h2 data-dlen="What makes FlowLock different" data-dlar="إيه اللي بيميّز FlowLock">What makes FlowLock different</h2><p class="fl-feat-sub" data-dlen="You stay in control. Nothing happens without your press, and the app tells you honestly what it can and cannot fix." data-dlar="إنت المتحكم. مفيش حاجة بتحصل من غير ما تضغط، والتطبيق بيقولك بصراحة إيه اللي يقدر يصلّحه وإيه اللي لأ.">You stay in control. Nothing happens without your press, and the app tells you honestly what it can and cannot fix.</p><div class="fl-feat-grid"><article><h3 data-dlen="Connection Doctor" data-dlar="طبيب الاتصال">Connection Doctor</h3><p data-dlen="Shows where lag and packet loss come from: your PC, Wi-Fi or cable, the router, or your provider. Tells you plainly when the router needs fixing. It cannot fix your router or provider." data-dlar="بيوريك الضياع واللاج جاي منين: جهازك، الواي فاي أو الكابل، الراوتر، أو الشركة. بيقولك بوضوح لو الراوتر محتاج إصلاح. مش بيصلّح الراوتر ولا الشركة.">Shows where lag and packet loss come from: your PC, Wi-Fi or cable, the router, or your provider. Tells you plainly when the router needs fixing. It cannot fix your router or provider.</p><small class="fl-doctor-note" data-dlen="This test uses small pings. It shows where the problem is. It cannot fix your router or your provider's line, and ping loss is not always the same as loss inside a game." data-dlar="الفحص ده بيستخدم بينجات صغيرة. بيوريك المشكلة فين. مش بيصلّح الراوتر ولا خط الشركة، وضياع البينج مش دايمًا زي الضياع جوه اللعبة.">This test uses small pings. It shows where the problem is. It cannot fix your router or your provider's line, and ping loss is not always the same as loss inside a game.</small></article><article><h3 data-dlen="Game mode that waits for you" data-dlar="وضع ألعاب بيستناك">Game mode that waits for you</h3><p data-dlen="Detects your game, then only shows a button. Nothing is cut until you press it. Then only the game, Discord and your own list stay online." data-dlar="بيكتشف اللعبة وبعدين بيظهر زر بس. مفيش حاجة بتتقطع غير لما تضغط. وبعدها اللعبة وDiscord وقائمتك بس يفضلوا أونلاين.">Detects your game, then only shows a button. Nothing is cut until you press it. Then only the game, Discord and your own list stay online.</p></article><article><h3 data-dlen="Limits and block, app by app" data-dlar="حدود وحظر لكل تطبيق">Limits and block, app by app</h3><p data-dlen="Set a speed limit or block for any app on this PC, one by one." data-dlar="حدّد سرعة أو احظر أي تطبيق على الجهاز، واحد واحد.">Set a speed limit or block for any app on this PC, one by one.</p></article><article><h3 data-dlen="Ping Guard" data-dlar="حارس البينج">Ping Guard</h3><p data-dlen="Slows background apps on this PC when your ping rises, then lets them go." data-dlar="بيبطّأ التطبيقات الخلفية على الجهاز لما البينج يعلى، وبعدين بيسيبها.">Slows background apps on this PC when your ping rises, then lets them go.</p></article><article><h3 data-dlen="Your own allow list" data-dlar="قائمتك الخاصة">Your own allow list</h3><p data-dlen="Choose which apps stay online in game mode." data-dlar="اختار أنهي تطبيقات تفضل أونلاين في وضع الألعاب.">Choose which apps stay online in game mode.</p></article><article><h3 data-dlen="Works without the driver" data-dlar="شغّال من غير الدرايفر">Works without the driver</h3><p data-dlen="An optional mode that loads no network driver and runs only the Connection Doctor." data-dlar="وضع اختياري مش بيحمّل درايفر الشبكة وبيشغّل طبيب الاتصال بس.">An optional mode that loads no network driver and runs only the Connection Doctor.</p></article><article><h3 data-dlen="Voice Fix (optional)" data-dlar="إصلاح الصوت (اختياري)">Voice Fix (optional)</h3><p data-dlen="A tab that helps you install TalkU, a community voice-chat tool made by its own authors, not VYRON. One press downloads the official release from its GitHub page, checks it against the hash GitHub publishes, then opens its installer. Voice passes through their server." data-dlar="تاب بيساعدك تسطّب TalkU، أداة مجتمعية للفويس شات عملها أصحابها، مش VYRON. ضغطة واحدة بتحمّل النسخة الرسمية من صفحتهم على GitHub، وتتأكد من الـ hash المنشور، وبعدين تفتح التنصيب. الصوت بيعدي على سيرفرهم.">A tab that helps you install TalkU, a community voice-chat tool made by its own authors, not VYRON. One press downloads the official release from its GitHub page, checks it against the hash GitHub publishes, then opens its installer. Voice passes through their server.</p></article><article><h3 data-dlen="VPN, on demand" data-dlar="VPN وقت الحاجة">VPN, on demand</h3><p data-dlen="A tab with a country list, each country with its flag and how many relays it has right now. Pick one, press Start, and your connection goes out from there until you press Stop. The relays are free ones published by VPNGate (University of Tsukuba) with their published vpn/vpn login, not VYRON servers, so traffic passes through volunteers' machines. If the tunnel drops, your normal connection comes back and the app tells you; there is no kill switch." data-dlar="تاب فيه لستة دول، وكل دولة جنبها علمها وعدد السيرفرات المتاحة فيها دلوقتي. اختار واحدة واضغط ابدأ، واتصالك يخرج من هناك لحد ما تدوس إيقاف. السيرفرات مجانية منشورة من VPNGate (جامعة تسوكوبا) ببيانات الدخول vpn/vpn المنشورة عندهم، مش سيرفرات VYRON، يعني الترافيك بيعدي من أجهزة متطوعين. ولو النفق وقع، نتك العادي بيرجع والتطبيق بيقولك؛ مفيش kill switch.">A tab with a country list, each country with its flag and how many relays it has right now. Pick one, press Start, and your connection goes out from there until you press Stop. The relays are free ones published by VPNGate (University of Tsukuba) with their published vpn/vpn login, not VYRON servers, so traffic passes through volunteers' machines. If the tunnel drops, your normal connection comes back and the app tells you; there is no kill switch.</p></article><article><h3 data-dlen="Private by design" data-dlar="خصوصية من الأساس">Private by design</h3><p data-dlen="Open source (MIT). No accounts and no telemetry code. Settings stay on your PC. The only traffic it sends itself is the ping test." data-dlar="مفتوح المصدر (MIT). مفيش حسابات ولا كود تتبّع. الإعدادات بتفضل على جهازك. الترافيك الوحيد اللي بيبعته بنفسه هو فحص البينج.">Open source (MIT). No accounts and no telemetry code. Settings stay on your PC. The only traffic it sends itself is the ping test.</p></article><article><h3 data-dlen="Made for gamers here" data-dlar="متعمل لينا">Made for gamers here</h3><p data-dlen="Arabic and English, 7 themes (Eye Comfort by default), a panic-mute hotkey and an on-screen speed pill." data-dlar="عربي وإنجليزي، 7 ثيمات (راحة العين افتراضي)، اختصار كتم الطوارئ، وشريط سرعة على الشاشة.">Arabic and English, 7 themes (Eye Comfort by default), a panic-mute hotkey and an on-screen speed pill.</p></article><article><h3 data-dlen="Open about what it touches" data-dlar="واضح في اللي بيلمسه">Open about what it touches</h3><p data-dlen="Needs Administrator to use the WinDivert driver, which sees network packets so it can count and limit them. It reads running app names and the active window title to detect games. It does not edit the registry and does not touch other programs." data-dlar="محتاج صلاحية أدمن عشان يستخدم درايفر WinDivert، اللي بيشوف باكتات الشبكة عشان يعدّها ويحدّها. بيقرأ أسماء التطبيقات الشغالة وعنوان النافذة النشطة عشان يكتشف الألعاب. مش بيعدّل الريجستري ومش بيلمس برامج تانية.">Needs Administrator to use the WinDivert driver, which sees network packets so it can count and limit them. It reads running app names and the active window title to detect games. It does not edit the registry and does not touch other programs.</p></article></div></section><section class="dl-bottom"><article class="dl-panel" id="install"><h2 data-dlen="Quick install guide" data-dlar="دليل التثبيت السريع">Quick install guide</h2><ol class="fl-steps"><li data-dlen="Download {{EXE}} from the button above." data-dlar="نزّل {{EXE}} من الزرار اللي فوق.">Download {{EXE}} from the button above.</li><li data-dlen="Run the file. If Windows shows &quot;Windows protected your PC&quot;, click More info, then Run anyway. The file is not code signed yet." data-dlar="شغّل الملف. لو ويندوز طلّع &quot;Windows protected your PC&quot; اضغط More info ثم Run anyway. الملف مش موقّع رقميًا لحد دلوقتي.">Run the file. If Windows shows &quot;Windows protected your PC&quot;, click More info, then Run anyway. The file is not code signed yet.</li><li data-dlen="Open FlowLock from the Start menu and leave it running in the tray." data-dlar="افتح FlowLock من قائمة ابدأ وسيبه شغال في التراي.">Open FlowLock from the Start menu and leave it running in the tray.</li><li data-dlen="To remove it later, uninstall FlowLock from Windows Settings, Apps." data-dlar="لو عايز تشيله، اعمل إلغاء تثبيت لـ FlowLock من إعدادات ويندوز، التطبيقات.">To remove it later, uninstall FlowLock from Windows Settings, Apps.</li></ol></article><article class="dl-panel"><h2 data-dlen="What's new in {{VERSION}}" data-dlar="الجديد في {{VERSION}}">What's new in {{VERSION}}</h2><p data-dlen="New VPN tab: a country list with flags and live relay counts, one press to connect and one to stop. It is on demand only: nothing connects at startup, and nothing runs in the background. If a tunnel drops, your normal connection is restored and the app says so." data-dlar="تاب VPN جديد: لستة دول بالأعلام وعدد السيرفرات المتاحة دلوقتي، ضغطة توصّل وضغطة تقفل. شغّال وقت الحاجة بس: مفيش اتصال مع تشغيل البرنامج ومفيش حاجة شغالة في الخلفية. ولو النفق وقع، نتك العادي بيرجع والتطبيق بيقولك.">New VPN tab: a country list with flags and live relay counts, one press to connect and one to stop. It is on demand only: nothing connects at startup, and nothing runs in the background. If a tunnel drops, your normal connection is restored and the app says so.</p><p data-dlen="The Voice Fix tab is now Voice Fix in Valorant, and the tab order is the one you asked for." data-dlar="تاب إصلاح الصوت بقى إصلاح الصوت في فالورانت، وترتيب التابات زي ما طلبته.">The Voice Fix tab is now Voice Fix in Valorant, and the tab order is the one you asked for.</p><p data-dlen="New Connection Doctor tab: a 45-second check that shows whether the problem is your PC, Wi-Fi, the router or your provider. It cannot fix your router or provider." data-dlar="تبويب جديد: طبيب الاتصال. فحص في 45 ثانية بيوريك المشكلة من جهازك، الواي فاي، الراوتر ولا الشركة. مش بيصلّح الراوتر ولا الشركة.">New Connection Doctor tab: a 45-second check that shows whether the problem is your PC, Wi-Fi, the router or your provider. It cannot fix your router or provider.</p><p data-dlen="New Light mode: works without a network driver, using Windows Firewall for blocking and Windows QoS for upload limits. Speeds are not measured in this mode." data-dlar="وضع Light جديد: بيشتغل من غير درايفر شبكة، وبيستخدم Windows Firewall للحظر وWindows QoS لحدود الرفع. السرعات مش بتتقاس في الوضع ده.">New Light mode: works without a network driver, using Windows Firewall for blocking and Windows QoS for upload limits. Speeds are not measured in this mode.</p><p data-dlen="Download only from this page. The file is served by VYRON's own site." data-dlar="نزّل الملف من الصفحة دي بس. الملف بيتحمّل من موقع VYRON نفسه.">Download only from this page. The file is served by VYRON's own site.</p><div class="fl-hash"><button type="button" id="fl-copy" data-dlen="Copy SHA-256" data-dlar="انسخ SHA-256">Copy SHA-256</button><span id="fl-hash" class="fl-note">{{SHA256}}</span></div></article><p class="fl-note" style="text-align:center;margin:14px 0 0"><span data-dlen="Older versions:" data-dlar="إصدارات أقدم:">Older versions:</span> <a href="/downloads/FlowLock-Setup-1.2.0-8ba3214b.bin" download="FlowLock-Setup-1.2.0.exe">1.2.0</a> · <a href="/downloads/FlowLock-Setup-1.1.0-0fc4462.bin" download="FlowLock-Setup-1.1.0.exe">1.1.0</a> · <a href="/flowlock/v1.1.0-e72138e/FlowLock-Setup-1.1.0.bin" download="FlowLock-Setup-1.1.0-e72138e.exe">1.1.0 (e72138e)</a></p></section>
+</main><footer id="fy-footer"></footer><script src="/assets/site.js?v=117"></script><script>
+(function(){
+  function apply(){
+    var ar=document.documentElement.lang==='ar';
+    document.querySelectorAll('[data-dlen]').forEach(function(n){
+      var t=n.getAttribute(ar?'data-dlar':'data-dlen');
+      if(t!==null)n.textContent=t;
+    });
+  }
+  apply();
+  new MutationObserver(apply).observe(document.documentElement,{attributes:true,attributeFilter:['lang','dir']});
+  var b=document.getElementById('fl-copy');
+  if(b)b.addEventListener('click',function(){
+    var h=document.getElementById('fl-hash').textContent.trim();
+    try{navigator.clipboard.writeText(h);}catch(e){}
+    b.textContent=document.documentElement.lang==='ar'?'اتنسخ':'Copied';
+    setTimeout(apply,1400);
+  });
+})();
+</script></body></html>
