@@ -404,9 +404,9 @@ bool GhostPill(const char* text, const Theme& t) {
 // translated.
 bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float scale, bool rtl,
               float height, bool compact) {
-  // Gemini's rail anatomy: 36px rows for the working views, 32px for the
-  // pinned system pages, 8px radius, a 6px dot 8px after the name, and a 3x20
-  // accent pill on the reading edge when selected.
+  // The mock's rail anatomy: 36px rows, 8px radius, a muted dot 8px after the
+  // name, and a selected state that is only a shade lighter than the panel. No
+  // accent bar, nothing that pops: the pill is the whole selection signal.
   const float h = height * scale;
   ImVec2 p = ImGui::GetCursorScreenPos();
   float w = ImGui::GetContentRegionAvail().x;
@@ -417,12 +417,6 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
   if (sel || hovered) {
     const ImU32 bgc = ImGui::ColorConvertFloat4ToU32(sel ? t.cardHi : t.card);
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bgc, 8 * scale);
-  }
-  if (sel) {
-    const float barW = 3 * scale, barH = 20 * scale;
-    const float bx = rtl ? (p.x + w - barW) : p.x;
-    dl->AddRectFilled(ImVec2(bx, p.y + (h - barH) * 0.5f), ImVec2(bx + barW, p.y + (h + barH) * 0.5f),
-                      ImGui::ColorConvertFloat4ToU32(t.accent), barW * 0.5f);
   }
   ImGui::SetWindowFontScale(compact ? (12.f / 15.f) : 1.0f);
   ImVec2 ts = ImGui::CalcTextSize(label);
@@ -439,33 +433,15 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
     const float tx = p.x + w - pad - ts.x;
     dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(txtc), label);
     dl->AddCircleFilled(ImVec2(tx - gapDot - dotR, p.y + h * 0.5f), dotR,
-                        ImGui::ColorConvertFloat4ToU32(sel ? t.accent : Mix(t.dim, t.card, 0.45f)));
+                        ImGui::ColorConvertFloat4ToU32(Mix(t.good, t.card, sel ? 0.15f : 0.55f)));
   } else {
     const float tx = p.x + pad;
     dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(txtc), label);
     dl->AddCircleFilled(ImVec2(tx + ts.x + gapDot + dotR, p.y + h * 0.5f), dotR,
-                        ImGui::ColorConvertFloat4ToU32(sel ? t.accent : Mix(t.dim, t.card, 0.45f)));
+                        ImGui::ColorConvertFloat4ToU32(Mix(t.good, t.card, sel ? 0.15f : 0.55f)));
   }
   ImGui::SetWindowFontScale(1.0f);
   return hit;
-}
-
-// A labelled rule between the two working tiers. It has to read as structure:
-// a 1px hairline, the label on the reading side, and the same air above and
-// below it, so nothing looks like an accidental gap.
-void RailDivider(const char* label, const Theme& t, float scale, bool rtl) {
-  const float above = 12 * scale, below = 12 * scale;
-  ImGui::Dummy(ImVec2(0, above));
-  ImVec2 p = ImGui::GetCursorScreenPos();
-  float w = ImGui::GetContentRegionAvail().x;
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddLine(ImVec2(p.x, p.y + 0.5f), ImVec2(p.x + w, p.y + 0.5f), IM_COL32(255, 255, 255, 26), 1.0f);
-  ImGui::SetWindowFontScale(12.f / 15.f);
-  ImVec2 ts = ImGui::CalcTextSize(label);
-  const float lx = rtl ? (p.x + w - 14 * scale - ts.x) : (p.x + 14 * scale);
-  dl->AddText(ImVec2(lx, p.y + 8 * scale), ImGui::ColorConvertFloat4ToU32(Mix(t.dim, t.bg, 0.1f)), label);
-  ImGui::SetWindowFontScale(1.0f);
-  ImGui::Dummy(ImVec2(0, 8 * scale + ts.y + below));
 }
 
 // On the light palettes a 5.5% white hairline over a white card is invisible,
@@ -555,11 +531,10 @@ void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
 // The mock's card heading: the title in the accent, with a small muted note
 // pinned to the far edge of the same line.
 void CardTitle(const char* title, const char* meta, const Theme& t, float scale) {
-  // A card title has to sit a clear step above the body, not half a point: at
-  // 15px against a 13.5px body every screen read as one flat wall of text,
-  // which is what made it look scattered. 17.5px is the step, and it still
-  // fits the 30px title block the card heights are measured with.
-  ImGui::SetWindowFontScale(20.f / 15.f);
+  // The mock keeps its hierarchy in one place: the hero number is the only
+  // display type on the screen, and a card title is body size in the accent.
+  // Scaling every title up is what made the panes shout.
+  ImGui::SetWindowFontScale(1.0f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
   Txt(title);
   ImGui::PopStyleColor();
@@ -1183,25 +1158,22 @@ void UiRuntime::drawRail(float w, float h) {
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 3 * scale_));
   ImGui::BeginChild("##rail", ImVec2(w, h), ImGuiChildFlags_None);
   static const struct { const char* key; int tab; } kLive[] = {
-      {"apps", 0}, {"game", 1}, {"ping", 2}, {"limits", 9}, {"history", 10}, {"doctor", 3}};
-  static const struct { const char* key; int tab; } kTools[] = {{"voicefix_short", 4}, {"vpn", 5}};
-  static const struct { const char* key; int tab; } kSystem[] = {
-      {"settings", 6}, {"features", 7}, {"about", 8}};
+      {"apps", 0},     {"game", 1},  {"ping", 2},     {"limits", 9},  {"history", 10},
+      {"doctor", 3},   {"voicefix_short", 4}, {"vpn", 5}, {"features", 7}};
+  static const struct { const char* key; int tab; } kSystem[] = {{"settings", 6}, {"about", 8}};
   for (const auto& it : kLive) {
     if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 36, false)) tab_ = it.tab;
   }
-  RailDivider(Tr("rail_more", lang), t, scale_, rtl);
-  for (const auto& it : kTools) {
-    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 36, false)) tab_ = it.tab;
-  }
+  // Settings and About are anchored to the bottom edge. The mock has no rule
+  // between the groups: the empty stretch is the separation, so it has to be a
+  // stretch, not a gap of a few pixels.
   {
-    const float sysH = 32 * scale_, sysGap = 3 * scale_, lift = 10 * scale_;
-    const float need = sysH * 3 + sysGap * 2 + lift;
-    float spacer = ImGui::GetContentRegionAvail().y - need;
+    const float need = 36 * scale_ * 2 + 3 * scale_;
+    const float spacer = ImGui::GetContentRegionAvail().y - need;
     if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
   }
   for (const auto& it : kSystem) {
-    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 32, true)) tab_ = it.tab;
+    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 36, false)) tab_ = it.tab;
   }
   ImGui::EndChild();
   ImGui::PopStyleVar(2);
