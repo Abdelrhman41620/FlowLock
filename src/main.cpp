@@ -22,6 +22,7 @@
 #include "ui/voicefix.h"
 #include "ui/i18n.h"
 #include "ui/osd.h"
+extern int g_gameScrollDemo;
 #include "ui/overlay.h"
 #include "util.h"
 
@@ -728,6 +729,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (th >= 0) g_cfg.theme = th;
     if (lg >= 0) g_cfg.lang = lg;
     if (c.find(L"--osd") != std::wstring::npos) g_cfg.osd = true;
+    if (c.find(L"--gamescroll") != std::wstring::npos) g_gameScrollDemo = 1;
     g_state.autoDoctor = num(L"--autodoctor=", 0);
     g_state.demoDoctor = num(L"--doctor-demo=", 0);
     g_state.vpnDemo = num(L"--vpn-demo=", 0);

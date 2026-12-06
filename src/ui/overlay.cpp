@@ -23,7 +23,7 @@ bool g_engaged = false;
 DWORD g_engagedAt = 0;
 int g_theme = 0;
 
-const int kW = 328, kH = 52;
+const int kW = 420, kH = 52;
 
 int S(int v) { return (int)((double)v * g_dpi / 96.0 + 0.5); }
 

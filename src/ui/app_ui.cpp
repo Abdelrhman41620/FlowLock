@@ -25,6 +25,8 @@
 #include "core/relays.h"
 #include "core/vpngate.h"
 #include "util.h"
+int g_gameScrollDemo = 0;  // screenshot aid: --gamescroll=1 shows the lower half of the Game Mode tab
+
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -1471,6 +1473,7 @@ void UiRuntime::drawGame() {
   bool engaged = st_->eng->engaged();
 
   ImGui::BeginChild("##gamescroll", ImVec2(0, 0));
+  if (g_gameScrollDemo > 0) { static int shown = 0; if (shown < 3) { ImGui::SetScrollY(100000.0f); shown++; } }
   const float cardW = ImGui::GetContentRegionAvail().x;
   const float gap = 12 * scale_;
   CardBeginAuto("##gmstate", cardW, t, scale_);
