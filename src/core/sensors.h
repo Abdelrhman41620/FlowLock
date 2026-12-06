@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Read-only machine figures for the in-game overlay. Nothing here touches the
 // game: no process injection, no Present hook, no kernel driver. Every value is

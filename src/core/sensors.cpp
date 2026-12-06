@@ -1,6 +1,7 @@
 #include "core/sensors.h"
 #include <windows.h>
-#include <pdh.h>\n#include <psapi.h>
+#include <pdh.h>
+#include <psapi.h>
 #include <tdh.h>
 #include <comdef.h>
 #include <wbemidl.h>
@@ -8,10 +9,12 @@
 #include <cmath>
 #include <mutex>
 #include <thread>
-#include <unordered_map>\n#include <vector>
+#include <unordered_map>
+#include <vector>
 
 #pragma comment(lib, "wbemuuid.lib")
-#pragma comment(lib, "pdh.lib")\n#pragma comment(lib, "psapi.lib")
+#pragma comment(lib, "pdh.lib")
+#pragma comment(lib, "psapi.lib")
 #pragma comment(lib, "tdh.lib")
 
 namespace sensors {
