@@ -1426,12 +1426,16 @@ void UiRuntime::drawApps() {
   // the text stranded at the top, which is worse than the gap it removes. So
   // the cards take the height their contents need, both of them share that
   // height, and the rows stretch only inside a 40-72px band.
+  // Rows keep one height and the card is measured from them. Stretching the
+  // rows to fill a card and then asking the table for the same space twice
+  // rounded the two numbers apart, and the last row came out clipped behind a
+  // scrollbar in a card that was supposed to fit it.
   const float padY = 36 * scale_, titleBlock = 30 * scale_, theadH = 24 * scale_;
-  const float tableNat = padY + titleBlock + theadH + shown * 42 * scale_;
+  const float rowH = 42 * scale_;
+  const float tableNat = padY + titleBlock + theadH + shown * rowH + 24 * scale_;
   const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 90 * scale_ + 40 * scale_;
-  const float cardH = std::clamp(std::max(tableNat, pingNat), 300 * scale_, std::max(300 * scale_, availH));
-  float rowH = 42 * scale_;
-  if (shown > 0) rowH = std::clamp((cardH - padY - titleBlock - theadH) / (float)shown, 40 * scale_, 72 * scale_);
+  const float cardH = std::min(std::max(std::max(tableNat, pingNat) + 16 * scale_, 300 * scale_),
+                               std::max(300 * scale_, availH));
   if (lang == 1) {
     drawPingHero(t, lang, pingW, cardH, threshold);
     ImGui::SameLine(0, gap);
