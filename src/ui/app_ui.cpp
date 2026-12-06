@@ -152,27 +152,48 @@ void TxtWrap(const char* s) {
   const bool firstOnLine = FirstOnLine();
   const float wrapW = std::max(40.f, firstOnLine ? (maxX - ImGui::GetCursorPosX())
                                                  : ImGui::GetContentRegionAvail().x);
-  std::string line;
-  std::vector<std::string> lines;
+  // Tr() hands back Arabic already shaped and already in visual order, so the
+  // words of this string run right to left across the paragraph: splitting it
+  // left to right yields the words in reverse reading order, and drawing the
+  // pieces top to bottom put the last sentence of a paragraph first. So take the
+  // words out, put them back in reading order, pack the lines in that order, and
+  // reverse each finished line again only when drawing it, because a line drawn
+  // left to right has to carry its words in visual order.
+  std::vector<std::string> words;
   const char* p = s;
   while (*p) {
     const char* q = p;
     while (*q && *q != ' ') q++;
-    std::string word(p, (size_t)(q - p));
-    std::string probe = line.empty() ? word : line + " " + word;
-    if (!line.empty() && ImGui::CalcTextSize(probe.c_str()).x > wrapW) {
-      lines.push_back(line);
-      line = word;
-    } else {
-      line = probe;
-    }
+    words.emplace_back(p, (size_t)(q - p));
     p = (*q == ' ') ? q + 1 : q;
   }
+  std::reverse(words.begin(), words.end());
+  const float spaceW = ImGui::CalcTextSize(" ").x;
+  std::vector<std::vector<std::string>> lines;
+  std::vector<std::string> line;
+  float lineW = 0.f;
+  for (const std::string& w : words) {
+    const float wW = ImGui::CalcTextSize(w.c_str()).x;
+    const float add = line.empty() ? wW : spaceW + wW;
+    if (!line.empty() && lineW + add > wrapW) {
+      lines.push_back(line);
+      line.clear();
+      lineW = wW;
+    } else {
+      lineW += add;
+    }
+    line.push_back(w);
+  }
   if (!line.empty()) lines.push_back(line);
-  for (size_t i = 0; i < lines.size(); i++) {
-    const float w = ImGui::CalcTextSize(lines[i].c_str()).x;
+  for (const auto& l : lines) {
+    std::string vis;
+    for (size_t i = l.size(); i-- > 0;) {
+      if (!vis.empty()) vis += ' ';
+      vis += l[i];
+    }
+    const float w = ImGui::CalcTextSize(vis.c_str()).x;
     if (firstOnLine && maxX - w > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - w);
-    ImGui::TextUnformatted(lines[i].c_str());
+    ImGui::TextUnformatted(vis.c_str());
   }
 }
 
@@ -1803,7 +1824,7 @@ void UiRuntime::drawSettings() {
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(Tr("vpn_https", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::TextWrapped("%s", Tr("vpn_https_hint", lang));
+  TxtWrap(Tr("vpn_https_hint", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 10));
   CardEnd();
