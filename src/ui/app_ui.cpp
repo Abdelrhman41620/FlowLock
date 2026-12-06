@@ -840,8 +840,11 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(1, 1, 1, 0.045f));
   ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_TableRowBg, ImVec4(0, 0, 0, 0));
+  // A scrolling table hosts its own child window; left opaque it paints the
+  // card colour back over the wash, so the rows sit in a darker well.
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   if (!ImGui::BeginTable("apps", 6, fl, ImVec2(ImGui::GetContentRegionAvail().x, 0))) {
-    ImGui::PopStyleColor(4);
+    ImGui::PopStyleColor(5);
     ImGui::PopStyleVar();
     CardEnd();
     return;
@@ -894,9 +897,16 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
         case 0: {
           ImGui::AlignTextToFramePadding();
           ImGui::SetWindowFontScale(13.5f / 17.f);
+          // A long executable name is clipped inside its cell instead of
+          // running under the throughput numbers next to it.
+          const ImVec2 cellP = ImGui::GetCursorScreenPos();
+          const float cellW = ImGui::GetContentRegionAvail().x;
+          ImGui::PushClipRect(cellP, ImVec2(cellP.x + cellW, cellP.y + ImGui::GetTextLineHeight() + 2),
+                              true);
           ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : Mix(t.text, t.dim, 0.15f));
           ImGui::TextUnformatted(r.name.c_str());
           ImGui::PopStyleColor();
+          ImGui::PopClipRect();
           // One tag at most, in the mock's sand: what the row is doing, where
           // the mock puts it.
           const char* tag = nullptr;
@@ -973,7 +983,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     ImGui::PopID();
   }
   ImGui::EndTable();
-  ImGui::PopStyleColor(4);
+  ImGui::PopStyleColor(5);
   ImGui::PopStyleVar();
   CardEnd();
 }
