@@ -303,6 +303,34 @@ bool Fetch(std::string& body) {
   return Fetch(body, info, std::string());
 }
 
+bool DecodeConfig(const std::string& b64, std::string& out) {
+  out.clear();
+  if (b64.size() < 32) return false;
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+' || c == '-') return 62;
+    if (c == '/' || c == '_') return 63;
+    return -1;
+  };
+  int acc = 0, bits = 0;
+  for (char c : b64) {
+    if (c == '=' ) break;
+    if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
+    const int v = val(c);
+    if (v < 0) return false;
+    acc = (acc << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back((char)((acc >> bits) & 0xFF));
+    }
+    if (out.size() > 256 * 1024) break;
+  }
+  return !out.empty();
+}
+
 bool Parse(const std::string& body, std::vector<Relay>& out) {
   out.clear();
   // The header is the only thing that says this is really VPNGate's CSV and not
