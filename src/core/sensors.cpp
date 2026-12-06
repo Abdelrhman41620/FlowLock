@@ -1,6 +1,7 @@
 #include "core/sensors.h"
 #include <windows.h>
 #include <pdh.h>
+#include <pdhmsg.h>
 #include <psapi.h>
 #include <tdh.h>
 #include <comdef.h>
