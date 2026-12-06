@@ -13,6 +13,7 @@
 #include <vector>
 #include "config.h"
 #include "core/pingguard.h"
+#include "core/priority.h"
 
 class LightRules;
 
@@ -25,6 +26,7 @@ struct ProcRow {
   bool throttled = false;
   bool isGame = false;
   bool allowed = false;
+  int level = 2;  // priority level 0..3
 };
 
 // True for Windows and security-product processes that must never be blocked
@@ -82,6 +84,14 @@ class Engine {
   double totalDownBps() const { return totDown_; }
   double totalUpBps() const { return totUp_; }
   bool running() const { return running_; }
+  // Priorities. lineDownBps/lineUpBps: the capacity the scheduler works with
+  // (typed in, else measured or learned; 0 = not known yet, nothing is slowed).
+  double lineDownBps() const { return lineDown_; }
+  double lineUpBps() const { return lineUp_; }
+  bool prioClamping() const { return prioClamp_; }
+  int prioLevelOf(const std::string& exe);
+  // The result of an active measurement of the line, bytes/second.
+  void setLineMeasured(double downBps, double upBps);
   // The intercept handle is the only thing that can add latency: packets wait
   // for the app while it is open. It exists only while there is narrowing to
   // enforce. At idle the app keeps a passive tap instead, which copies packets
@@ -113,6 +123,8 @@ class Engine {
     bool throttled = false;
     bool isGame = false;
     bool allowed = false;
+    int level = 2;                                   // priority level, set by controlLoop
+    std::atomic<uint64_t> prioDown{0}, prioUp{0};    // caps from the priority scheduler, 0 = none
     std::atomic<bool> neverNarrow{false};  // game/companion/essential/unknown/allowed: driver fast-path
     std::mutex qm;
     Limiter lim[2];  // 0 = down (inbound), 1 = up (outbound)
@@ -125,6 +137,8 @@ class Engine {
     std::unordered_map<std::string, Rule> rules;
     std::unordered_set<std::string> games;
     std::unordered_set<std::string> allow;
+    std::unordered_map<std::string, int> prio;
+    bool prioOn = false;
     bool gameMode = true, pingGuard = false, strictCut = true, engaged = false;
     std::string engagedGame;
     uint64_t bgBytes = 64 * 1024;
@@ -186,6 +200,13 @@ class Engine {
   std::atomic<bool> forceGuard_{false};
   PingGuard guard_;
   std::atomic<double> totDown_{0}, totUp_{0};
+  prio::Scheduler sched_;
+  std::atomic<double> lineDown_{0}, lineUp_{0};        // the capacity in use
+  std::atomic<double> learnedDown_{0}, learnedUp_{0};  // best seen or measured
+  std::atomic<bool> prioClamp_{false};
+  double avgDown_ = 0, avgUp_ = 0;                     // controlLoop only
+  std::chrono::steady_clock::time_point lastSaveLine_{};
+  void updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol, bool pingActive);
   uint32_t selfPid_ = 0;
 
   mutable std::mutex detMu_;

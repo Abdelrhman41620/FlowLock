@@ -886,10 +886,119 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
       throttled = true;
     }
   }
+  if (pol.prioOn && !blocked && !protectedProc && !game && !allowlisted) {
+    uint64_t pd = p.prioDown.load(std::memory_order_relaxed), pu = p.prioUp.load(std::memory_order_relaxed);
+    if (pd > 0) { down = minNZ(down, pd); throttled = true; }
+    if (pu > 0) { up = minNZ(up, pu); throttled = true; }
+  }
   p.throttled = throttled;
   p.limDown = down;
   p.limUp = up;
   p.blocked = blocked;
+}
+
+int Engine::prioLevelOf(const std::string& exe) {
+  std::shared_ptr<const Policy> pol;
+  {
+    std::lock_guard<std::mutex> lk(polMu_);
+    pol = policy_;
+  }
+  if (!pol) return prio::Normal;
+  if (pol->games.count(exe) && !IsLauncherName(exe)) return prio::Critical;
+  auto it = pol->prio.find(exe);
+  return it != pol->prio.end() ? std::clamp(it->second, 0, 3) : (int)prio::Normal;
+}
+
+void Engine::setLineMeasured(double d, double u) {
+  if (d > 0) learnedDown_ = std::max(d, learnedDown_.load());
+  if (u > 0) learnedUp_ = std::max(u, learnedUp_.load());
+  if (d > 0 || u > 0) {
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    cfg_.autoDownKB = (int)(learnedDown_.load() / 1024.0);
+    cfg_.autoUpKB = (int)(learnedUp_.load() / 1024.0);
+    cfg_.dirty = true;
+  }
+}
+
+// Runs once per control tick after the speeds are fresh: learns the line's
+// capacity, asks the scheduler who must wait, and applies the answer.
+void Engine::updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol,
+                              bool pingActive) {
+  auto now = Clock::now();
+  // Capacity: typed in wins; otherwise the best the app has seen or measured.
+  // The passive part only ever raises it: a quiet evening must not shrink it.
+  double manualD = 0, manualU = 0;
+  {
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    manualD = (double)cfg_.lineDownKB * 1024.0;
+    manualU = (double)cfg_.lineUpKB * 1024.0;
+    if (learnedDown_ == 0 && cfg_.autoDownKB > 0) learnedDown_ = (double)cfg_.autoDownKB * 1024.0;
+    if (learnedUp_ == 0 && cfg_.autoUpKB > 0) learnedUp_ = (double)cfg_.autoUpKB * 1024.0;
+  }
+  avgDown_ = avgDown_ * 0.8 + totDown_.load() * 0.2;
+  avgUp_ = avgUp_ * 0.8 + totUp_.load() * 0.2;
+  // Only trust a peak that was reached with nothing slowed by us.
+  bool slowed = false;
+  for (auto& p : list)
+    if (p->limDown.load() > 0 || p->limUp.load() > 0) { slowed = true; break; }
+  if (!slowed) {
+    if (avgDown_ > learnedDown_) learnedDown_ = avgDown_;
+    if (avgUp_ > learnedUp_) learnedUp_ = avgUp_;
+  }
+  lineDown_ = manualD > 0 ? manualD : learnedDown_.load();
+  lineUp_ = manualU > 0 ? manualU : learnedUp_.load();
+  if (std::chrono::duration<double>(now - lastSaveLine_).count() > 60.0) {
+    lastSaveLine_ = now;
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    int d = (int)(learnedDown_.load() / 1024.0), u = (int)(learnedUp_.load() / 1024.0);
+    if (d != cfg_.autoDownKB || u != cfg_.autoUpKB) {
+      cfg_.autoDownKB = d;
+      cfg_.autoUpKB = u;
+      cfg_.dirty = true;
+    }
+  }
+
+  std::vector<prio::App> apps;
+  std::vector<std::shared_ptr<Proc>> byIdx;
+  if (pol.prioOn) {
+    for (auto& p : list) {
+      prio::App a;
+      a.id = p->pid;
+      if (p->isGame && !IsLauncherName(p->name)) {
+        a.level = prio::Critical;
+      } else {
+        auto it = pol.prio.find(p->name);
+        a.level = it != pol.prio.end() ? std::clamp(it->second, 0, 3) : (int)prio::Normal;
+      }
+      p->level = a.level;
+      a.eligible = !p->neverNarrow.load() && !p->blocked.load();
+      a.down = p->downBps;
+      a.up = p->upBps;
+      a.idleSec = std::chrono::duration<double>(now - p->lastActive).count();
+      apps.push_back(a);
+      byIdx.push_back(p);
+    }
+  }
+  std::unordered_map<uint32_t, prio::Caps> caps;
+  if (pol.prioOn) {
+    double t = std::chrono::duration<double>(now.time_since_epoch()).count();
+    caps = sched_.update(t, lineDown_, lineUp_, apps);
+  } else {
+    sched_.reset();
+  }
+  prioClamp_ = pol.prioOn && (sched_.clampOn(0) || sched_.clampOn(1));
+  bool changed = false;
+  for (auto& p : list) {
+    auto it = caps.find(p->pid);
+    uint64_t d = it != caps.end() ? it->second.down : 0, u = it != caps.end() ? it->second.up : 0;
+    if (p->prioDown.load() != d || p->prioUp.load() != u) {
+      p->prioDown = d;
+      p->prioUp = u;
+      changed = true;
+    }
+  }
+  if (changed)
+    for (auto& p : list) applyPolicy(*p, pol, pingActive);
 }
 
 void Engine::controlLoop() {
@@ -920,6 +1029,8 @@ void Engine::controlLoop() {
       // Fail safe: engaged with no identified game narrows nothing.
       pol->engaged = engaged_ && !pol->engagedGame.empty();
       pol->pingGuard = cfg_.pingGuard;
+      pol->prioOn = cfg_.prioOn;
+      for (auto& kv : cfg_.prio) pol->prio[kv.first] = kv.second;
       pol->bgBytes = (uint64_t)std::max(1, cfg_.bgLimitKB) * 1024ull;
       pol->pingTarget = cfg_.pingTarget;
       pol->threshold = cfg_.pingThreshold;
@@ -1043,6 +1154,7 @@ void Engine::controlLoop() {
     }
     totDown_ = td;
     totUp_ = tu;
+    updatePriorities(list, *pol, pingActive);
     // What the guard needs to know: was anything of ours sending while it was
     // slowing apps? If nothing was, slowing apps cannot be the fix.
     double bgNow = 0;
@@ -1182,6 +1294,7 @@ std::vector<ProcRow> Engine::snapshot() {
       r.throttled = r.throttled || p.throttled;
       r.isGame = r.isGame || p.isGame;
       r.allowed = r.allowed || p.allowed;
+      r.level = r.instances == 1 ? p.level : std::min(r.level, p.level);
     }
   }
   std::vector<ProcRow> out;
