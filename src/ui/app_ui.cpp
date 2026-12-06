@@ -1459,6 +1459,8 @@ void UiRuntime::drawGame() {
   bool gm = cfg.gameMode;
   bool strict = cfg.strictCut;
   bool ov = cfg.overlay;
+  bool autoGm = cfg.autoGameMode;
+  bool osdIn = cfg.osdInGame;
   int bg = cfg.bgLimitKB;
   std::vector<std::string> games = cfg.games;
   std::vector<std::string> allow = cfg.allow;
@@ -1591,6 +1593,22 @@ void UiRuntime::drawGame() {
   TxtWrap(Tr("overlay_hint", lang));
   Txt(Tr("gm_hotkey", lang));
   ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 6));
+  if (Toggle("##autogm", &autoGm, t)) changed = true;
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  TxtEnd(Tr("autogm_btn", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  TxtWrap(Tr("autogm_hint", lang));
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 6));
+  if (Toggle("##osdin", &osdIn, t)) changed = true;
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  TxtEnd(Tr("osd_btn", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  TxtWrap(Tr("osd_hint", lang));
+  ImGui::PopStyleColor();
 
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
@@ -1676,6 +1694,8 @@ void UiRuntime::drawGame() {
     cfg.gameMode = gm;
     cfg.strictCut = strict;
     cfg.overlay = ov;
+    cfg.autoGameMode = autoGm;
+    cfg.osdInGame = osdIn;
     cfg.bgLimitKB = bg;
     cfg.games = games;
     cfg.allow = allow;

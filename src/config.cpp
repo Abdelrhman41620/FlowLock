@@ -41,6 +41,7 @@ void Config::load() {
     pingGuard = j.value("pingGuard", pingGuard);
     osd = j.value("osd", osd);
     autoGameMode = j.value("autoGameMode", autoGameMode);
+    osdInGame = j.value("osdInGame", osdInGame);
     showAll = j.value("showAll", showAll);
     autostart = j.value("autostart", autostart);
     noDriver = j.value("noDriver", noDriver);
@@ -83,6 +84,7 @@ void Config::save() {
     j["pingGuard"] = pingGuard;
     j["osd"] = osd;
     j["autoGameMode"] = autoGameMode;
+    j["osdInGame"] = osdInGame;
     j["showAll"] = showAll;
     j["autostart"] = autostart;
     j["noDriver"] = noDriver;

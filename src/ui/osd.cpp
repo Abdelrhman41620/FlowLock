@@ -18,7 +18,7 @@ using std::max;
 // never-activating window that sits above the game - the same shape of window
 // the Windows volume bar uses. Nothing is injected into the game, nothing hooks
 // its Present, and no kernel driver is loaded to read a sensor, which is what
-// keeps anti-cheat from having anything to object to.
+// is the design intent. Compatibility with any anti-cheat is unverified until tested on a real session.
 namespace {
 HWND g_osd = nullptr;
 HFONT g_hero = nullptr, g_val = nullptr, g_lab = nullptr, g_name = nullptr;
@@ -209,11 +209,12 @@ void OsdShutdown() {
 }
 
 void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
-  bool forced;
+  bool forced, inGame;
   int theme;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     forced = cfg.osd;
+    inGame = cfg.osdInGame;
     theme = cfg.theme;
   }
   // The overlay belongs to a game: it appears the moment one is detected (or
@@ -221,7 +222,7 @@ void OsdTick(HINSTANCE inst, Config& cfg, Engine& eng) {
   std::string det = eng.detectedGame();
   const bool engaged = eng.engaged();
   if (engaged && !eng.engagedGame().empty()) det = eng.engagedGame();
-  if (det.empty() && !forced) {
+  if ((det.empty() || !inGame) && !forced) {
     if (g_osd) ShowWindow(g_osd, SW_HIDE);
     return;
   }

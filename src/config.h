@@ -27,6 +27,7 @@ struct Config {
   int theme = 7;                           // see theme.h (7 = Stealth Glass, the default look)
   int lang = 0;                            // 0 = English, 1 = Arabic
   bool gameMode = true;                    // game mode feature: show the button when a game runs
+  bool osdInGame = true;                    // show the readout over a detected game
   bool autoGameMode = true;                 // turn game mode on by itself when a game owns the screen
   bool strictCut = true;                   // game mode: true = cut everything else, false = slow it down
   bool overlay = true;                     // show the on-screen game-mode button
