@@ -471,8 +471,8 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   // hairline, which is what makes the pane read as glass on any palette.
   ImGui::PushStyleColor(ImGuiCol_Border, CardEdge(t));
   g_cardEdge = CardEdge(t);
-  g_cardRad = 10 * scale;
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10 * scale);
+  g_cardRad = 12 * scale;
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12 * scale);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 18 * scale));
   ImGui::BeginChild(id, size, ImGuiChildFlags_AlwaysUseWindowPadding,
@@ -485,19 +485,16 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   // The mock fills each card with a light wash at the top fading to almost
   // nothing. ImDrawList has no gradient fill with rounded corners, so it is
   // three stacked rounded-top bands whose alphas add up to the same ramp.
-  const float rad = 10 * scale;
+  const float rad = 12 * scale;
   // Fixed band heights, not fractions of the card: a child's height is only
   // settled after its content has laid out, so a fraction of it painted a band
   // in the wrong place. The child's clip rect trims the long one.
-  const float tall = 4000.0f;
   if (!CardIsLight(t.card)) {
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + tall), IM_COL32(255, 255, 255, 4), rad);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 220 * scale), IM_COL32(255, 255, 255, 5), rad,
-                      ImDrawFlags_RoundCornersTop);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + 90 * scale), IM_COL32(255, 255, 255, 6), rad,
-                      ImDrawFlags_RoundCornersTop);
+    // No wash inside the card. Three stacked white bands made the top half of
+    // every pane a grey gradient; the mock's surfaces sit almost level, so the
+    // card is its fill and a hairline at the top edge and nothing else.
     dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + w - 18 * scale, p.y + 0.5f),
-                IM_COL32(255, 255, 255, 26), 1.0f);
+                IM_COL32(255, 255, 255, 15), 1.0f);
   }
 }
 
@@ -507,43 +504,40 @@ void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
   ImGui::PushStyleColor(ImGuiCol_Border, CardEdge(t));
   g_cardEdge = CardEdge(t);
-  g_cardRad = 10 * scale;
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 10 * scale);
+  g_cardRad = 12 * scale;
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12 * scale);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 16 * scale));
   ImGui::BeginChild(id, ImVec2(w, 0), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p = ImGui::GetWindowPos();
   float ww = ImGui::GetWindowWidth();
-  const float rad = 10 * scale;
-  const float tall = 4000.0f;
   if (!CardIsLight(t.card)) {
-    dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + tall), IM_COL32(255, 255, 255, 4), rad);
-    dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + 220 * scale), IM_COL32(255, 255, 255, 5), rad,
-                      ImDrawFlags_RoundCornersTop);
-    dl->AddRectFilled(p, ImVec2(p.x + ww, p.y + 90 * scale), IM_COL32(255, 255, 255, 6), rad,
-                      ImDrawFlags_RoundCornersTop);
+    dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + ww - 18 * scale, p.y + 0.5f),
+                IM_COL32(255, 255, 255, 15), 1.0f);
   }
-  dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + ww - 18 * scale, p.y + 0.5f),
-              IM_COL32(255, 255, 255, 26), 1.0f);
 }
 
 // The mock's card heading: the title in the accent, with a small muted note
 // pinned to the far edge of the same line.
 void CardTitle(const char* title, const char* meta, const Theme& t, float scale) {
   // The mock keeps its hierarchy in one place: the hero number is the only
-  // display type on the screen, and a card title is body size in the accent.
-  // Scaling every title up is what made the panes shout.
-  ImGui::SetWindowFontScale(1.0f);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+  // display type on the screen. A card title is a small muted step above the
+  // body - not accent, not display - so nothing competes with the number.
+  ImGui::SetWindowFontScale(13.f / 15.f);
+  ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.25f));
   Txt(title);
   ImGui::PopStyleColor();
   ImGui::SetWindowFontScale(1.0f);
   if (meta && *meta) {
     if (gRtl) {
-      // The title already ends at the right edge in Arabic, so the note goes on
-      // its own line there. Pinning it to the far edge would draw it over the
-      // title.
+      // In Arabic the title ends at the right edge, so the far edge is the
+      // left one and the note goes there on the same line.
+      const float mw = ImGui::CalcTextSize(meta).x;
+      const float minX = ImGui::GetWindowContentRegionMin().x;
+      const float titleStart = ImGui::GetWindowContentRegionMax().x -
+                               ImGui::CalcTextSize(title).x;
+      if (minX + mw + 12 * scale < titleStart) ImGui::SameLine(minX);
       ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
       Txt(meta);
       ImGui::PopStyleColor();
@@ -1321,8 +1315,8 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec4 line = Mix(t.accent, ImVec4(1, 1, 1, 1), 0.35f);
   const ImU32 lineC = ImGui::ColorConvertFloat4ToU32(line);
-  const ImU32 topFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.26f));
-  const ImU32 midFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.11f));
+  const ImU32 topFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.16f));
+  const ImU32 midFill = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.04f));
   const ImU32 dimc = ImGui::ColorConvertFloat4ToU32(ImVec4(t.dim.x, t.dim.y, t.dim.z, 0.5f));
   const ImU32 sand = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.55f));
   const ImU32 band = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.07f));
@@ -1332,6 +1326,19 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
   const ImU32 lossBand = ImGui::ColorConvertFloat4ToU32(ImVec4(t.danger.x, t.danger.y, t.danger.z, 0.10f));
   const ImU32 lossLine = ImGui::ColorConvertFloat4ToU32(ImVec4(t.danger.x, t.danger.y, t.danger.z, 0.60f));
   const ImU32 lossDot = ImGui::ColorConvertFloat4ToU32(ImVec4(t.danger.x, t.danger.y, t.danger.z, 0.85f));
+  // A narrow plot cannot show 180 samples honestly: two samples land on the
+  // same pixel column and one of them disappears. Pooling pairs by their max
+  // keeps the spike and halves the count, so the shape survives the width.
+  if (hist.size() > (size_t)(w / 2.0f)) {
+    std::vector<float> pooled;
+    pooled.reserve(hist.size() / 2 + 1);
+    for (size_t i = 0; i + 1 < hist.size(); i += 2) {
+      const float a = hist[i], b = hist[i + 1];
+      pooled.push_back(a > 0 && b > 0 ? std::max(a, b) : (a > 0 ? a : b));
+    }
+    if (hist.size() % 2) pooled.push_back(hist.back());
+    hist.swap(pooled);
+  }
   const float base = (float)st_->eng->pingBaseline();
   const float trigger = base + threshold;
   // The y axis has to hold the trigger line and the real jitter without letting
@@ -1369,6 +1376,10 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
   float lastValid = -1;
   for (size_t i = 0; i < hist.size(); i++) {
     const float x = xOf(i);
+    // The reading carried across a lost probe is always the one before it. A
+    // segment that reached forward to the next good sample drew a flat line
+    // backwards in time.
+    const float carried = lastValid;
     if (hist[i] <= 0) {
       dl->AddRectFilled(ImVec2(x - 2 * scale_, p.y), ImVec2(x + 2 * scale_, p.y + h), lossBand);
       if (lastValid > 0) dl->AddCircleFilled(ImVec2(x, yOf(lastValid)), 1.6f * scale_, lossDot);
@@ -1376,8 +1387,8 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
       lastValid = hist[i];
     }
     if (i == 0) continue;
-    const float prev = hist[i - 1] > 0 ? hist[i - 1] : lastValid;
-    const float cur = hist[i] > 0 ? hist[i] : lastValid;
+    const float prev = hist[i - 1] > 0 ? hist[i - 1] : carried;
+    const float cur = hist[i] > 0 ? hist[i] : carried;
     if (prev <= 0 || cur <= 0) continue;
     const bool lost = hist[i] <= 0 || hist[i - 1] <= 0;
     const ImVec2 a(xOf(i - 1), yOf(prev)), b(x, yOf(cur));
@@ -1387,7 +1398,7 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
                         midFill);
       dl->AddQuadFilled(ImVec2(a.x, midY), ImVec2(b.x, midY), b, a, topFill);
     }
-    dl->AddLine(a, b, lost ? lossLine : lineC, 1.6f * scale_);
+    dl->AddLine(a, b, lost ? lossLine : lineC, 1.3f * scale_);
   }
   auto dash = [&](float y, ImU32 c, float on, float off) {
     if (y < p.y || y > p.y + h) return;
@@ -1409,10 +1420,10 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   // with a 13px unit, an 11.5px row of three figures, then the chart, then one
   // 12px sentence pinned to the bottom behind a hairline.
   const ImVec4 meta = Mix(t.dim, t.bg, 0.15f);
-  const ImVec4 kvVal = Mix(t.accent, ImVec4(1, 1, 1, 1), 0.35f);
+  const ImVec4 kvVal = t.text;
   const ImVec4 bigCol = Mix(t.text, ImVec4(1, 1, 1, 1), 0.28f);
-  ImGui::SetWindowFontScale(20.f / 15.f);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+  ImGui::SetWindowFontScale(14.f / 15.f);
+  ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.25f));
   Txt(Tr("ping_now", lang));
   ImGui::PopStyleColor();
   {
@@ -1614,8 +1625,8 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
                        ImGuiTableFlags_PadOuterX | ImGuiTableFlags_BordersInnerH;
   // 32px rows separated by a 4.5% hairline, not alternating fills.
   ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(5 * scale_, 7 * scale_));
-  ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(1, 1, 1, 0.045f));
-  ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(1, 1, 1, 0.045f));
+  ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(1, 1, 1, 0.039f));
+  ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(1, 1, 1, 0.039f));
   ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_TableRowBg, ImVec4(0, 0, 0, 0));
   // A scrolling table hosts its own child window; left opaque it paints the
