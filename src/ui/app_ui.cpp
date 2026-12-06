@@ -1313,8 +1313,10 @@ void UiRuntime::drawDoctor() {
   const float gap = 12 * scale_;
   const float availW = ImGui::GetContentRegionAvail().x;
   const float availH = ImGui::GetContentRegionAvail().y;
-  const float pathH = std::max(270 * scale_, availH * 0.55f);
-  CardBegin("##docpath", ImVec2(availW, pathH), t, scale_);
+  // The path card hugs its content; the verdict gets what is left, so no card
+  // carries a band of empty space under its own drawing.
+  const float docTop = ImGui::GetCursorScreenPos().y;
+  CardBeginAuto("##docpath", availW, t, scale_);
 
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::TextWrapped("%s", Tr("doc_intro", lang));
@@ -1407,9 +1409,10 @@ void UiRuntime::drawDoctor() {
   ImGui::Dummy(ImVec2(0, 6));
 
   CardEnd();
+  const float pathH = ImGui::GetCursorScreenPos().y - docTop;
   ImGui::Dummy(ImVec2(0, gap));
   // ---- verdict card ----
-  CardBegin("##docverdict", ImVec2(availW, availH - pathH - gap), t, scale_);
+  CardBegin("##docverdict", ImVec2(availW, std::max(120 * scale_, availH - pathH - gap)), t, scale_);
   Verdict v = s.verdict;
   const char* vk = VerdictKey(v);
   ImVec4 vc = (v == Verdict::Healthy) ? t.good
