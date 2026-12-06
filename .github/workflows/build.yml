@@ -1174,7 +1174,10 @@ jobs:
             Write-Host "TEST client serviceMode=$($st.serviceMode) connected=$($st.serviceConnected) engineOk=$($st.engineOk) down=$($st.downBps) up=$($st.upBps) apps=$(@($st.apps).Count) quotas=$(@($st.quotas).Count)"
             if (-not $st.serviceMode) { throw "the window did not switch to service mode" }
             if (-not $st.serviceConnected) { throw "the window could not talk to the service over the pipe" }
-            if (@($st.apps).Count -lt 1) { throw "the window got no app list from the service" }
+            # The app list is empty when nothing on the runner is moving more than
+            # a kilobyte a second, which is not a failure; live bytes are the proof
+            # that the answer came from the service and not from a cache.
+            if (($st.downBps + $st.upBps) -le 0) { throw "the window got no live numbers from the service" }
             $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             $g = [System.Drawing.Graphics]::FromImage($bmp)
