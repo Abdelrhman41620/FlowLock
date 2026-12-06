@@ -880,8 +880,11 @@ void UiRuntime::drawTopBar() {
       }
   for (int i = 0; i < n; i++) {
     float x = pos[i];
-    if (i == 0) ImGui::SetCursorPos(ImVec2(padX + x, rowY));
-    else { ImGui::SameLine(x); ImGui::SetCursorPosY(rowY); }
+    // SameLine's offset is measured from the window edge, SetCursorPos from the
+    // content region, so mixing them pulled every pill after the first one left
+    // by the window padding: the state pill and the download pill ended up
+    // touching while upload kept its 8px. Position them all the same way.
+    ImGui::SetCursorPos(ImVec2(padX + x, rowY));
     if (order[i] == kGhost) {
       // The mock puts one quiet action at the far end of the bar: a shortcut
       // into the Game mode view, which owns every control that changes state.
