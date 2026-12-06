@@ -178,13 +178,18 @@ void CardEnd() {
   ImGui::PopStyleColor(2);
 }
 
+// The mono face the mock sets every number in. The free helpers below cannot
+// reach the class member, so the handle is mirrored at file scope when the
+// font atlas is built.
+ImFont* gMono = nullptr;
+
 void SpeedCell(double bps, double scaleMax, const Theme& t) {
   // The mock shows throughput as a mono number and nothing else; the row is
   // 32px tall, so the old inline bar had nowhere honest to sit.
   (void)scaleMax;
   std::string s = Rate(bps);
   ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.dim, t.text, 0.25f));
-  ImFont* mono = monoFont_;
+  ImFont* mono = gMono;
   if (mono) ImGui::PushFont(mono);
   ImGui::SetWindowFontScale(12.5f / 17.f);
   ImGui::TextUnformatted(s.c_str());
@@ -309,6 +314,7 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
       mono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", fs, nullptr,
                                           io.Fonts->GetGlyphRangesDefault());
     monoFont_ = mono;
+    gMono = mono;
   }
   // The mock sets the ping reading at 42px in a light weight. Scaling a 17px
   // atlas up that far is mush, so the reading gets its own face at its own size.
