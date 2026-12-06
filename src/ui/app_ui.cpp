@@ -1619,7 +1619,16 @@ void UiRuntime::drawGame() {
   bool engaged = st_->eng->engaged();
 
   ImGui::BeginChild("##gamescroll", ImVec2(0, 0));
-  if (g_gameScrollDemo > 0) { static int shown = 0; if (shown < 3) { ImGui::SetScrollY(100000.0f); shown++; } }
+  if (g_gameScrollDemo > 0) {
+    // Screenshot aid: park the Game Mode tab so the overlay settings block is on
+    // screen, not at the very bottom past it.
+    static int shown = 0;
+    if (shown < 4) {
+      const float maxY = ImGui::GetScrollMaxY();
+      ImGui::SetScrollY(maxY > 260.0f ? maxY - 240.0f : maxY);
+      shown++;
+    }
+  }
   const float cardW = ImGui::GetContentRegionAvail().x;
   const float gap = 12 * scale_;
   CardBeginAuto("##gmstate", cardW, t, scale_);
