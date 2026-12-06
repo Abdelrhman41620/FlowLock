@@ -108,6 +108,39 @@ void Txt(const char* s) {
   ImGui::TextUnformatted(s);
 }
 
+// Right-aligns an item that is not first on its line. A label that follows a
+// switch has to sit against the right edge in Arabic, otherwise the row stops
+// reading as the mirror of the English one.
+void TxtEnd(const char* s) {
+  if (gRtl) {
+    const float w = ImGui::CalcTextSize(s).x;
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    if (maxX - w > ImGui::GetCursorPosX()) {
+      if (FirstOnLine()) ImGui::SetCursorPosX(maxX - w);
+      else ImGui::SameLine(maxX - w);
+    }
+  }
+  ImGui::TextUnformatted(s);
+}
+
+// A field sits against the right edge in Arabic, under the label that names it.
+void ItemRight(float w) {
+  if (!gRtl) return;
+  const float maxX = ImGui::GetWindowContentRegionMax().x;
+  if (maxX - w > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - w);
+}
+
+// A button that is the first thing on its line goes to the reading start, so in
+// Arabic it sits at the right edge instead of the far left.
+bool ButtonStart(const char* label) {
+  if (gRtl) {
+    const float w = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    if (maxX - w > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - w);
+  }
+  return ImGui::Button(label);
+}
+
 // Wraps a paragraph by hand so every line can be placed against the right
 // edge; ImGui's own wrapper only ever starts lines at the left margin.
 void TxtWrap(const char* s) {
@@ -219,6 +252,13 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
                 IM_COL32(255, 255, 255, 30), 1.0f);
   ImGui::SetWindowFontScale(13.5f / 14.f);
   ImVec2 ts = ImGui::CalcTextSize(label);
+  // "Voice Fix in Valorant" is a long name for a 180px rail. Shrink that one
+  // label until it clears the dot rather than letting it run underneath it.
+  const float room = w - 29 * scale - 21 * scale;
+  if (ts.x > room && room > 1) {
+    ImGui::SetWindowFontScale((13.5f / 14.f) * room / ts.x);
+    ts = ImGui::CalcTextSize(label);
+  }
   float tx = rtl ? (p.x + w - 29 * scale - ts.x) : (p.x + 29 * scale);
   dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(sel ? t.text : t.dim), label);
   float cx = rtl ? (p.x + 15 * scale) : (p.x + w - 15 * scale);
@@ -895,18 +935,36 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     KV kvs[3] = {{Tr("ping_base", lang), b1, kvVal},
                  {Tr("doc_col_loss", lang), b2, kvVal},
                  {Tr("doc_col_jit", lang), b3, kvVal}};
+    // The row is measured before it is drawn: in Arabic it starts at the right
+    // edge and grows leftwards, and SameLine only ever grows rightwards, which
+    // pushed the second and third figure off the card.
+    float lw[3], vw[3];
+    const float gapV = 5 * scale_, gapI = 20 * scale_;
+    float total = 0;
     for (int i = 0; i < 3; i++) {
-      if (i) ImGui::SameLine(0, 20 * scale_);
+      lw[i] = ImGui::CalcTextSize(kvs[i].label).x;
+      if (monoFont_) ImGui::PushFont(monoFont_);
+      vw[i] = ImGui::CalcTextSize(kvs[i].value).x;
+      if (monoFont_) ImGui::PopFont();
+      total += lw[i] + gapV + vw[i] + (i ? gapI : 0);
+    }
+    const float rowY = ImGui::GetCursorPosY();
+    const float startX = gRtl ? ImGui::GetWindowContentRegionMax().x - total : ImGui::GetCursorPosX();
+    float x = startX;
+    for (int i = 0; i < 3; i++) {
+      ImGui::SetCursorPos(ImVec2(x, rowY));
       ImGui::PushStyleColor(ImGuiCol_Text, meta);
-      Txt(kvs[i].label);
+      ImGui::TextUnformatted(kvs[i].label);
       ImGui::PopStyleColor();
-      ImGui::SameLine(0, 5 * scale_);
+      ImGui::SameLine(x + lw[i] + gapV);
       if (monoFont_) ImGui::PushFont(monoFont_);
       ImGui::PushStyleColor(ImGuiCol_Text, kvs[i].col);
-      Txt(kvs[i].value);
+      ImGui::TextUnformatted(kvs[i].value);
       ImGui::PopStyleColor();
       if (monoFont_) ImGui::PopFont();
+      x += lw[i] + gapV + vw[i] + gapI;
     }
+    ImGui::SetCursorPos(ImVec2(startX, rowY + ImGui::GetTextLineHeight()));
   }
   ImGui::SetWindowFontScale(1.0f);
   ImGui::Dummy(ImVec2(0, 14 * scale_));
@@ -1211,41 +1269,74 @@ void UiRuntime::drawGame() {
   const float cardW = ImGui::GetContentRegionAvail().x;
   const float gap = 12 * scale_;
   CardBeginAuto("##gmstate", cardW, t, scale_);
-  ImGui::AlignTextToFramePadding();
-  Txt(Tr("game_toggle", lang));
-  ImGui::SameLine(0, 16 * scale_);
-  if (Toggle("##gm", &gm, t)) changed = true;
-  ImGui::SameLine(0, 26 * scale_);
-  if (engaged)
-    Pill(Tr("gm_on", lang), Mix(t.card, t.good, 0.40f), t.text);
-  else if (!det.empty())
-    Pill(Tr("detected", lang), Mix(t.card, t.accent, 0.35f), t.text);
-  else
-    Pill(Tr("no_game", lang), t.cardHi, t.dim);
+  if (gRtl) {
+    // Mirrored: switch at the far end, its state pill beside it, label right.
+    if (Toggle("##gm", &gm, t)) changed = true;
+    ImGui::SameLine(0, 26 * scale_);
+    if (engaged)
+      Pill(Tr("gm_on", lang), Mix(t.card, t.good, 0.40f), t.text);
+    else if (!det.empty())
+      Pill(Tr("detected", lang), Mix(t.card, t.accent, 0.35f), t.text);
+    else
+      Pill(Tr("no_game", lang), t.cardHi, t.dim);
+    ImGui::SameLine(0, 16 * scale_);
+    TxtEnd(Tr("game_toggle", lang));
+  } else {
+    ImGui::AlignTextToFramePadding();
+    Txt(Tr("game_toggle", lang));
+    ImGui::SameLine(0, 16 * scale_);
+    if (Toggle("##gm", &gm, t)) changed = true;
+    ImGui::SameLine(0, 26 * scale_);
+    if (engaged)
+      Pill(Tr("gm_on", lang), Mix(t.card, t.good, 0.40f), t.text);
+    else if (!det.empty())
+      Pill(Tr("detected", lang), Mix(t.card, t.accent, 0.35f), t.text);
+    else
+      Pill(Tr("no_game", lang), t.cardHi, t.dim);
+  }
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("game_hint", lang));
   ImGui::PopStyleColor();
 
   ImGui::Dummy(ImVec2(0, 6));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  ImGui::AlignTextToFramePadding();
-  Txt(Tr("detected", lang));
-  ImGui::PopStyleColor();
-  ImGui::SameLine();
-  if (!det.empty()) {
-    ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-    ImGui::AlignTextToFramePadding();
-    Txt(det.c_str());
-    ImGui::PopStyleColor();
-    ImGui::SameLine(0, 18 * scale_);
+  if (gRtl && !det.empty()) {
+    // Mirrored: the button sits at the far end, the name beside it, the label
+    // against the right edge.
     if (engaged) {
       if (ImGui::Button(Lbl("exit_gm", lang, "exitgm").c_str(), ImVec2(150 * scale_, 0))) st_->eng->disengage();
     } else if (ImGui::Button(Lbl("enter_gm", lang, "entergm").c_str(), ImVec2(210 * scale_, 0))) {
       st_->eng->engage(det);
     }
-  } else {
+    ImGui::SameLine(0, 18 * scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
     ImGui::AlignTextToFramePadding();
-    Txt(st_->eng->launcherRunning() ? Tr("launcher", lang) : Tr("no_game", lang));
+    Txt(det.c_str());
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtEnd(Tr("detected", lang));
+    ImGui::PopStyleColor();
+  } else {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::AlignTextToFramePadding();
+    Txt(Tr("detected", lang));
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    if (!det.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+      ImGui::AlignTextToFramePadding();
+      Txt(det.c_str());
+      ImGui::PopStyleColor();
+      ImGui::SameLine(0, 18 * scale_);
+      if (engaged) {
+        if (ImGui::Button(Lbl("exit_gm", lang, "exitgm").c_str(), ImVec2(150 * scale_, 0))) st_->eng->disengage();
+      } else if (ImGui::Button(Lbl("enter_gm", lang, "entergm").c_str(), ImVec2(210 * scale_, 0))) {
+        st_->eng->engage(det);
+      }
+    } else {
+      ImGui::AlignTextToFramePadding();
+      Txt(st_->eng->launcherRunning() ? Tr("launcher", lang) : Tr("no_game", lang));
+    }
   }
   if (engaged) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
@@ -1274,7 +1365,7 @@ void UiRuntime::drawGame() {
   if (Toggle("##ov", &ov, t)) changed = true;
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  Txt(Tr("overlay_btn", lang));
+  TxtEnd(Tr("overlay_btn", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("overlay_hint", lang));
   Txt(Tr("gm_hotkey", lang));
@@ -1292,9 +1383,15 @@ void UiRuntime::drawGame() {
   for (size_t i = 0; i < allow.size(); i++) {
     ImGui::PushID((int)(1000 + i));
     ImGui::AlignTextToFramePadding();
-    Txt(allow[i].c_str());
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
-    if (ImGui::SmallButton(Lbl("remove", lang, "rma").c_str())) rmAllow = (int)i;
+    if (gRtl) {
+      if (ImGui::SmallButton(Lbl("remove", lang, "rma").c_str())) rmAllow = (int)i;
+      ImGui::SameLine();
+      TxtEnd(allow[i].c_str());
+    } else {
+      Txt(allow[i].c_str());
+      ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
+      if (ImGui::SmallButton(Lbl("remove", lang, "rma").c_str())) rmAllow = (int)i;
+    }
     ImGui::PopID();
   }
   ImGui::EndChild();
@@ -1389,11 +1486,20 @@ void UiRuntime::drawPing() {
   drawPingHero(t, lang, availW, heroH, th);
   ImGui::Dummy(ImVec2(0, gap));
   CardBegin("##pingctl", ImVec2(availW, availH - heroH - gap), t, scale_);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-  Txt(Tr("ping_toggle", lang));
-  ImGui::PopStyleColor();
-  ImGui::SameLine(0, 16 * scale_);
-  if (Toggle("##pg", &on, t)) changed = true;
+  if (gRtl) {
+    // Mirrored: the switch sits at the far end, the label against the right.
+    if (Toggle("##pg", &on, t)) changed = true;
+    ImGui::SameLine(0, 16 * scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+    TxtEnd(Tr("ping_toggle", lang));
+    ImGui::PopStyleColor();
+  } else {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+    Txt(Tr("ping_toggle", lang));
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 16 * scale_);
+    if (Toggle("##pg", &on, t)) changed = true;
+  }
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("ping_hint", lang));
   ImGui::PopStyleColor();
@@ -1402,11 +1508,13 @@ void UiRuntime::drawPing() {
   Txt(Tr("ping_target", lang));
   ImGui::PopStyleColor();
   ImGui::SetNextItemWidth(260 * scale_);
+  ItemRight(260 * scale_);
   if (ImGui::InputText("##pt", target, sizeof target)) changed = true;
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   Txt(Tr("ping_thresh", lang));
   ImGui::PopStyleColor();
   ImGui::SetNextItemWidth(320 * scale_);
+  ItemRight(320 * scale_);
   if (ImGui::SliderInt("##th", &th, 5, 100, "+%d ms")) changed = true;
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("ping_chart_hint", lang));
@@ -1457,9 +1565,9 @@ void UiRuntime::drawDoctor() {
     ImGui::SameLine();
     ImGui::ProgressBar(s.progress, ImVec2(260 * scale_, 0), "");
     ImGui::SameLine();
-    Txt(Tr("doc_running", lang));
+    TxtEnd(Tr("doc_running", lang));
   } else {
-    if (ImGui::Button(Lbl(s.done ? "doc_again" : "doc_start", lang, "docgo").c_str())) doctor_.start(45);
+    if (ButtonStart(Lbl(s.done ? "doc_again" : "doc_start", lang, "docgo").c_str())) doctor_.start(45);
   }
   ImGui::Dummy(ImVec2(0, 6));
 
@@ -1646,18 +1754,18 @@ void UiRuntime::drawSettings() {
   if (Toggle("##as", &auto_, t)) { changed = true; SetAutostart(auto_); }
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  Txt(Tr("autostart", lang));
+  TxtEnd(Tr("autostart", lang));
   if (Toggle("##osd", &osd, t)) changed = true;
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  Txt(Tr("osd", lang));
+  TxtEnd(Tr("osd", lang));
   if (Toggle("##light", &lightOn, t)) {
     changed = true;
     if (lightOn) noDrv = false;
   }
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  Txt(Tr("light", lang));
+  TxtEnd(Tr("light", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("light_hint", lang));
   ImGui::PopStyleColor();
@@ -1667,7 +1775,7 @@ void UiRuntime::drawSettings() {
   }
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  Txt(Tr("nodrv", lang));
+  TxtEnd(Tr("nodrv", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("nodrv_hint", lang));
   ImGui::PopStyleColor();
@@ -2186,7 +2294,7 @@ void UiRuntime::drawVoiceFix() {
     }
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, 4));
-    if (ImGui::Button(Lbl("vf_open", lang, "vfopen").c_str()))
+    if (ButtonStart(Lbl("vf_open", lang, "vfopen").c_str()))
       ShellExecuteW(hwnd_, L"open", tu.exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
   } else {
 
@@ -2198,11 +2306,20 @@ void UiRuntime::drawVoiceFix() {
     // press is informed consent (no extra confirmation screen).
     TxtWrap(Tr("vf_consent", lang));
     ImGui::Dummy(ImVec2(0, 6));
-    if (ImGui::Button(Lbl("vf_install", lang, "vfinst").c_str())) VfStartDownload();
-    ImGui::SameLine();
-    if (ImGui::SmallButton(Lbl("vf_or_page", lang, "vfpage").c_str()))
-      ShellExecuteW(hwnd_, L"open", L"https://github.com/xmope/TalkU/releases", nullptr, nullptr,
-                    SW_SHOWNORMAL);
+    if (gRtl) {
+      // Mirrored: the quiet link sits at the far end, the button at the right.
+      if (ImGui::SmallButton(Lbl("vf_or_page", lang, "vfpage").c_str()))
+        ShellExecuteW(hwnd_, L"open", L"https://github.com/xmope/TalkU/releases", nullptr, nullptr,
+                      SW_SHOWNORMAL);
+      ImGui::SameLine();
+      if (ButtonStart(Lbl("vf_install", lang, "vfinst").c_str())) VfStartDownload();
+    } else {
+      if (ImGui::Button(Lbl("vf_install", lang, "vfinst").c_str())) VfStartDownload();
+      ImGui::SameLine();
+      if (ImGui::SmallButton(Lbl("vf_or_page", lang, "vfpage").c_str()))
+        ShellExecuteW(hwnd_, L"open", L"https://github.com/xmope/TalkU/releases", nullptr, nullptr,
+                      SW_SHOWNORMAL);
+    }
     ImGui::Dummy(ImVec2(0, 4));
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     TxtWrap(Tr("vf_get_hint", lang));
@@ -2227,16 +2344,15 @@ void UiRuntime::drawVoiceFix() {
       TxtWrap(vfLine.c_str());
     }
     ImGui::Dummy(ImVec2(0, 6));
-    if (ImGui::Button(Lbl("vf_run", lang, "vfrun").c_str())) {
+    auto doRun = [&]() {
       std::wstring f;
       {
         std::lock_guard<std::mutex> lk(g_vfMtx);
         f = g_vfFile;
       }
       if (!f.empty()) ShellExecuteW(hwnd_, L"open", f.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton(Lbl("vf_cancel", lang, "vfdel").c_str())) {
+    };
+    auto doDiscard = [&]() {
       std::wstring f;
       {
         std::lock_guard<std::mutex> lk(g_vfMtx);
@@ -2245,6 +2361,16 @@ void UiRuntime::drawVoiceFix() {
       }
       if (!f.empty()) DeleteFileW(f.c_str());
       g_vfState = VfDl::Idle;
+    };
+    if (gRtl) {
+      // Mirrored: the quiet discard sits at the far end, the button at the right.
+      if (ImGui::SmallButton(Lbl("vf_cancel", lang, "vfdel").c_str())) doDiscard();
+      ImGui::SameLine();
+      if (ButtonStart(Lbl("vf_run", lang, "vfrun").c_str())) doRun();
+    } else {
+      if (ButtonStart(Lbl("vf_run", lang, "vfrun").c_str())) doRun();
+      ImGui::SameLine();
+      if (ImGui::SmallButton(Lbl("vf_cancel", lang, "vfdel").c_str())) doDiscard();
     }
   } else {
     ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
@@ -2261,9 +2387,15 @@ void UiRuntime::drawVoiceFix() {
       ImGui::PopStyleColor();
     }
     ImGui::Dummy(ImVec2(0, 4));
-    if (ImGui::Button(Lbl("vf_retry", lang, "vfretry").c_str())) VfStartDownload();
-    ImGui::SameLine();
-    if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel2").c_str())) g_vfState = VfDl::Idle;
+    if (gRtl) {
+      if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel2").c_str())) g_vfState = VfDl::Idle;
+      ImGui::SameLine();
+      if (ButtonStart(Lbl("vf_retry", lang, "vfretry").c_str())) VfStartDownload();
+    } else {
+      if (ButtonStart(Lbl("vf_retry", lang, "vfretry").c_str())) VfStartDownload();
+      ImGui::SameLine();
+      if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel2").c_str())) g_vfState = VfDl::Idle;
+    }
     }
   }
   CardEnd();
