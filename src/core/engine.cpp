@@ -786,6 +786,33 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
     }
     if (over) return;
   }
+  {
+    // Per-connection limits: one rule per connection, matched on the remote
+    // address, port and protocol. A game, an allowed app or anything protected
+    // is never touched here.
+    std::shared_ptr<const Policy> pol;
+    {
+      std::lock_guard<std::mutex> lk(polMu_);
+      pol = policy_;
+    }
+    if (pol && !pol->conn.empty() && !p->neverNarrow.load(std::memory_order_relaxed)) {
+      connlimit::Key k;
+      k.remote = ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0;
+      k.remotePort = rport;
+      k.localPort = lport;
+      k.proto = proto;
+      const connlimit::Rule* r = connlimit::Match(pol->conn, p->name, k);
+      if (r) {
+        if (r->block) return;
+        uint64_t cap = outbound ? r->upBps : r->downBps;
+        if (cap > 0) {
+          double nowS = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+          std::lock_guard<std::mutex> cl(connMu_);
+          if (connBuckets_.over(k, cap, len, outbound, nowS)) return;
+        }
+      }
+    }
+  }
   uint64_t rate = (outbound ? p->limUp : p->limDown).load(std::memory_order_relaxed);
   if (rate == 0) {
     sendPacket(data, len, addr);
@@ -969,6 +996,11 @@ std::vector<quota::Event> Engine::takeQuotaEvents() {
 void Engine::resetQuota(const std::string& id) {
   std::lock_guard<std::mutex> lk(quotaMu_);
   quota_.reset(id);
+}
+
+size_t Engine::connTracked() {
+  std::lock_guard<std::mutex> lk(connMu_);
+  return connBuckets_.size();
 }
 
 void Engine::saveQuotaUsage() {
@@ -1219,6 +1251,7 @@ void Engine::controlLoop() {
       pol->engaged = engaged_ && !pol->engagedGame.empty();
       pol->pingGuard = cfg_.pingGuard;
       pol->prioOn = cfg_.prioOn;
+      pol->conn = cfg_.connRules;
       for (auto& kv : cfg_.prio) pol->prio[kv.first] = kv.second;
       pol->bgBytes = (uint64_t)std::max(1, cfg_.bgLimitKB) * 1024ull;
       pol->pingTarget = cfg_.pingTarget;
@@ -1362,6 +1395,12 @@ void Engine::controlLoop() {
       quota_.addMachine(qDown, qUp);
     }
     updateQuotas(list, *pol, pingActive, dt);
+    if (std::chrono::duration<double>(now - lastConnPrune_).count() > 30.0) {
+      lastConnPrune_ = now;
+      double nowS = std::chrono::duration<double>(now.time_since_epoch()).count();
+      std::lock_guard<std::mutex> cl(connMu_);
+      connBuckets_.prune(nowS, 300.0);
+    }
     updatePriorities(list, *pol, pingActive);
     // What the guard needs to know: was anything of ours sending while it was
     // slowing apps? If nothing was, slowing apps cannot be the fix.

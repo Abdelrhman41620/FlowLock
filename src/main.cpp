@@ -22,6 +22,7 @@
 #include "core/priority.h"
 #include "core/priority_selftest.h"
 #include "core/quota_selftest.h"
+#include "core/connlimit_selftest.h"
 #include "core/linebw.h"
 #include "nlohmann/json.hpp"
 #include "ui/app_ui.h"
@@ -165,6 +166,7 @@ void WriteStatus(Config& cfg, Engine& eng, bool engineOk) {
   j["lightWant"] = eng.lightWantList();
   j["pid"] = (int)GetCurrentProcessId();
   j["prioClamping"] = eng.prioClamping();
+  j["connTracked"] = (long long)eng.connTracked();
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
   j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
   {
@@ -393,6 +395,11 @@ static int SelfTestPriority() {
 }
 
 // CI check of the line measurement: a real run against the speed endpoints.
+static int SelfTestConn() {
+  std::ofstream f(DataDir() / L"conn-selftest.txt", std::ios::trunc);
+  return RunConnTests(f);
+}
+
 static int SelfTestQuota() {
   std::ofstream f(DataDir() / L"quota-selftest.txt", std::ios::trunc);
   return RunQuotaTests(f);
@@ -765,6 +772,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     std::wstring c0 = cmdLine ? cmdLine : L"";
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
     if (c0.find(L"--tunnelmask-selftest") != std::wstring::npos) return SelfTestTunnelMask();
+    if (c0.find(L"--conn-selftest") != std::wstring::npos) return SelfTestConn();
     if (c0.find(L"--quota-selftest") != std::wstring::npos) return SelfTestQuota();
     if (c0.find(L"--prio-selftest") != std::wstring::npos) return SelfTestPriority();
     if (c0.find(L"--linemeasure-test") != std::wstring::npos) return SelfTestLineMeasure();
