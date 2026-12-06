@@ -169,6 +169,31 @@ void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
   ImGui::Dummy(sz);
 }
 
+// The mock's command-bar action: a pill with no fill of its own, only a soft
+// accent edge and a light accent label.
+bool GhostPill(const char* text, const Theme& t) {
+  ImGui::SetWindowFontScale(13.f / 14.f);
+  ImVec2 ts = ImGui::CalcTextSize(text);
+  ImVec2 pad(16, 9);
+  float s = ImGui::GetFontSize() / 13.f;
+  ImVec2 sz(ts.x + pad.x * 2 * s, ts.y + pad.y * 2 * s);
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  bool hit = ImGui::InvisibleButton(text, sz);
+  bool hov = ImGui::IsItemHovered();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float r = sz.y * 0.5f;
+  ImVec4 edge = t.accent;
+  edge.w = 0.35f;
+  ImVec4 fill = t.accent;
+  fill.w = hov ? 0.12f : 0.06f;
+  dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(fill), r);
+  dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(edge), r, 0, 1.0f);
+  dl->AddText(ImVec2(p.x + pad.x * s, p.y + pad.y * s),
+              ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.accent, 0.45f)), text);
+  ImGui::SetWindowFontScale(1.0f);
+  return hit;
+}
+
 // One row of the nav rail. Drawn by hand instead of with ImGui::Button so the
 // label can hug the reading edge (right in Arabic) and the dot can sit on the
 // opposite side, which is what makes the rail read as mirrored rather than
@@ -633,12 +658,7 @@ void UiRuntime::drawRail(float w, float h) {
   // Reserve the secondary block at the bottom: four rows plus the divider.
   float spacer = ImGui::GetContentRegionAvail().y - itemH * 4 - 12 * scale_;
   if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
-  {
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + 14 * scale_, p.y), ImVec2(p.x + w - 22 * scale_, p.y),
-                                        ImGui::ColorConvertFloat4ToU32(t.border), 1.0f);
-    ImGui::Dummy(ImVec2(0, 10 * scale_));
-  }
+  ImGui::Dummy(ImVec2(0, 10 * scale_));
   for (const auto& it : kSecondary) {
     if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl)) tab_ = it.tab;
   }
@@ -667,8 +687,8 @@ void UiRuntime::drawTopBar() {
   else if (!st_->eng->detectedGame().empty()) { msg = Tr("game_detected", lang); col = Mix(t.card, t.accent, 0.3f); }
   else if (st_->eng->pingGuardActive()) { msg = Tr("ping_on", lang); col = Mix(t.card, t.accent2, 0.3f); }
   else msg = Tr("protected", lang);
-  // Command bar: wordmark and state on the reading start side, the two live
-  // counters on the far side. In Arabic the whole order flips.
+  // Command bar: state and the two live counters group at the reading start,
+  // one quiet action sits at the far end. In Arabic the whole order flips.
   char db[48], ub[48];
   std::snprintf(db, sizeof db, "%s  %s", Tr("down", lang), Rate(st_->eng->totalDownBps()).c_str());
   std::snprintf(ub, sizeof ub, "%s  %s", Tr("up", lang), Rate(st_->eng->totalUpBps()).c_str());
@@ -676,8 +696,9 @@ void UiRuntime::drawTopBar() {
   const float availW = ImGui::GetContentRegionAvail().x;
   const float padX = ImGui::GetStyle().WindowPadding.x;
   const float rowY = ImGui::GetCursorPosY();
-  ImGui::SetWindowFontScale(1.4f);
-  const float wmW = ImGui::CalcTextSize("FlowLock").x;
+  const char* gm = Tr("game", lang);
+  ImGui::SetWindowFontScale(13.f / 14.f);
+  const float gmW = ImGui::CalcTextSize(gm).x + 32 * s;
   ImGui::SetWindowFontScale(1.0f);
   const float pillW = ImGui::CalcTextSize(msg).x + 28 * s;
   const float dW = ImGui::CalcTextSize(db).x + 28 * s;
@@ -695,16 +716,16 @@ void UiRuntime::drawTopBar() {
     stX = 0.0f;
     dnX = stX + pillW + gapP;
     upX = dnX + dW + gapP;
-    wmX = availW - wmW;
+    wmX = availW - gmW;
   }
-  enum Slot { kWord, kState, kDown, kUp };
+  enum Slot { kGhost, kState, kDown, kUp };
   Slot order[4];
   float pos[4];
   int n = 0;
   order[n] = kState; pos[n++] = stX;
   order[n] = kDown; pos[n++] = dnX;
   order[n] = kUp; pos[n++] = upX;
-  order[n] = kWord; pos[n++] = wmX;
+  order[n] = kGhost; pos[n++] = wmX;
   // Draw left to right whatever the language: SameLine wants ascending x.
   for (int i = 0; i < n; i++)
     for (int j = i + 1; j < n; j++)
@@ -716,13 +737,10 @@ void UiRuntime::drawTopBar() {
     float x = pos[i];
     if (i == 0) ImGui::SetCursorPos(ImVec2(padX + x, rowY));
     else { ImGui::SameLine(x); ImGui::SetCursorPosY(rowY); }
-    if (order[i] == kWord) {
-      ImGui::SetCursorPosY(rowY + 4 * s);
-      ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-      ImGui::SetWindowFontScale(1.4f);
-      Txt("FlowLock");
-      ImGui::SetWindowFontScale(1.0f);
-      ImGui::PopStyleColor();
+    if (order[i] == kGhost) {
+      // The mock puts one quiet action at the far end of the bar: a shortcut
+      // into the Game mode view, which owns every control that changes state.
+      if (GhostPill(gm, t)) tab_ = 1;
     } else if (order[i] == kState) {
       Pill(msg, col, t.text);
     } else if (order[i] == kDown) {
