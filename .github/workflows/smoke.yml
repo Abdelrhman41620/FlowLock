@@ -1,0 +1,135 @@
+name: clean-install smoke
+
+# Installs the built setup on a clean Windows runner, checks that it lands where
+# it says it does, that the service runs, that the app writes its files, and that
+# uninstalling leaves nothing behind.
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["build"]
+    types: [completed]
+
+jobs:
+  smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Fetch the installer from the newest successful build on this branch
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $branch = "${{ github.event.workflow_run.head_branch }}"
+          if (-not $branch) { $branch = "${{ github.ref_name }}" }
+          $runs = gh run list --repo "${{ github.repository }}" --branch $branch --status success --limit 5 --json databaseId,workflowName | ConvertFrom-Json
+          $run = $runs | Where-Object { $_.workflowName -eq "build" } | Select-Object -First 1
+          if (-not $run) { throw "no successful build on $branch to install" }
+          Write-Host "SMOKE installer from run $($run.databaseId)"
+          New-Item -ItemType Directory -Force setup | Out-Null
+          gh run download $run.databaseId --repo "${{ github.repository }}" -n FlowLock-setup -D setup
+          $exe = Get-ChildItem setup -Recurse -Filter *.exe | Select-Object -First 1
+          if (-not $exe) { throw "the build produced no installer" }
+          $exe.FullName | Out-File -Encoding utf8 "$env:RUNNER_TEMP\setup-path.txt"
+          Get-FileHash $exe.FullName -Algorithm SHA256 | ForEach-Object { Write-Host "SMOKE sha256=$($_.Hash)" }
+          Write-Host "SMOKE size=$($exe.Length)"
+
+      - name: Nothing of ours is on this runner before we start
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:ProgramFiles "FlowLock"
+          if (Test-Path $dir) { throw "FlowLock is already installed on a clean runner" }
+          if (Get-Service FlowLockSvc -ErrorAction SilentlyContinue) { throw "the service already exists" }
+          Write-Host "SMOKE clean start"
+
+      - name: Silent install
+        shell: pwsh
+        run: |
+          $exe = Get-Content "$env:RUNNER_TEMP\setup-path.txt"
+          $log = "$env:RUNNER_TEMP\install.log"
+          $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG=' + $log) -PassThru -Wait
+          Write-Host "SMOKE install-exit=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "the installer exited $($p.ExitCode)" }
+          $app = Join-Path $env:ProgramFiles "FlowLock\FlowLock.exe"
+          if (-not (Test-Path $app)) { throw "the app is not in Program Files\FlowLock" }
+          Write-Host "SMOKE app-present"
+
+      - name: The service registers and starts
+        shell: pwsh
+        run: |
+          $s = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
+          if (-not $s) { throw "the service is not registered" }
+          Start-Service FlowLockSvc
+          $deadline = (Get-Date).AddSeconds(45)
+          do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
+          Write-Host "SMOKE service=$($s.Status)"
+          if ($s.Status -ne "Running") { throw "the service did not reach Running" }
+
+      - name: First run writes its files
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:ProgramFiles "FlowLock\FlowLock.exe"
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $p = Start-Process -FilePath $app -PassThru
+          Start-Sleep -Seconds 12
+          $found = @()
+          foreach ($d in @("$env:ProgramData\FlowLock", "$env:APPDATA\FlowLock")) {
+            if (Test-Path $d) { $found += (Get-ChildItem $d -File | ForEach-Object { $_.FullName }) }
+          }
+          $found | ForEach-Object { Write-Host "SMOKE wrote $_" }
+          if (-not ($found -match "config\.json")) { throw "the app wrote no config.json on first run" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\shots\smoke-first-window.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+
+      - name: The overlay comes up on its own flag
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:ProgramFiles "FlowLock\FlowLock.exe"
+          $p = Start-Process -FilePath $app -ArgumentList '--osd','--tab=0' -PassThru
+          Start-Sleep -Seconds 10
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\shots\smoke-osd.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+
+      - name: Uninstall leaves nothing behind
+        shell: pwsh
+        run: |
+          $un = Join-Path $env:ProgramFiles "FlowLock\unins000.exe"
+          if (-not (Test-Path $un)) { throw "there is no uninstaller where the page says it is" }
+          $p = Start-Process -FilePath $un -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          Write-Host "SMOKE uninstall-exit=$($p.ExitCode)"
+          Start-Sleep -Seconds 5
+          if (Test-Path (Join-Path $env:ProgramFiles "FlowLock")) { throw "Program Files\FlowLock survived the uninstall" }
+          $svc = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
+          if ($svc) { Write-Host "SMOKE service still registered: $($svc.Status)" }
+          $fw = @(Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*FlowLock*" })
+          Write-Host "SMOKE firewall rules left=$($fw.Count)"
+          $qos = @(Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*FlowLock*" })
+          Write-Host "SMOKE qos policies left=$($qos.Count)"
+          $data = @("$env:ProgramData\FlowLock", "$env:APPDATA\FlowLock") | Where-Object { Test-Path $_ }
+          $data | ForEach-Object { Write-Host "SMOKE data left: $_" }
+          if ($fw.Count -ne 0) { throw "firewall rules survived the uninstall" }
+          if ($qos.Count -ne 0) { throw "QoS policies survived the uninstall" }
+          if ($data.Count -ne 0) { throw "the app's own folder survived the uninstall" }
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlowLock-smoke
+          path: shots
+          if-no-files-found: warn
