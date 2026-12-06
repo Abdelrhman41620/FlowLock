@@ -19,7 +19,8 @@ constexpr int kLevels = 4;
 struct App {
   uint32_t id = 0;       // the engine's key (the process id)
   int level = Normal;
-  bool eligible = true;  // false: never slowed (system, anti-cheat, unidentified, the game itself)
+  bool eligible = true;  // false: never slowed
+  bool alwaysActive = false;  // the game itself: active while it runs, however quiet (system, anti-cheat, unidentified, the game itself)
   double down = 0, up = 0;
   double idleSec = 1e9;  // seconds since it last moved a byte
 };

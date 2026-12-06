@@ -138,6 +138,19 @@ Engine::Engine(Config& cfg) : cfg_(cfg) {
 }
 Engine::~Engine() { stop(); }
 
+// True for addresses that never cross the ISP link: loopback, LAN, link-local,
+// multicast. A quota is about what the connection is billed for, so these are
+// not counted even though they are real traffic on the machine.
+static bool IsLanV4(uint32_t a) {
+  if ((a >> 24) == 127 || (a >> 24) == 10 || (a >> 24) == 0) return true;
+  if ((a >> 20) == (172u << 4) + 1) return true;                 // 172.16/12
+  if ((a >> 16) == (192u << 8) + 168) return true;               // 192.168/16
+  if ((a >> 16) == (169u << 8) + 254) return true;               // link-local
+  if ((a >> 28) == 14) return true;                              // multicast 224/4
+  if (a == 0xffffffffu) return true;                             // broadcast
+  return false;
+}
+
 bool IsEssentialName(const std::string& name) {
   // Windows core, shell, networking and security-product processes. Blocking
   // one of these breaks the machine's networking or its antivirus, so the
@@ -706,6 +719,8 @@ void Engine::countPacket(char* data, unsigned len, void* vaddr) {
   if (pid <= 4 || pid == selfPid_) return;
   auto p = getProc(pid);
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
+  bool lan = ip && IsLanV4(WinDivertHelperNtohl(ip->SrcAddr)) && IsLanV4(WinDivertHelperNtohl(ip->DstAddr));
+  if (!lan) (outbound ? p->qUp : p->qDown).fetch_add(len, std::memory_order_relaxed);
 }
 
 void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
@@ -750,6 +765,10 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
   if (p->blocked) return;  // dropped
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
   {
+    bool lan = ip && IsLanV4(WinDivertHelperNtohl(ip->SrcAddr)) && IsLanV4(WinDivertHelperNtohl(ip->DstAddr));
+    if (!lan) (outbound ? p->qUp : p->qDown).fetch_add(len, std::memory_order_relaxed);
+  }
+  {
     // Quota budget on the packet path: past the room the quota left, the packet
     // is dropped, so a fast line cannot run far over between two ticks. The
     // game and the allowed apps never reach this code (they bypass the intercept).
@@ -787,7 +806,12 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
     sendPacket(data, len, addr);
     return;
   }
-  size_t maxQ = std::max<size_t>(64 * 1024, (size_t)(rate * 0.3));
+  // How long a packet may wait. Sending can wait a little (it smooths bursts
+  // without hurting anyone); receiving cannot: a held inbound packet is latency
+  // the game feels, so the queue is 25 ms of traffic and the rest is dropped so
+  // the sender's TCP backs off.
+  size_t maxQ = outbound ? std::max<size_t>(64 * 1024, (size_t)(rate * 0.3))
+                         : std::max<size_t>(8 * 1024, (size_t)(rate * 0.025));
   if (L.qbytes + len > maxQ) return;  // tail drop, TCP backs off
   Pkt pk;
   pk.data.assign(data, data + len);
@@ -1288,12 +1312,17 @@ void Engine::controlLoop() {
     for (auto& p : list) {
       applyPolicy(*p, *pol, pingActive);
       uint64_t u = p->up, d = p->down;
-      if (u > p->prevUp || d > p->prevDown) {
-        uint64_t du = u - p->prevUp, dd = d - p->prevDown;
+      // The quota counts what the connection is billed for: everything except
+      // traffic that never leaves the machine or the LAN.
+      uint64_t qu = p->qUp, qd = p->qDown;
+      if (qu > p->prevQUp || qd > p->prevQDown) {
+        uint64_t du = qu - p->prevQUp, dd = qd - p->prevQDown;
         qDeltas.push_back({p->name, {dd, du}});
         qDown += dd;
         qUp += du;
       }
+      p->prevQUp = qu;
+      p->prevQDown = qd;
       double ub = (double)(u - p->prevUp) / dt, db = (double)(d - p->prevDown) / dt;
       p->prevUp = u;
       p->prevDown = d;
