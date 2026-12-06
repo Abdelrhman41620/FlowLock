@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <winreg.h>
 #include <algorithm>
+#include <vector>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -21,6 +22,7 @@
 #include "ui/flags.h"
 #include "core/vpn.h"
 #include "core/relays.h"
+#include "core/vpngate.h"
 #include "util.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -1201,7 +1203,14 @@ void UiRuntime::drawVpn() {
     DrawFlag(dl, ImVec2(textX, midY - flagH * 0.5f), flagW, selCountry.code.c_str());
     textX += flagW + 10 * scale_;
   }
-  const char* boxLabel = haveSel ? selCountry.name.c_str()
+  // The Arabic UI names the country in Arabic when there is a name for it.
+  std::string selName;
+  if (haveSel) {
+    selName = (lang == 1) ? vpngate::NameArabic(selCountry.code) : std::string();
+    if (!selName.empty()) selName = ShapeArabicUtf8(selName);
+    else selName = selCountry.name;
+  }
+  const char* boxLabel = haveSel ? selName.c_str()
                                  : (selCode.empty() ? Tr("vpn_none", lang) : selCode.c_str());
   dl->AddText(ImVec2(textX, midY - lineH * 0.5f),
               ImGui::GetColorU32(haveSel ? t.text : t.dim), boxLabel);
@@ -1232,8 +1241,21 @@ void UiRuntime::drawVpn() {
       ImGui::TextWrapped("%s", Tr("vpn_nolist", lang));
       ImGui::PopStyleColor();
     }
-    for (int i = 0; i < (int)rs.countries.size(); i++) {
-      const relays::Country& c = rs.countries[i];
+    // In Arabic the list is ordered by the Arabic name, so it reads as a list
+    // an Arabic speaker expects rather than one sorted by the English labels.
+    std::vector<int> order(rs.countries.size());
+    for (int i = 0; i < (int)order.size(); i++) order[i] = i;
+    auto logicalName = [&](const relays::Country& c) {
+      std::string a = (lang == 1) ? vpngate::NameArabic(c.code) : std::string();
+      return a.empty() ? c.name : a;
+    };
+    if (lang == 1)
+      std::sort(order.begin(), order.end(), [&](int a, int b) {
+        return logicalName(rs.countries[a]) < logicalName(rs.countries[b]);
+      });
+    for (int oi = 0; oi < (int)order.size(); oi++) {
+      const relays::Country& c = rs.countries[order[oi]];
+      const int i = oi;
       ImGui::PushID(i);
       if (ImGui::Selectable("##c", c.code == selCode, 0, ImVec2(boxW - 26 * scale_, rowH))) {
         relays::Select(c.code);
@@ -1243,8 +1265,9 @@ void UiRuntime::drawVpn() {
       const ImVec2 rmax = ImGui::GetItemRectMax();
       const float cy = (rmin.y + rmax.y) * 0.5f;
       DrawFlag(pl, ImVec2(rmin.x + 10 * scale_, cy - flagH * 0.5f), flagW, c.code.c_str());
+      const std::string shown = (lang == 1) ? ShapeArabicUtf8(logicalName(c)) : c.name;
       pl->AddText(ImVec2(rmin.x + 10 * scale_ + flagW + 10 * scale_, cy - lineH * 0.5f),
-                  ImGui::GetColorU32(t.text), c.name.c_str());
+                  ImGui::GetColorU32(t.text), shown.c_str());
       char count[48];
       snprintf(count, sizeof count, "%d %s", c.relays, Tr("vpn_relays", lang));
       const ImVec2 cw = ImGui::CalcTextSize(count);

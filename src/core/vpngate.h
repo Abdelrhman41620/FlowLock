@@ -47,6 +47,10 @@ std::vector<Country> Countries(const std::vector<Relay>& relays);
 
 // Label for a country code, falling back to the published long name.
 std::string NameForCode(const std::string& code, const std::string& fallback);
+// The same country in Arabic, for the Arabic UI. Empty when there is no
+// Arabic name for the code yet; the caller falls back to the English label
+// rather than inventing one.
+std::string NameArabic(const std::string& code);
 
 // Base64 decode of a published config.
 bool DecodeConfig(const std::string& b64, std::string& out);
