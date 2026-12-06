@@ -84,21 +84,33 @@ std::vector<Event> Tracker::tick(const LocalTime& now) {
       s = State();
       s.period = pid;
     }
+    if (!s.extraApplied && d.extraBytes > 0) {
+      auto ux = usedExtra_.find(d.id);
+      bool already = ux != usedExtra_.end() && ux->second == d.extraBytes;
+      if (!already) {
+        s.extra = d.extraBytes;
+        s.extraApplied = true;
+        usedExtra_[d.id] = d.extraBytes;
+      }
+    }
     if (!d.enabled) continue;
     auto it = pend_.find(d.app);
     if (it != pend_.end()) {
       uint64_t add = d.dir == DownOnly ? it->second.down : d.dir == UpOnly ? it->second.up : it->second.down + it->second.up;
       s.used += add;
     }
-    if (d.limitBytes == 0) continue;
-    if (!s.warned && s.used * 10 >= d.limitBytes * 8 && s.used < d.limitBytes) {
-      s.warned = true;
-      ev.push_back({d.id, d.app, EventKind::Warn80, s.used, d.limitBytes, d.action});
+    uint64_t limit = d.limitBytes + s.extra;
+    if (limit == 0) continue;
+    for (int pct : {75, 90, 98}) {
+      if (s.warnedPct < pct && s.used * 100 >= limit * (uint64_t)pct && s.used < limit) {
+        s.warnedPct = pct;
+        ev.push_back({d.id, d.app, EventKind::Warn, pct, s.used, limit, d.action});
+      }
     }
-    if (!s.reached && s.used >= d.limitBytes) {
+    if (!s.reached && s.used >= limit) {
       s.reached = true;
-      s.warned = true;
-      ev.push_back({d.id, d.app, EventKind::Reached, s.used, d.limitBytes, d.action});
+      s.warnedPct = 100;
+      ev.push_back({d.id, d.app, EventKind::Reached, 100, s.used, limit, d.action});
     }
   }
   pend_.clear();
@@ -161,7 +173,8 @@ std::vector<Status> Tracker::status() const {
     Status s;
     s.id = d.id;
     s.app = d.app;
-    s.limit = d.limitBytes;
+    auto it0 = st_.find(d.id);
+    s.limit = d.limitBytes + (it0 == st_.end() ? 0 : it0->second.extra);
     s.action = d.action;
     auto it = st_.find(d.id);
     if (it != st_.end()) {
@@ -185,8 +198,8 @@ void Tracker::reset(const std::string& id) {
 std::string Tracker::save() const {
   std::ostringstream o;
   for (const auto& kv : st_)
-    o << kv.first << ' ' << kv.second.period << ' ' << kv.second.used << ' ' << kv.second.warned << ' '
-      << kv.second.reached << '\n';
+    o << kv.first << ' ' << kv.second.period << ' ' << kv.second.used << ' ' << kv.second.warnedPct << ' '
+      << kv.second.reached << ' ' << kv.second.extra << '\n';
   return o.str();
 }
 
@@ -201,7 +214,7 @@ void Tracker::load(const std::string& text) {
     if (!(in >> period >> used >> w >> r)) break;
     s.period = period;
     s.used = used;
-    s.warned = w != 0;
+    s.warnedPct = w;
     s.reached = r != 0;
     st_[id] = s;
   }

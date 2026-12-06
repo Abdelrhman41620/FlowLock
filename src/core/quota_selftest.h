@@ -42,16 +42,25 @@ inline int RunQuotaTests(std::ostream& f) {
     t.tick(lt(2026, 12, 6));
     t.add("chrome.exe", 70 * MB, 0);
     auto e = t.tick(lt(2026, 12, 6, 12, 1));
-    check("under-80-no-event", e.empty() && !t.blocked("chrome.exe"), "70 of 100");
-    t.add("chrome.exe", 15 * MB, 0);
+    check("under-75-no-event", e.empty() && !t.blocked("chrome.exe"), "70 of 100");
+    t.add("chrome.exe", 5 * MB, 0);
     e = t.tick(lt(2026, 12, 6, 12, 2));
-    check("warn-at-80", e.size() == 1 && e[0].kind == EventKind::Warn80, "85 of 100");
+    check("warn-at-75", e.size() == 1 && e[0].kind == EventKind::Warn && e[0].pct == 75, "75 of 100");
     t.add("chrome.exe", 1 * MB, 0);
     e = t.tick(lt(2026, 12, 6, 12, 3));
-    check("warn-once", e.empty(), "86 of 100");
-    t.add("chrome.exe", 20 * MB, 0);
+    check("warn-once", e.empty(), "76 of 100");
+    t.add("chrome.exe", 14 * MB, 0);
     e = t.tick(lt(2026, 12, 6, 12, 4));
-    check("reached-blocks", e.size() == 1 && e[0].kind == EventKind::Reached && t.blocked("chrome.exe"), "106 of 100");
+    check("warn-at-90", e.size() == 1 && e[0].pct == 90, "90 of 100");
+    t.add("chrome.exe", 8 * MB, 0);
+    e = t.tick(lt(2026, 12, 6, 12, 5));
+    check("warn-at-98", e.size() == 1 && e[0].pct == 98, "98 of 100");
+    t.add("chrome.exe", 1 * MB, 0);
+    e = t.tick(lt(2026, 12, 6, 12, 6));
+    check("no-repeat-98", e.empty(), "99 of 100");
+    t.add("chrome.exe", 20 * MB, 0);
+    e = t.tick(lt(2026, 12, 6, 12, 7));
+    check("reached-blocks", e.size() == 1 && e[0].kind == EventKind::Reached && t.blocked("chrome.exe"), "119 of 100");
     check("other-app-free", !t.blocked("firefox.exe"), "app quota is per app");
     t.add("chrome.exe", 5 * MB, 0);
     e = t.tick(lt(2026, 12, 6, 12, 5));
@@ -79,6 +88,22 @@ inline int RunQuotaTests(std::ostream& f) {
     t.add("game.exe", 60 * MB, 0);
     t.tick(lt(2026, 12, 6, 12, 2));
     check("notify-never-limits", t.anyReached() && !t.blocked("game.exe") && t.throttleBps("game.exe") == 0, "notify only");
+  }
+  {
+    // A top-up bought mid-period raises this period's limit only.
+    Tracker t;
+    Def d = def("t", "app.exe", 100, Block);
+    d.extraBytes = 50 * MB;
+    t.configure({d});
+    t.tick(lt(2026, 12, 6));
+    t.add("app.exe", 120 * MB, 0);
+    t.tick(lt(2026, 12, 6, 12, 1));
+    check("topup-raises-limit", !t.blocked("app.exe") && t.status()[0].limit == 150 * MB, "120 of 150");
+    t.add("app.exe", 40 * MB, 0);
+    t.tick(lt(2026, 12, 6, 12, 2));
+    check("topup-still-ends", t.blocked("app.exe"), "160 of 150");
+    t.tick(lt(2027, 1, 1, 0, 0));
+    check("topup-clears-next-period", !t.blocked("app.exe") && t.status()[0].limit == 100 * MB, "1 Jan");
   }
   {
     Tracker t;
