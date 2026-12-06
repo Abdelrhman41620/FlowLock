@@ -341,8 +341,8 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   if (engaged && !eng.engagedGame().empty()) det = eng.engagedGame();
   if ((det.empty() || !inGame) && !forced) {
     if (g_osd) ShowWindow(g_osd, SW_HIDE);
-    // Nothing to show: stop the frame-event session and the sensor thread too.
-
+    // The engine owns the frame-event session and stops it when no game is on
+    // screen, so there is nothing to stop from here.
     return;
   }
   EnsureWindow(inst);

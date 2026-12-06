@@ -232,6 +232,7 @@ class Engine {
   std::atomic<bool> panic_{false};
   std::atomic<bool> engaged_{false};
   std::atomic<uint32_t> gamePid_{0};
+  int etwFails_ = 0;  // control thread only
   mutable std::mutex snapMu_;
   sensors::Snapshot snap_;
   std::atomic<bool> autoEngaged_{false};

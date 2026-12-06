@@ -59,7 +59,9 @@ double Run(bool upload, int seconds, const std::atomic<bool>* go) {
   for (int i = 0; i < kStreams; i++) th.emplace_back(Stream, upload, deadline, &bytes, go);
   for (auto& t : th) t.join();
   double dt = std::chrono::duration<double>(Clock::now() - t0).count();
-  // The first second is connection setup and TCP slow start; it is not the line.
+  // A run shorter than a second is all connection setup and TCP slow start, so
+  // the number would describe the handshake, not the line. It is refused rather
+  // than reported, and nothing is subtracted from a longer run.
   if (dt <= 1.0) return 0;
   return (double)bytes.load() / dt;
 }

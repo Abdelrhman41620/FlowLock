@@ -293,6 +293,10 @@ bool Engine::start(std::string& err) {
 
 void Engine::stop() {
   bool was = running_.exchange(false);
+  // The frame-event session is a machine-wide ETW session: if it is not stopped
+  // here it keeps running after the app is gone.
+  sensors::StopFrameTiming();
+  sensors::StopSensors();
   interceptOn_ = false;
   sniffOn_ = false;
   timeEndPeriod(1);
@@ -1615,8 +1619,20 @@ void Engine::controlLoop() {
     if (std::chrono::duration<double>(now - lastSensors).count() >= 1.0) {
       lastSensors = now;
       const uint32_t gpid = gamePid_.load();
-      if (gpid) sensors::SetFrameTimingPid(gpid);
-      if (!sensorsStarted) sensorsStarted = sensors::StartFrameTiming();
+      if (gpid) {
+        sensors::SetFrameTimingPid(gpid);
+        // Retrying a start that keeps failing every second is noise: five tries,
+        // then wait until a game shows up again.
+        if (!sensorsStarted && etwFails_ < 5) {
+          sensorsStarted = sensors::StartFrameTiming();
+          if (!sensorsStarted) etwFails_++;
+        }
+      } else if (sensorsStarted) {
+        // Nothing presenting: the session has nothing to measure, so it stops.
+        sensors::StopFrameTiming();
+        sensorsStarted = false;
+        etwFails_ = 0;
+      }
       sensors::Snapshot sn = sensors::Read(gpid);
       std::lock_guard<std::mutex> sl(snapMu_);
       snap_ = sn;

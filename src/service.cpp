@@ -157,6 +157,16 @@ bool WriteAtomically(const std::filesystem::path& path, const std::string& text,
       return false;
     }
   }
+  // The bytes must be on the disk before the name changes, or a power cut can
+  // leave a renamed file with nothing in it.
+  {
+    HANDLE hf = CreateFileW(tmp.wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hf != INVALID_HANDLE_VALUE) {
+      FlushFileBuffers(hf);
+      CloseHandle(hf);
+    }
+  }
   // One call, with the write flushed through: the original file is replaced,
   // never deleted first, so a power cut at any point leaves the old settings or
   // the new ones and never nothing.
