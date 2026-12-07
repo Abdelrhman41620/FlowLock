@@ -1,9 +1,10 @@
 #include "core/matchping.h"
 
+#include <winsock2.h>
 #include <windows.h>
-#include <icmpapi.h>
-#include <iphlpapi.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <icmpapi.h>
 
 #include <algorithm>
 #include <map>
