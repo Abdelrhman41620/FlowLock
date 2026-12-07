@@ -131,10 +131,27 @@ jobs:
           if (-not $env:FLOWLOCK_E2E_FEED) { Write-Host "UPDATEE2E skipped: this run was not given a feed"; exit 0 }
           $env:FLOWLOCK_UPDATE_BASE = $env:FLOWLOCK_E2E_FEED
           $out = "$env:TEMP\updatee2e.txt"
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--update-e2e" -PassThru -Wait -RedirectStandardOutput $out
-          Get-Content $out | ForEach-Object { Write-Host $_ }
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6C2A9E44-5B71-4E3B-9A2C-1D7B3E5F8A10}_is1"
+          # No -Wait: it also waits for the app the installer starts, and that app stays
+          # open, so -Wait hung the step until its timeout. The probe's own exit is the signal.
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--update-e2e" -PassThru -RedirectStandardOutput $out
+          $tick = 0
+          $deadline = (Get-Date).AddMinutes(9)
+          while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 5
+            $tick++
+            if ($tick % 6 -eq 0) {
+              $n = @(Get-Process FlowLock -ErrorAction SilentlyContinue).Count
+              $v = (Get-ItemProperty -Path $key -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
+              Write-Host "UPDATEE2E wait ${tick} running=$n installed=$v"
+            }
+          }
+          $finished = $p.HasExited
+          $code = if ($finished) { $p.ExitCode } else { -1 }
+          if (Test-Path $out) { Get-Content $out | ForEach-Object { Write-Host $_ } }
           Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          if ($p.ExitCode -ne 0) { throw "TEST the in-place update did not land (exit $($p.ExitCode))" }
+          if (-not $finished) { throw "TEST the update probe did not finish within 9 minutes" }
+          if ($code -ne 0) { throw "TEST the in-place update did not land (exit $code)" }
 
       - name: Self-update test (feed, download, hash, signature)
         shell: pwsh
