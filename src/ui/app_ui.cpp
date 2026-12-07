@@ -4022,10 +4022,13 @@ void UiRuntime::drawVpn() {
   const bool configured = vpn::Configured() || st_->vpnDemo > 0;
   const bool connecting = state == vpn::State::Connecting;
   const bool connected = state == vpn::State::Connected;
-  const char* btnKey = connected ? "vpn_stop" : (connecting ? "vpn_connecting" : "vpn_start");
+  // While it is connecting the button is Stop, not a dead label: a dial that is
+  // never going to answer used to leave him with no way out until Windows gave
+  // up on its own.
+  const char* btnKey = (connected || connecting) ? "vpn_stop" : "vpn_start";
   // A disabled Start is the honest face of "no provider yet": the button can
   // only connect once there is an account and a tunnel to connect to.
-  const bool canPress = configured && !connecting;
+  const bool canPress = configured;
   // A dimmed ImGui button loses its label. A muted fill with readable text
   // says "not yet" without hiding what the button will do.
   ImGui::PushStyleColor(ImGuiCol_Button, !canPress ? Mix(t.card, t.accent, 0.22f)
@@ -4037,7 +4040,7 @@ void UiRuntime::drawVpn() {
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10 * scale_);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(30 * scale_, 11 * scale_));
   if (ButtonStart(Lbl(btnKey, lang, "vpnbtn").c_str()) && canPress) {
-    if (connected) {
+    if (connected || connecting) {
       vpn::Stop();
     } else {
       // Start re-reads the list too: the exit it connects through should be one
@@ -4057,6 +4060,26 @@ void UiRuntime::drawVpn() {
   else if (state == vpn::State::Connected) { stKey = "vpn_on"; stCol = Mix(t.card, t.good, 0.35f); }
   else if (state == vpn::State::Error) { stKey = "vpn_error"; stCol = Mix(t.card, t.danger, 0.35f); }
   Pill(Tr(stKey, lang), stCol, t.text);
+
+  // What the connect is actually doing, in words: the stage, the relay it is on
+  // and, when the fallback is in use, the transport. This is the line that turns
+  // a minute of "Connecting..." into something he can read.
+  if (connecting) {
+    const vpn::Stage stg = vpn::GetStage();
+    const char* sk = "vpn_st_pick";
+    if (stg == vpn::Stage::SettingUp) sk = "vpn_st_setup";
+    else if (stg == vpn::Stage::Dialing) sk = "vpn_st_dial";
+    else if (stg == vpn::Stage::Verifying) sk = "vpn_st_verify";
+    std::string line = Tr(sk, lang);
+    const std::string relay = vpn::StageRelay();
+    if (!relay.empty()) line += "  " + relay;
+    if (stg != vpn::Stage::Verifying && vpn::StageTransport() == std::string("sstp"))
+      line += "  SSTP";
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(line.c_str());
+    ImGui::PopStyleColor();
+  }
 
   // Connected names the server, not only the country: the relays are other
   // people's machines, so which one carries the traffic is his to see.
@@ -4085,6 +4108,28 @@ void UiRuntime::drawVpn() {
     ImGui::PushStyleColor(ImGuiCol_Text, t.danger);
     TxtWrap(Tr(ek, lang));
     ImGui::PopStyleColor();
+    // The reason underneath it, in the tunnel's own words: which relay, which
+    // transport, the RAS code and Windows' text for that code. Without this the
+    // tab could only say that something went wrong.
+    std::string d = vpn::Detail();
+    std::string line;
+    const size_t sp = d.find("server=");
+    if (sp != std::string::npos) {
+      const size_t sp2 = d.find(' ', sp);
+      line = d.substr(sp, sp2 == std::string::npos ? std::string::npos : sp2 - sp);
+    }
+    const size_t at = d.rfind("dial=");
+    if (at != std::string::npos) {
+      if (!line.empty()) line += "  ";
+      line += d.substr(at);
+    }
+    if (line.size() > 400) line = line.substr(0, 400) + "...";
+    if (!line.empty()) {
+      ImGui::Dummy(ImVec2(0, 4));
+      ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.dim, t.text, 0.35f));
+      TxtWrap(line.c_str());
+      ImGui::PopStyleColor();
+    }
   }
   ImGui::PopStyleColor();
 }

@@ -13,6 +13,20 @@ namespace vpn {
 
 enum class State { NoProvider = 0, Ready = 1, Connecting = 2, Connected = 3, Error = 4 };
 
+// What a connect is doing right now. The tab used to show one word for the whole
+// attempt, which on a blocked line was a minute of nothing; these are the steps
+// it can name instead.
+enum class Stage { Idle = 0, Picking = 1, SettingUp = 2, Dialing = 3, Verifying = 4 };
+Stage GetStage();
+// The relay the current stage is about ("" when there is none).
+std::string StageRelay();
+// "l2tp" or "sstp": the transport the current attempt is using.
+std::string StageTransport();
+// The technical reason for the last failure, straight from the tunnel: relay,
+// transport, the setup output, the RAS code and Windows' text for it. Empty when
+// nothing has failed.
+std::string Detail();
+
 std::string LocationId();  // the chosen country code
 void SelectLocation(const std::string& code);
 

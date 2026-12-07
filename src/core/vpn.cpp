@@ -26,7 +26,15 @@ std::atomic<bool> g_busy{false};
 std::atomic<bool> g_cancel{false};
 std::atomic<bool> g_watchStop{false};
 std::string g_relayHost;  // guarded by g_m
+Stage g_stage = Stage::Idle;  // guarded by g_m
+std::string g_stageRelay;     // guarded by g_m
 netguard::Snapshot g_snap;
+
+// The whole attempt has to fit inside this. Two relays, one dial each, and the
+// SSTP fallback all live in it: a line that blocks the transport fails in a
+// minute and says so, instead of sitting on Connecting while Windows works
+// through its own timeouts.
+constexpr unsigned long long kAttemptMs = 75000;
 
 void SetState(State s, const std::string& errKey) {
   std::lock_guard<std::mutex> lk(g_m);
@@ -36,6 +44,16 @@ void SetState(State s, const std::string& errKey) {
     g_relayHost.clear();
     tunnelmask::Clear();
   }
+  if (s != State::Connecting) {
+    g_stage = Stage::Idle;
+    g_stageRelay.clear();
+  }
+}
+
+void SetStage(Stage st, const std::string& relay) {
+  std::lock_guard<std::mutex> lk(g_m);
+  g_stage = st;
+  g_stageRelay = relay;
 }
 
 void SetRelayHost(const std::string& host) {
@@ -58,7 +76,9 @@ void Watchdog() {
 }
 
 void ConnectWorker(std::string code) {
+  const unsigned long long deadline = GetTickCount64() + kAttemptMs;
   vpngate::Relay relay;
+  SetStage(Stage::Picking, "");
   if (!relays::PickRelay(code, relay)) {
     SetState(State::Error, "vpn_e_norelay");
     g_busy = false;
@@ -72,11 +92,12 @@ void ConnectWorker(std::string code) {
     if (r.countryCode == code && !r.config.empty()) cands.push_back(r);
   std::sort(cands.begin(), cands.end(),
             [](const vpngate::Relay& a, const vpngate::Relay& b) { return a.seq < b.seq; });
-  // Published order first, because that is the order the relay that answered
-  // L2TP came from; the ping ranking is only used when the list has nothing.
+  // Two relays, not four. A third and a fourth dial only stretch the wait; on a
+  // line that blocks L2TP they fail the same way, and the fallback below is what
+  // can still get through.
   std::vector<vpngate::Relay> tries;
   for (const auto& r : cands) {
-    if (tries.size() >= 4) break;
+    if (tries.size() >= 2) break;
     tries.push_back(r);
   }
   if (tries.empty()) tries.push_back(relay);
@@ -84,13 +105,35 @@ void ConnectWorker(std::string code) {
   bool up = false;
   std::string usedHost;
   for (const auto& r : tries) {
-    if (g_cancel) break;
+    if (g_cancel || GetTickCount64() >= deadline) break;
+    SetStage(Stage::SettingUp, r.ip);
     tunnelmask::Set(r.ip);
-    if (tunnel::Up(r, errKey)) {
+    if (tunnel::Up(r, errKey, deadline)) {
       up = true;
       usedHost = r.ip;
       break;
     }
+  }
+  // L2TP did not get through anywhere in this country. The same relay over SSTP
+  // on TCP 443 is what a line that filters L2TP or IPsec still lets past, so it
+  // is tried before the attempt is called a failure.
+  if (!up && !g_cancel && GetTickCount64() < deadline) {
+    SetStage(Stage::SettingUp, tries[0].ip);
+    tunnelmask::Set(tries[0].ip);
+    if (tunnel::UpSstp(tries[0], errKey, deadline)) {
+      up = true;
+      usedHost = tries[0].ip;
+    }
+  }
+  if (g_cancel) {
+    // Stop was pressed while this was dialling. Nothing is committed yet, so the
+    // tunnel is closed and the machine is put back exactly as it was.
+    tunnel::Down();
+    std::string note;
+    netguard::Repair(g_snap, note);
+    SetState(State::Ready, "");
+    g_busy = false;
+    return;
   }
   if (!up) {
     tunnel::Down();
@@ -101,22 +144,32 @@ void ConnectWorker(std::string code) {
     return;
   }
   // It is only connected once the tunnel actually carries traffic: DNS resolves
-  // and a real HTTPS request answers through it. Right after a dial the pushed
-  // routes and DNS can take a moment to settle, so it is given up to 20 seconds
-  // rather than being called a failure on the first try.
+  // and a real HTTPS request answers through it. Bounded by the clock, not by a
+  // count of tries: a resolver pointed at a dead tunnel used to make each try
+  // cost seconds and the loop run for minutes.
+  SetStage(Stage::Verifying, usedHost);
   bool ok = false;
-  for (int i = 0; i < 20; i++) {
+  const unsigned long long verifyUntil =
+      (std::min)(deadline, GetTickCount64() + 20000ULL);
+  while (GetTickCount64() < verifyUntil) {
+    if (g_cancel) break;
     if (netguard::InternetOk() && !netguard::PublicIp().empty()) {
       ok = true;
       break;
     }
     Sleep(1000);
   }
+  if (ok && g_cancel) ok = false;
   if (!ok) {
     tunnel::Down();
     std::string note;
     const bool back = netguard::Repair(g_snap, note);
-    SetState(State::Error, back ? "vpn_e_tunnel" : "vpn_e_route");
+    // A Stop pressed during the check is not a failure: the tab goes back to
+    // Ready and nothing is reported as broken.
+    if (g_cancel)
+      SetState(State::Ready, "");
+    else
+      SetState(State::Error, back ? "vpn_e_tunnel" : "vpn_e_route");
     g_busy = false;
     return;
   }
@@ -176,7 +229,14 @@ void Stop() {
   }
   if (s == State::NoProvider || s == State::Ready) return;
   g_cancel = true;
-  if (g_busy) return;
+  if (g_busy) {
+    // A connect is in flight. Nothing is connected yet, so the tab goes back to
+    // Ready now and the worker closes whatever it was dialling at its next
+    // check. Before this, the button was disabled while connecting and there was
+    // no way out of a dial that was never going to answer.
+    SetState(State::Ready, "");
+    return;
+  }
   if (g_worker.joinable()) g_worker.join();
   g_busy = true;
   SetState(State::Connecting, "");
@@ -200,6 +260,25 @@ const char* ErrorKey() {
   std::lock_guard<std::mutex> lk(g_m);
   return g_errKey.c_str();
 }
+
+Stage GetStage() {
+  std::lock_guard<std::mutex> lk(g_m);
+  if (g_state != State::Connecting) return Stage::Idle;
+  // The tunnel knows whether it is still writing the entry or already dialling,
+  // and that is the difference the user is waiting on.
+  if (g_stage == Stage::SettingUp && tunnel::CurrentPhase() == tunnel::Phase::Dialing)
+    return Stage::Dialing;
+  return g_stage;
+}
+
+std::string StageRelay() {
+  std::lock_guard<std::mutex> lk(g_m);
+  return g_stageRelay;
+}
+
+std::string StageTransport() { return tunnel::TransportName(); }
+
+std::string Detail() { return tunnel::LastAttempt(); }
 
 std::string RelayHost() {
   std::lock_guard<std::mutex> lk(g_m);
