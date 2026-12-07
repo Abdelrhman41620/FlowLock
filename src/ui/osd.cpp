@@ -7,6 +7,7 @@ using std::max;
 #include <gdiplus.h>
 #pragma comment(lib, "gdiplus.lib")
 #include <tlhelp32.h>
+#include <iphlpapi.h>
 #include <cstdio>
 #include <string>
 #include "core/sensors.h"
@@ -104,6 +105,47 @@ float Txt(Graphics& g, float px, int style, const std::wstring& t, float x, floa
   return x + box.Width;
 }
 
+// The strip's NET reading is the machine's own throughput, taken from the
+// adapter counters Windows keeps - the same numbers Task Manager shows. The
+// packet counters the engine keeps only see traffic that was attributed to a
+// process, which is why the strip could read 0 KB/s in the middle of a match,
+// and in light mode there is no packet capture at all. These counters are live
+// in both modes. Hardware interfaces only, so a VPN's virtual adapter does not
+// count the same bytes twice; when the machine has no hardware interface the
+// figure is not invented, the strip shows a dash.
+double g_netBps = -1;  // bytes per second, -1 = no reading
+ULONGLONG g_netPrevTicks = 0;
+ULONGLONG g_netPrevBytes = 0;
+
+double SampleMachineNet() {
+  const ULONGLONG now = GetTickCount64();
+  PMIB_IF_TABLE2 t = nullptr;
+  if (GetIfTable2(&t) != NO_ERROR || !t) {
+    g_netBps = -1;
+    return g_netBps;
+  }
+  ULONGLONG hw = 0, any = 0;
+  bool haveHw = false;
+  for (ULONG i = 0; i < t->NumEntries; ++i) {
+    const MIB_IF_ROW2& r = t->Table[i];
+    if (r.Type == IF_TYPE_SOFTWARE_LOOPBACK || r.Type == IF_TYPE_TUNNEL) continue;
+    if (r.OperStatus != IfOperStatusUp || r.MediaConnectState != MediaConnectStateConnected) continue;
+    any += r.InOctets;
+    if (r.InterfaceAndOperStatusFlags.HardwareInterface) {
+      hw += r.InOctets;
+      haveHw = true;
+    }
+  }
+  FreeMibTable(t);
+  const ULONGLONG bytes = haveHw ? hw : any;
+  if (g_netPrevTicks != 0 && now > g_netPrevTicks && bytes >= g_netPrevBytes) {
+    g_netBps = (double)(bytes - g_netPrevBytes) * 1000.0 / (double)(now - g_netPrevTicks);
+  }
+  g_netPrevTicks = now;
+  g_netPrevBytes = bytes;
+  return g_netBps;
+}
+
 std::wstring Rate(double bps, std::wstring& unit) {
   wchar_t b[24];
   const double kb = bps / 1024.0;
@@ -143,10 +185,15 @@ std::vector<Reading> Readings(int mask) {
     r.push_back({L"PING", g_pingMs > 0 ? Num(g_pingMs, L"") : L"--", L"ms", c});
   }
   if (mask & 16) {
-    std::wstring u;
-    std::wstring v = Rate(g_netDown, u);
-    r.push_back({L"NET", v, nullptr, Pal(4)});
-    r.back().unit = (u == L"MB/s") ? L"MB/s" : L"KB/s";
+    if (g_netDown < 0) {
+      // No reading at all is a dash, never a zero that reads as an idle line.
+      r.push_back({L"NET", L"--", L"", Pal(4)});
+    } else {
+      std::wstring u;
+      std::wstring v = Rate(g_netDown, u);
+      r.push_back({L"NET", v, nullptr, Pal(4)});
+      r.back().unit = (u == L"MB/s") ? L"MB/s" : L"KB/s";
+    }
   }
   if ((mask & 64) && g_snap.gpuPct >= 0) r.push_back({L"GPU", Num(g_snap.gpuPct, L""), L"%", Pal(5)});
   if (mask & 32) r.push_back({L"CPU", Num(g_snap.cpuPct, L""), L"%", Color(255, 0xFD, 0xA4, 0xAF)});
@@ -384,6 +431,8 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
     g_pingText = b;
   }
   g_osdTheme = othm;
-  g_netDown = eng.totalDownBps();
+  // Adapter counters, not the engine's per-app sums: live in light mode too, and
+  // it cannot read zero while the line is busy.
+  g_netDown = SampleMachineNet();
   Render(layout, corner, mask);
 }
