@@ -1656,12 +1656,18 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // cluster at the reading end of the row; the app name takes everything left
   // over, which is what keeps a 715px-wide card from spreading six columns
   // across it.
+  // The five fixed columns give way before the app name does. On a narrow card
+  // their full widths left the name column 48px, so every row read "...": the
+  // numbers are still scannable at 70% width, a truncated app name is useless.
+  const float innerW = ImGui::GetContentRegionAvail().x;
+  const float fixedSum = 366 * scale_;
+  const float k = std::clamp((innerW - 150 * scale_) / fixedSum, 0.55f, 1.0f);
   const ColDef defs[6] = {{"app", ImGuiTableColumnFlags_WidthStretch, 2.4f},
-                          {"down", ImGuiTableColumnFlags_WidthFixed, 82 * scale_},
-                          {"up", ImGuiTableColumnFlags_WidthFixed, 82 * scale_},
-                          {"limit_down", ImGuiTableColumnFlags_WidthFixed, 76 * scale_},
-                          {"limit_up", ImGuiTableColumnFlags_WidthFixed, 76 * scale_},
-                          {"block", ImGuiTableColumnFlags_WidthFixed, 50 * scale_}};
+                          {"down", ImGuiTableColumnFlags_WidthFixed, 82 * scale_ * k},
+                          {"up", ImGuiTableColumnFlags_WidthFixed, 82 * scale_ * k},
+                          {"limit_down", ImGuiTableColumnFlags_WidthFixed, 76 * scale_ * k},
+                          {"limit_up", ImGuiTableColumnFlags_WidthFixed, 76 * scale_ * k},
+                          {"block", ImGuiTableColumnFlags_WidthFixed, 50 * scale_ * k}};
   const bool rtl = lang == 1;
   auto colAt = [&](int i) { return rtl ? (5 - i) : i; };
   for (int i = 0; i < 6; i++) {
@@ -1834,7 +1840,7 @@ void UiRuntime::drawApps() {
   // start side, so it moves with the language.
   // The mock's grid is 1.45fr / 1fr with a 14px gutter, so the reading card
   // gets exactly its share of what is left after the gutter.
-  const float pingW = std::max(240 * scale_, std::min(460 * scale_, (availW - gap) / 2.45f));
+  const float pingW = std::max(240 * scale_, std::min(430 * scale_, (availW - gap) / 2.6f));
   const float tableW = availW - pingW - gap;
   // The mock only filled its frame because it carried twelve rows into a fixed
   // 680px window. On a real machine four rows inside a full-height card is
