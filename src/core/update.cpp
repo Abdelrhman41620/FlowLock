@@ -96,8 +96,14 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
     return false;
   }
   bool ok = false;
-  HINTERNET s = WinHttpOpen(L"FlowLock-update", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                            WINHTTP_NO_PROXY_BYPASS, 0);
+  // The test feed is a listener on this machine, and a machine with a proxy
+  // configured (a runner image can have one) sends even loopback through it,
+  // which is how the local feed test ended in "no connection". Loopback goes
+  // direct; everything else keeps the system's proxy settings.
+  const bool loopback = host == L"127.0.0.1" || host == L"localhost" || host == L"::1" || host == L"[::1]";
+  HINTERNET s = WinHttpOpen(L"FlowLock-update",
+                            loopback ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) {
     err = "network stack failed to start";
     return false;
@@ -110,7 +116,7 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
   if (req) {
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-    DWORD to = 20000;
+    DWORD to = loopback ? 5000 : 20000;
     WinHttpSetOption(req, WINHTTP_OPTION_SEND_TIMEOUT, &to, sizeof(to));
     WinHttpSetOption(req, WINHTTP_OPTION_RECEIVE_TIMEOUT, &to, sizeof(to));
     if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&

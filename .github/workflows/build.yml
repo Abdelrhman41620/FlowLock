@@ -164,7 +164,21 @@ jobs:
               $c.Response.Close()
             }
           } -ArgumentList $dir
-          Start-Sleep -Seconds 2
+          # Wait until the listener actually answers, and say why if it never
+          # does: a fixed sleep here failed once as "no connection" with the
+          # reason hidden inside the job.
+          $ready = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:8731/version.json" -UseBasicParsing -TimeoutSec 2
+              if ($r.StatusCode -eq 200) { $ready = $true; break }
+            } catch { Start-Sleep -Milliseconds 500 }
+          }
+          if (-not $ready) {
+            Write-Host "--- feed job output ---"
+            Receive-Job $job | ForEach-Object { Write-Host $_ }
+            throw "TEST the local feed listener never answered on 127.0.0.1:8731"
+          }
           $env:FLOWLOCK_UPDATE_BASE = "http://127.0.0.1:8731/"
           $out = "$env:TEMP\updatetest.txt"
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--update-selftest" -PassThru -Wait -RedirectStandardOutput $out
