@@ -27,6 +27,7 @@ jobs:
           Write-Host "PROBE openvpn=$(& $ovpn --version 2>&1 | Select-Object -First 1)"
           Start-Sleep -Seconds 8
           Get-NetAdapter | ForEach-Object { Write-Host "PROBE adapter $($_.Name) | $($_.InterfaceDescription) | $($_.Status)" }
+          Get-ChildItem 'C:\Program Files\OpenVPN' -Recurse -File | ForEach-Object { Write-Host "PROBE file $($_.FullName.Substring(22)) $($_.Length)" }
 
           $lines = @()
           try {
@@ -46,6 +47,8 @@ jobs:
             try { $cfg = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) } catch { continue }
             $cfg = $cfg -replace 'proto\s+udp', 'proto tcp' -replace 'remote\s+(\S+)\s+\d+', "remote $ip 443"
             if ($cfg -notmatch 'auth-user-pass') { $cfg = "auth-user-pass auth.txt`n" + $cfg }
+            Write-Host "PROBE cfg head:"
+            ($cfg -split "`n" | Select-Object -First 18) | ForEach-Object { Write-Host "PROBE   $_" }
             $dir = "$env:TEMP\ovpn$tried"
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             Set-Content -Path "$dir\relay.ovpn" -Value $cfg -Encoding ascii
