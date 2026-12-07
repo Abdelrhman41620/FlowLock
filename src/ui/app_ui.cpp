@@ -399,7 +399,13 @@ bool ButtonStart(const char* label) {
 // edge; ImGui's own wrapper only ever starts lines at the left margin.
 void TxtWrap(const char* s) {
   if (!gRtl) {
-    ImGui::TextWrapped("%s", s);
+    // The same width every caller measures with. TextWrapped resolves its own
+    // wrap point from the window rect, so a card that had grown a scrollbar
+    // wrapped wider than the height reserved for it and the last line fell off
+    // the bottom of the card.
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+    ImGui::TextUnformatted(s);
+    ImGui::PopTextWrapPos();
     return;
   }
   const float maxX = ImGui::GetWindowContentRegionMax().x;
@@ -1416,15 +1422,22 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
     ImVec2 cp = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float horizon = cp.y + h * 0.70f;
-    dl->AddRectFilled(ImVec2(cp.x, horizon), ImVec2(cp.x + w, cp.y + h),
-                      ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.03f)));
+    // Under the horizon the wash fades out instead of stopping at a hard edge:
+    // a flat 3% rectangle read as a stray box dropped into the plot.
+    const ImU32 washTop =
+        ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.055f));
+    const ImU32 washBot = ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.0f));
+    dl->AddRectFilledMultiColor(ImVec2(cp.x, horizon), ImVec2(cp.x + w, cp.y + h), washTop, washTop, washBot,
+                                washBot);
+    // Gridlines at 9/255 disappeared into the card, so the empty plot read as a
+    // blank panel rather than a resting instrument.
     dl->AddLine(ImVec2(cp.x, cp.y + h * 0.35f), ImVec2(cp.x + w, cp.y + h * 0.35f),
-                IM_COL32(255, 255, 255, 9), 1.0f);
+                IM_COL32(255, 255, 255, 20), 1.0f);
     dl->AddLine(ImVec2(cp.x, cp.y + h * 0.70f), ImVec2(cp.x + w, cp.y + h * 0.70f),
-                IM_COL32(255, 255, 255, 9), 1.0f);
+                IM_COL32(255, 255, 255, 20), 1.0f);
     for (float x = cp.x; x < cp.x + w; x += 10 * scale_)
       dl->AddLine(ImVec2(x, horizon), ImVec2(std::min(x + 4 * scale_, cp.x + w), horizon),
-                  IM_COL32(255, 255, 255, 22), 1.0f);
+                  IM_COL32(255, 255, 255, 30), 1.0f);
     SetSize(12.f / 15.f);
     const float tw = ImGui::CalcTextSize(lab).x;
     const float ph = 26 * scale_, pw = tw + 22 * scale_;
@@ -1697,25 +1710,33 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     col = t.danger;
   }
   SetSize(12.f / 15.f);
-  const float stateH = ImGui::CalcTextSize(line, nullptr, false, ImGui::GetContentRegionAvail().x).y +
-                       14 * scale_ + 1.0f;
+  const float wrapW = ImGui::GetContentRegionAvail().x;
+  const float textH = ImGui::CalcTextSize(line, nullptr, false, wrapW).y;
+  SetSize(1.0f);
+  const float gapAbove = 13 * scale_;
+  const float footerH = gapAbove + textH;
+  // The sentence is measured first, then pinned to the card's own bottom edge.
+  // Left to the item flow it ran a line past the card: every Dummy above it also
+  // paid an item spacing the old budget never counted, so the second line of
+  // "Ping Guard is off. Turn it on below to protect your latency." was clipped.
+  const float innerBottom =
+      ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y;
+  const float chartTop = ImGui::GetCursorScreenPos().y;
+  const float hairY = std::max(chartTop + 60 * scale_, innerBottom - footerH);
   // The plot is a fixed 180px instrument, per the design: the same height on
   // every screen and every window size, so two screenshots of the same tab are
-  // comparable. A short card is the only thing that shrinks it.
-  const float chartH =
-      std::min(180 * scale_, std::max(0.0f, ImGui::GetContentRegionAvail().y - stateH - 4 * scale_));
-  drawPingChart(t, ImGui::GetContentRegionAvail().x, chartH, (float)threshold);
+  // comparable. A card too short for it is the only thing that shrinks it.
+  const float chartH = std::min(180 * scale_, std::max(0.0f, hairY - chartTop - 4 * scale_));
+  drawPingChart(t, wrapW, chartH, (float)threshold);
   {
-    // The sentence stays pinned to the bottom of the card whatever height the
-    // card took, so the pane never ends in a gap under its own text.
-    const float rest = ImGui::GetContentRegionAvail().y - stateH;
-    if (rest > 0) ImGui::Dummy(ImVec2(0, rest));
+    // Placed, not advanced: a Dummy here would add its own item spacing and
+    // push the sentence back over the card's edge.
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, hairY));
     ImVec2 cp = ImGui::GetCursorScreenPos();
-    float cw = ImGui::GetContentRegionAvail().x;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddLine(ImVec2(cp.x, cp.y + 0.5f), ImVec2(cp.x + cw, cp.y + 0.5f), IM_COL32(255, 255, 255, 12),
+    dl->AddLine(ImVec2(cp.x, cp.y + 0.5f), ImVec2(cp.x + wrapW, cp.y + 0.5f), IM_COL32(255, 255, 255, 12),
                 1.0f);
-    ImGui::Dummy(ImVec2(0, 13 * scale_));
+    ImGui::SetCursorScreenPos(ImVec2(cp.x, cp.y + gapAbove));
     ImGui::PushStyleColor(ImGuiCol_Text, col);
     TxtWrap(line);
     ImGui::PopStyleColor();
@@ -1805,7 +1826,12 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // card colour back over the wash, so the rows sit in a darker well.
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-  const float tableH = std::min((float)shownCount * rowH + 24 * scale_, ImGui::GetContentRegionAvail().y - 1 * scale_);
+  // Whole rows only: a table cut mid-row left a sliver of the next one under the
+  // last, which reads as a rendering fault rather than "there is more below".
+  const float headH = 24 * scale_;
+  const float room = ImGui::GetContentRegionAvail().y - 1 * scale_ - headH;
+  const float fits = std::floor(std::max(1.0f, room / rowH));
+  const float tableH = std::min((float)shownCount, fits) * rowH + headH;
   // In Arabic the table's own scrollbar sits on the wrong edge, so it is hidden
   // and drawn on the reading side instead.
   if (gRtl) ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 0.0f);
@@ -2063,14 +2089,23 @@ void UiRuntime::drawApps() {
   // rounded the two numbers apart, and the last row came out clipped behind a
   // scrollbar in a card that was supposed to fit it.
   const float padY = 40 * scale_, titleBlock = 38 * scale_, theadH = 26 * scale_;
-  const float rowH = 44 * scale_;
-  const float tableNat = padY + titleBlock + theadH + shown * rowH + 24 * scale_;
+  const float rowBase = 44 * scale_;
+  const float tableNat = padY + titleBlock + theadH + shown * rowBase + 24 * scale_;
   // The ping card is measured against the 180px plot it actually draws. It
   // budgeted 90px, so on a screen with one or two apps the plot was squashed to
   // half the height the Ping tab gives it.
-  const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 180 * scale_ + 40 * scale_;
+  // 72px of item spacing is what the six Dummies between the title and the
+  // sentence actually cost; without it the card was one text line short and the
+  // last line of the footer was clipped.
+  const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 180 * scale_ +
+                        40 * scale_ + 72 * scale_;
   const float cardH = std::min(std::max(std::max(tableNat, pingNat) + 16 * scale_, 224 * scale_),
                                std::max(300 * scale_, availH));
+  // The reading card sets the height of the band, so the table closes its own
+  // gap by giving each row a little more: a roomy row reads as room, where
+  // 150px of dead air under the last one read as a layout bug.
+  float rowH = rowBase;
+  if (shown > 0 && cardH > tableNat) rowH = std::min(56 * scale_, rowBase + (cardH - tableNat) / (float)shown);
   if (lang == 1) {
     drawPingHero(t, lang, pingW, cardH, threshold);
     ImGui::SameLine(0, gap);
