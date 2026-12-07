@@ -17,14 +17,14 @@ std::map<DWORD, DWORD> g_prev;
 ULONGLONG g_prevTicks = 0;
 double g_bps = -1;
 
-bool VirtualByName(const WCHAR* descr) {
+bool VirtualByName(const UCHAR* descr) {
   if (!descr) return false;
-  std::wstring d(descr);
-  for (auto& c : d) c = (WCHAR)towlower(c);
-  static const WCHAR* kSkip[] = {L"tap-", L"tap adapter", L"openvpn", L"wan miniport",
-                                 L"vpn", L"loopback", L"teredo", L"isatap", L"pseudo"};
-  for (const WCHAR* s : kSkip) {
-    if (d.find(s) != std::wstring::npos) return true;
+  std::string d(reinterpret_cast<const char*>(descr));
+  for (auto& c : d) c = (char)tolower((unsigned char)c);
+  static const char* kSkip[] = {"tap-", "tap adapter", "openvpn", "wan miniport",
+                                "vpn", "loopback", "teredo", "isatap", "pseudo"};
+  for (const char* s : kSkip) {
+    if (d.find(s) != std::string::npos) return true;
   }
   return false;
 }
