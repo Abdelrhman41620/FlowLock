@@ -529,14 +529,14 @@ bool GhostPill(const char* text, const Theme& t) {
 }
 
 // One row of the nav rail. Drawn by hand instead of with ImGui::Button so the
-// label can hug the reading edge (right in Arabic) and the dot can sit on the
-// opposite side, which is what makes the rail read as mirrored rather than
-// translated.
+// label can hug the reading edge (right in Arabic), which is what makes the rail
+// read as mirrored rather than translated.
 bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float scale, bool rtl,
               float height, bool compact) {
-  // The mock's rail anatomy: 36px rows, 8px radius, a muted dot 8px after the
-  // name, and a selected state that is only a shade lighter than the panel. No
-  // accent bar, nothing that pops: the pill is the whole selection signal.
+  // The rail carries no mark of its own: no dot, no accent block, nothing filled
+  // behind the word. The selected item is simply brighter than the rest, and
+  // that brightness is the whole selection signal. Hover lifts a row part of the
+  // way toward the selected tone so the rail still answers the pointer.
   const float h = height * scale;
   ImVec2 p = ImGui::GetCursorScreenPos();
   float w = ImGui::GetContentRegionAvail().x;
@@ -544,26 +544,16 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
   bool hovered = ImGui::IsItemHovered();
   bool hit = ImGui::IsItemClicked();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  if (sel || hovered) {
-    const ImU32 bgc = ImGui::ColorConvertFloat4ToU32(sel ? t.cardHi : t.card);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bgc, 8 * scale);
-  }
   SetSize(compact ? (12.f / 15.f) : 1.0f);
   ImVec2 ts = ImGui::CalcTextSize(label);
-  // The dot is back, and it sits behind the name instead of in front of it: it
-  // is drawn first, centred under the word, so the label reads as one thing and
-  // the dot is a mark the name sits on rather than a bullet parked beside it.
-  // No accent block: the row's own pill is still the only selection signal.
-  const float pad = 14 * scale, dotR = 3.0f * scale;
+  const float pad = 14 * scale;
   const float room = w - 2 * pad;
   if (ts.x > room && room > 1) {
     SetSize((compact ? (12.f / 15.f) : 1.0f) * room / ts.x);
     ts = ImGui::CalcTextSize(label);
   }
   const float labelX = rtl ? (p.x + w - pad - ts.x) : (p.x + pad);
-  const ImU32 dotc = ImGui::ColorConvertFloat4ToU32(Mix(t.good, t.card, sel ? 0.15f : 0.55f));
-  dl->AddCircleFilled(ImVec2(labelX + ts.x * 0.5f, p.y + h * 0.5f), dotR, dotc);
-  const ImVec4 txtc = sel ? t.text : t.dim;
+  const ImVec4 txtc = sel ? t.text : (hovered ? Mix(t.dim, t.text, 0.45f) : t.dim);
   dl->AddText(ImVec2(labelX, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(txtc), label);
   SetSize(1.0f);
   return hit;
