@@ -1843,26 +1843,37 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // seven characters ("hosted-c..."), which is the one thing this tab is for.
   // Measured before the table opens: ImGui wants the column count up front.
   SetSize(12.f / 15.f);
-  float wRate = 0.f;
-  for (const char* s : {"000 B/s", "00.0 KB/s", "0.00 MB/s"})
+  const char* const keys[6] = {"app", "down", "up", "limit_down", "limit_up", "block"};
+  float wRate = 0.f, wHdr[6] = {};
+  for (const char* s : {"000 B/s", "00.0 KB/s", "00.00 MB/s"})
     wRate = std::max(wRate, ImGui::CalcTextSize(s).x);
+  for (int c = 0; c < 6; c++) wHdr[c] = ImGui::CalcTextSize(Tr(keys[c], lang)).x;
   const float capPadX = 5 * scale_;
   const float wCap = ImGui::CalcTextSize("000").x + capPadX * 2 + 6 * scale_;
   SetSize(1.0f);
   // The toggle sizes itself off the frame height, so it is measured the same way.
   const float wToggle = ImGui::GetFrameHeight() * 0.78f * 1.85f + 2 * scale_;
   const float padX = 8 * scale_;  // CellPadding.x, pushed above
-  // A column's width includes its own cell padding.
-  const float colW[6] = {0.f, wRate + 2 * padX, wRate + 2 * padX,
-                         wCap + 2 * padX, wCap + 2 * padX, wToggle + 2 * padX};
-  const float innerW = ImGui::GetContentRegionAvail().x;
-  const float room6 = innerW - (colW[1] + colW[2] + colW[3] + colW[4] + colW[5]) - 2 * padX;
-  const float room5 = room6 + colW[4];
+  // A column's width includes its own cell padding, and its own header: the
+  // label is drawn in the column it belongs to, so the column may not be
+  // narrower than the word above it.
+  const float colW[6] = {0.f,
+                         std::max(wRate, wHdr[1]) + 2 * padX,
+                         std::max(wRate, wHdr[2]) + 2 * padX,
+                         std::max(wCap, wHdr[3]) + 2 * padX,
+                         std::max(wCap, wHdr[4]) + 2 * padX,
+                         std::max(wToggle, wHdr[5]) + 2 * padX};
+  // What the name actually gets: the table's inner width, less the outer
+  // padding and the scrollbar it draws when the rows overflow.
+  const float innerW =
+      ImGui::GetContentRegionAvail().x - 2 * padX - (gRtl ? 0.f : ImGui::GetStyle().ScrollbarSize);
+  const float col6 = innerW - (colW[1] + colW[2] + colW[3] + colW[4] + colW[5]);
+  const float col5 = col6 + colW[4];
   // The Up cap column is the one that gives way, and only when the six-column
   // card would cut the longest visible name and dropping it actually buys room.
   // At a wide window all six columns come back.
-  const bool upCap = !(room6 < wNameNeed && room5 > room6 + 24 * scale_);
-  const char* const keys[6] = {"app", "down", "up", "limit_down", "limit_up", "block"};
+  const bool upCap =
+      !(col6 - 2 * padX < wNameNeed && col5 - 2 * padX > col6 - 2 * padX + 24 * scale_);
   std::vector<int> cols = {0, 1, 2, 3};
   if (upCap) cols.push_back(4);
   cols.push_back(5);
@@ -1885,10 +1896,16 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // Six columns, not seven: the mock puts an app's state in a tag beside its
   // name, so a whole status column was eating width the name and the two
   // limits need on a narrow card. Every control is still here.
+  // NoResize on the measured columns is not decoration: ImGui re-fits a
+  // resizable fixed column to its content every frame and overwrites the width
+  // it was handed, which is how the numbers kept their size while the name
+  // lost its own.
   for (int c : cols)
-    ImGui::TableSetupColumn(Tr(keys[c], lang),
-                            c == 0 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed,
-                            c == 0 ? 1.0f : colW[c]);
+    ImGui::TableSetupColumn(
+        Tr(keys[c], lang),
+        c == 0 ? ImGuiTableColumnFlags_WidthStretch
+               : (ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize),
+        c == 0 ? 1.0f : colW[c]);
   // Headers drawn by hand: ImGui::TableHeadersRow() always left-aligns them, so
   // in one language or the other the numeric headers sat on the opposite side
   // of their own values.
