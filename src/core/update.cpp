@@ -100,7 +100,19 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
   // configured (a runner image can have one) sends even loopback through it,
   // which is how the local feed test ended in "no connection". Loopback goes
   // direct; everything else keeps the system's proxy settings.
-  const bool loopback = host == L"127.0.0.1" || host == L"localhost" || host == L"::1" || host == L"[::1]";
+  // The url may carry a port, which is how the test feed names its listener; the
+  // host handed to WinHttpConnect must not include it, or the connect fails with
+  // ERROR_INVALID_PARAMETER (87) before a single byte is sent.
+  std::wstring hostOnly = host;
+  INTERNET_PORT port = secure ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT;
+  const size_t colon = host.find(L':');
+  if (colon != std::wstring::npos) {
+    hostOnly = host.substr(0, colon);
+    const int p = _wtoi(host.c_str() + colon + 1);
+    if (p > 0 && p < 65536) port = (INTERNET_PORT)p;
+  }
+  const bool loopback =
+      hostOnly == L"127.0.0.1" || hostOnly == L"localhost" || hostOnly == L"::1" || hostOnly == L"[::1]";
   HINTERNET s = WinHttpOpen(L"FlowLock-update",
                             loopback ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -112,7 +124,7 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
   // is what answered ERROR_INVALID_PARAMETER (87) on the Windows runner.
   WinHttpSetTimeouts(s, loopback ? 5000 : 15000, loopback ? 5000 : 15000, loopback ? 5000 : 15000,
                      loopback ? 5000 : 15000);
-  HINTERNET conn = WinHttpConnect(s, host.c_str(), secure ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0);
+  HINTERNET conn = WinHttpConnect(s, hostOnly.c_str(), port, 0);
   HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                             WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0)
                        : nullptr;
