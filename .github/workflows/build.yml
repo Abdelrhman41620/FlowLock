@@ -2,6 +2,11 @@ name: build
 on:
   push:
   workflow_dispatch:
+    inputs:
+      e2e_feed:
+        description: "Base URL of a signed update feed for the in-place update test (blank: skip that step)"
+        required: false
+        default: ""
 jobs:
   windows:
     runs-on: windows-latest
@@ -116,6 +121,20 @@ jobs:
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--osdgate" -PassThru -Wait -RedirectStandardOutput $out
           Get-Content $out | ForEach-Object { Write-Host $_ }
           if ($p.ExitCode -ne 0) { throw "TEST the overlay showed where it should not (exit $($p.ExitCode))" }
+
+      - name: Self-update end to end (a real installer replaces the install in place)
+        shell: pwsh
+        timeout-minutes: 20
+        env:
+          FLOWLOCK_E2E_FEED: ${{ inputs.e2e_feed }}
+        run: |
+          if (-not $env:FLOWLOCK_E2E_FEED) { Write-Host "UPDATEE2E skipped: this run was not given a feed"; exit 0 }
+          $env:FLOWLOCK_UPDATE_BASE = $env:FLOWLOCK_E2E_FEED
+          $out = "$env:TEMP\updatee2e.txt"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--update-e2e" -PassThru -Wait -RedirectStandardOutput $out
+          Get-Content $out | ForEach-Object { Write-Host $_ }
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "TEST the in-place update did not land (exit $($p.ExitCode))" }
 
       - name: Self-update test (feed, download, hash, signature)
         shell: pwsh

@@ -1250,6 +1250,52 @@ int RunUpdateTest() {
   return (good && !tampered) ? 0 : 1;
 }
 
+// The update, taken all the way: read a real feed over HTTPS, download, check the
+// hash and the signature, run the installer, and read the version the machine
+// ends up with. The only thing that is not real is the version it starts from:
+// it pretends to be 1.5.1, which is what a person on the current release has.
+std::string InstalledVersion() {
+  static const wchar_t* kKey =
+      L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6C2A9E44-5B71-4E3B-9A2C-1D7B3E5F8A10}_is1";
+  HKEY k = nullptr;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kKey, 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return std::string();
+  wchar_t buf[64] = {0};
+  DWORD cb = sizeof(buf) - sizeof(wchar_t), type = 0;
+  std::string out;
+  if (RegQueryValueExW(k, L"DisplayVersion", nullptr, &type, (LPBYTE)buf, &cb) == ERROR_SUCCESS && type == REG_SZ) {
+    char narrow[64] = {0};
+    WideCharToMultiByte(CP_UTF8, 0, buf, -1, narrow, sizeof(narrow) - 1, nullptr, nullptr);
+    out = narrow;
+  }
+  RegCloseKey(k);
+  return out;
+}
+
+int RunUpdateE2E() {
+  const updater::Info info = updater::Check("1.5.1");
+  printf("UPDATEE2E check ok=%d newer=%d version=%s size=%lld err=%s\n", info.ok ? 1 : 0, info.newer ? 1 : 0,
+         info.version.c_str(), info.size, info.error.c_str());
+  if (!info.ok || !info.newer) return 1;
+  const updater::Result r = updater::Fetch(info);
+  printf("UPDATEE2E fetch ok=%d path=%ls err=%s\n", r.ok ? 1 : 0, r.path.c_str(), r.error.c_str());
+  if (!r.ok) return 1;
+  const std::wstring appPath = L"C:\\Program Files\\FlowLock\\FlowLock.exe";
+  std::string err;
+  if (!updater::Run(r.path, appPath, err)) {
+    printf("UPDATEE2E run ok=0 err=%s\n", err.c_str());
+    return 1;
+  }
+  printf("UPDATEE2E run ok=1 waiting for the installer\n");
+  std::string installed = InstalledVersion();
+  for (int i = 0; i < 120 && installed != info.version; i++) {
+    Sleep(2000);
+    installed = InstalledVersion();
+  }
+  printf("UPDATEE2E installed=%s want=%s %s\n", installed.c_str(), info.version.c_str(),
+         installed == info.version ? "ok" : "FAILED");
+  return installed == info.version ? 0 : 1;
+}
+
 int RunFpsProbe() {
   FramePresenter p;
   std::string why;
@@ -1404,6 +1450,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
     if (c0.find(L"--fpsprobe") != std::wstring::npos) return RunFpsProbe();
     if (c0.find(L"--update-selftest") != std::wstring::npos) return RunUpdateTest();
+    if (c0.find(L"--update-e2e") != std::wstring::npos) return RunUpdateE2E();
     if (c0.find(L"--osdcost") != std::wstring::npos) return RunOsdCost();
     if (c0.find(L"--osdgate") != std::wstring::npos) return RunOsdGate();
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
