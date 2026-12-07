@@ -1,5 +1,6 @@
 #include "core/engine.h"
 #include "core/tunnelmask.h"
+#include "core/matchping.h"
 #include "core/linebw.h"
 #include "core/light.h"
 #include "core/sensors.h"
@@ -776,6 +777,14 @@ void Engine::countPacket(char* data, unsigned len, void* vaddr) {
   if (pid <= 4 || pid == selfPid_) return;
   auto p = getProc(pid);
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
+  // The strip's ping needs the server the game is actually talking to. Only the
+  // header is read here, and only for UDP, which is what a match runs on; the
+  // module ranks flows by rate and never touches a packet.
+  if (udp && ip) {
+    const uint32_t sip = WinDivertHelperNtohl(ip->SrcAddr);
+    const uint32_t dip = WinDivertHelperNtohl(ip->DstAddr);
+    matchping::Observe(pid, lport, rport, outbound ? dip : sip, outbound, GetTickCount64());
+  }
   bool lan = ip && IsLanV4(WinDivertHelperNtohl(ip->SrcAddr)) && IsLanV4(WinDivertHelperNtohl(ip->DstAddr));
   if (!lan) (outbound ? p->qUp : p->qDown).fetch_add(len, std::memory_order_relaxed);
 }
@@ -1807,6 +1816,10 @@ void Engine::controlLoop() {
     }
     totDown_ = td;
     totUp_ = tu;
+    // Once a second: which flow is the match server, and what the wire to it
+    // costs. The detected game process is the only one ranked.
+    matchping::SetGamePid(gamePid_.load());
+    matchping::Tick(GetTickCount64());
     {
       std::lock_guard<std::mutex> ql(quotaMu_);
       for (auto& q : qDeltas) quota_.add(q.first, q.second.first, q.second.second);

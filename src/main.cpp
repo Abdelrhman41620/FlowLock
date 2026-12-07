@@ -33,6 +33,7 @@
 #include "core/quota_selftest.h"
 #include "core/connlimit_selftest.h"
 #include "core/stats_selftest.h"
+#include "core/matchping_selftest.h"
 #include "core/ipc.h"
 #include "core/ipc_selftest.h"
 #include "service.h"
@@ -624,6 +625,13 @@ static int ConfigRoundTrip() {
 static int SelfTestStats() {
   std::ofstream f(DataDir() / L"stats-selftest.txt", std::ios::trunc);
   return RunStatsTests(f);
+}
+
+// --matchping-selftest: the rule that decides which flow is the match server,
+// with no packets, no clock and no network.
+static int SelfTestMatchPing() {
+  std::ofstream f(DataDir() / L"matchping-selftest.txt", std::ios::trunc);
+  return RunMatchPingTests(f);
 }
 
 // Export what the app has recorded: the daily history as one CSV, and every
@@ -1470,6 +1478,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--conn-selftest") != std::wstring::npos) return SelfTestConn();
     if (c0.find(L"--quota-selftest") != std::wstring::npos) return SelfTestQuota();
     if (c0.find(L"--stats-selftest") != std::wstring::npos) return SelfTestStats();
+    if (c0.find(L"--matchping-selftest") != std::wstring::npos) return SelfTestMatchPing();
     if (c0.find(L"--ipc-selftest") != std::wstring::npos) return SelfTestIpc();
     if (c0.find(L"--config-roundtrip") != std::wstring::npos) return ConfigRoundTrip();
     if (c0.find(L"--service-probe") != std::wstring::npos) return ProbeService();
