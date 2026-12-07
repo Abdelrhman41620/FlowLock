@@ -1,0 +1,78 @@
+name: ovpn-probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ovpn-probe.yml'
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: OpenVPN over TCP 443 against a real relay
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $msi = "$env:TEMP\openvpn.msi"
+          try {
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-amd64.msi' -OutFile $msi -TimeoutSec 180
+            Write-Host "PROBE msi bytes=$((Get-Item $msi).Length)"
+          } catch { Write-Host "PROBE msi-failed $($_.Exception.Message)"; exit 0 }
+          $p = Start-Process msiexec.exe -ArgumentList '/i',"`"$msi`"",'/qn','/norestart' -Wait -PassThru
+          Write-Host "PROBE msi-install exit=$($p.ExitCode)"
+          $ovpn = "C:\Program Files\OpenVPN\bin\openvpn.exe"
+          if (-not (Test-Path $ovpn)) { Write-Host "PROBE no-openvpn"; exit 0 }
+          Write-Host "PROBE openvpn=$(& $ovpn --version 2>&1 | Select-Object -First 1)"
+          Start-Sleep -Seconds 8
+          Get-NetAdapter | ForEach-Object { Write-Host "PROBE adapter $($_.Name) | $($_.InterfaceDescription) | $($_.Status)" }
+
+          $lines = @()
+          try {
+            $raw = (Invoke-WebRequest -UseBasicParsing -Uri 'https://www.vpngate.net/api/iphone/' -TimeoutSec 60).Content
+            $lines = $raw -split "`n" | Where-Object { $_ -notmatch '^\*' -and $_ -notmatch '^#' -and $_.Trim() -ne '' }
+          } catch { Write-Host "PROBE list-failed $($_.Exception.Message)"; exit 0 }
+          Write-Host "PROBE rows=$($lines.Count)"
+          $tried = 0
+          foreach ($row in $lines) {
+            if ($tried -ge 6) { break }
+            $f = $row -split ','
+            if ($f.Count -lt 15) { continue }
+            $ip = $f[1]
+            $b64 = $f[14]
+            if (-not $b64) { continue }
+            $tried++
+            try { $cfg = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) } catch { continue }
+            $cfg = $cfg -replace 'proto\s+udp', 'proto tcp' -replace 'remote\s+(\S+)\s+\d+', "remote $ip 443"
+            if ($cfg -notmatch 'auth-user-pass') { $cfg = "auth-user-pass auth.txt`n" + $cfg }
+            $dir = "$env:TEMP\ovpn$tried"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            Set-Content -Path "$dir\relay.ovpn" -Value $cfg -Encoding ascii
+            Set-Content -Path "$dir\auth.txt" -Value "vpn`nvpn" -Encoding ascii
+            $log = "$dir\log.txt"
+            $proc = Start-Process -FilePath $ovpn -ArgumentList '--config',"`"$dir\relay.ovpn`"",'--auth-user-pass',"`"$dir\auth.txt`"",'--log',"`"$log`"",'--connect-retry-max','2','--connect-timeout','12','--verb','4' -PassThru -WindowStyle Hidden
+            $ok = $false
+            for ($i = 0; $i -lt 45; $i++) {
+              Start-Sleep -Seconds 2
+              if (Test-Path $log) {
+                $t = Get-Content $log -Raw
+                if ($t -match 'Initialization Sequence Completed') { $ok = $true; break }
+                if ($t -match 'AUTH_FAILED|TLS Error|Cannot open TUN|All connections have been') { break }
+              }
+              if ($proc.HasExited) { break }
+            }
+            if ($ok) {
+              $pub = try { (Invoke-WebRequest -UseBasicParsing -Uri 'https://api.ipify.org' -TimeoutSec 20).Content } catch { 'unknown' }
+              Write-Host "PROBE ovpn connected relay=$ip public-ip=$pub"
+              Write-Host "PROBE ovpn log-tail:"
+              Get-Content $log -Tail 12 | ForEach-Object { Write-Host "PROBE   $_" }
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              exit 0
+            } else {
+              Write-Host "PROBE ovpn failed relay=$ip"
+              if (Test-Path $log) { Get-Content $log -Tail 8 | ForEach-Object { Write-Host "PROBE   $_" } }
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
+          }
+          Write-Host "PROBE done no-connect"
