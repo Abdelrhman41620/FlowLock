@@ -241,32 +241,35 @@ bool IsPresentStop(PEVENT_RECORD ev, USHORT* /*resolved*/) {
   const int prov = ProviderIndex(ev->EventHeader.ProviderId);
   if (prov < 0) return false;
   const USHORT id = ev->EventHeader.EventDescriptor.Id;
-  PresentIds& slot = g_presentIds[((uint32_t)prov << 16) | id];
-  if (slot.done) return slot.present;
-  std::vector<BYTE> buf(4096);
+  // The ids the inventory on the Windows runner showed, twice: DxgKrnl reports
+  // one Present per frame as 184, and DXGI reports the swap chain's Present as
+  // 43. DXGI's other present event (179, IDXGISwapChain_Present) wraps the same
+  // frame, and DxgKrnl's PresentHistory is the desktop compositor's copy, so
+  // neither is counted; counting them is what made the rate four times the real
+  // one. Anything else falls back to the manifest name, for a provider whose ids
+  // move between Windows builds.
+  if (prov == 0 && id == 184) return true;
+  if (prov == 1 && id == 43) return true;
+  const uint32_t key = ((uint32_t)prov << 16) | id;
+  auto it = g_presentIds.find(key);
+  if (it != g_presentIds.end()) return it->second.present;
+  PresentIds slot;
+  slot.done = true;
+  slot.present = false;
+  std::vector<BYTE> buf(8192);
   ULONG size = (ULONG)buf.size();
   ULONG rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
   if (rc == ERROR_INSUFFICIENT_BUFFER) {
     buf.resize(size);
     rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
   }
-  slot.done = true;
-  slot.present = false;
-  if (rc != ERROR_SUCCESS) return false;
-  auto* info = (PTRACE_EVENT_INFO)buf.data();
-  const std::wstring task = SafeName(buf, info->TaskNameOffset);
-  const std::wstring opcode = SafeName(buf, info->OpcodeNameOffset);
-  // One event per frame, chosen explicitly per provider. The runner's inventory
-  // showed DXGI reporting Present and IDXGISwapChain_Present with a Start and a
-  // Stop around each frame, and DxgKrnl reporting Present with an Info opcode;
-  // counting every one of those made the rate four times what it was.
-  if (prov == 1) {
-    slot.present = (task == L"Present" || task == L"IDXGISwapChain_Present") && opcode == L"Stop";
-  } else if (prov == 0) {
-    slot.present = task == L"Present" && opcode == L"Info";
-  } else {
-    slot.present = task == L"Present" && opcode == L"Stop";
+  if (rc == ERROR_SUCCESS) {
+    auto* info = (PTRACE_EVENT_INFO)buf.data();
+    const std::wstring task = SafeName(buf, info->TaskNameOffset);
+    const std::wstring opcode = SafeName(buf, info->OpcodeNameOffset);
+    if (task == L"Present" && opcode == L"Stop") slot.present = true;
   }
+  g_presentIds[key] = slot;
   return slot.present;
 }
 
