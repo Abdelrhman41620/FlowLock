@@ -179,7 +179,14 @@ bool UpTransport(const vpngate::Relay& relay, bool sstp, std::string& errKey,
   errKey.clear();
   const char* transport = sstp ? "sstp" : "l2tp";
   g_transport.store(sstp ? 1 : 0);
-  SetDetail("server=" + relay.ip + " proto=" + relay.proto + " transport=" + transport + " ");
+  // SSTP checks the relay's certificate against the name it dialled, and the
+  // relay's certificate is issued for the published host name, not for the bare
+  // address: dialled by IP, Windows stops at CERT_E_CN_NO_MATCH before a packet
+  // moves. L2TP has no certificate to check, so it keeps the address the list
+  // published, which is what the reachability probe dialled.
+  const std::string addr = (sstp && !relay.host.empty()) ? relay.host : relay.ip;
+  SetDetail("server=" + relay.ip + (addr != relay.ip ? " host=" + addr : "") +
+            " proto=" + relay.proto + " transport=" + transport + " ");
   unsigned long long left = deadlineMs > GetTickCount64() ? deadlineMs - GetTickCount64() : 0;
   if (left < 5000) {
     errKey = "vpn_e_dial_timeout";
@@ -190,7 +197,7 @@ bool UpTransport(const vpngate::Relay& relay, bool sstp, std::string& errKey,
   // that can still get through on a line that blocks L2TP.
   const DWORD setupMs = (DWORD)(std::min<unsigned long long>(left - 4000, 12000));
   g_phase.store(1);
-  if (!Configure(relay.ip, sstp, setupMs)) {
+  if (!Configure(addr, sstp, setupMs)) {
     g_phase.store(0);
     // A half-created entry would sit in his VPN list forever, so a failed setup
     // removes it again before returning.
@@ -215,8 +222,9 @@ bool UpTransport(const vpngate::Relay& relay, bool sstp, std::string& errKey,
   g_phase.store(0);
   wchar_t why[512] = {0};
   if (dr.code != 0) RasGetErrorStringW(dr.code, why, 511);
-  SetDetail("server=" + relay.ip + " proto=" + relay.proto + " transport=" + transport + " | " +
-            g_setupDetail + " | dial=" + std::to_string((unsigned long)dr.code) + " " + Narrow(why));
+  SetDetail("server=" + relay.ip + (addr != relay.ip ? " host=" + addr : "") + " proto=" + relay.proto +
+            " transport=" + transport + " | " + g_setupDetail + " | dial=" +
+            std::to_string((unsigned long)dr.code) + " " + Narrow(why));
   AppendAttempt();
   if (dr.code != 0) {
     if (dr.conn) RasHangUpW(dr.conn);
