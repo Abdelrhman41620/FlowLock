@@ -6,8 +6,11 @@
 #include <tdh.h>
 #include <comdef.h>
 #include <wbemidl.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -21,8 +24,13 @@
 namespace sensors {
 namespace {
 
+// The display stack's own providers. DxgKrnl is the one every modern present
+// reaches (D3D11, D3D12, Vulkan, flip-model); DXGI is the swap-chain layer and
+// D3D9 the older runtime. The D3D9 GUID here is the documented one; the value
+// this file used before was not that provider, so its events never arrived.
+const GUID kDxgKrnlProvider = {0x802EC45A, 0x1E99, 0x4B83, {0x99, 0x20, 0x87, 0xC9, 0x82, 0x77, 0xBA, 0x9D}};
 const GUID kDxgiProvider = {0xCA11C036, 0x0102, 0x4A2D, {0xA6, 0xAD, 0xF0, 0x3C, 0xFE, 0xD5, 0xD3, 0xC9}};
-const GUID kD3d9Provider = {0x783ACA0A, 0x89D1, 0x4C4C, {0xA7, 0xA4, 0x47, 0x4B, 0x44, 0x2C, 0x4A, 0x2A}};
+const GUID kD3d9Provider = {0x783ACA0A, 0x790E, 0x4D7F, {0x84, 0x51, 0xAA, 0x85, 0x05, 0x11, 0xC6, 0xB9}};
 
 std::atomic<uint32_t> g_pid{0};
 std::atomic<long long> g_frameCount{0};
@@ -109,74 +117,6 @@ double ReadThermalZone() {
 // protected game should never ask for. The overlay shows whole-machine RAM instead.
 double GameWorkingSetMb(uint32_t) { return -1; }
 
-// ---- Frame timing: ETW on the display stack's own provider ---------------
-// This is how PresentMon measures frames, and it is read-only: we subscribe to
-// events the graphics stack already emits. Nothing is injected into the game and
-// nothing hooks the game's Present, which is what anti-cheat flags.
-TRACEHANDLE g_session = 0, g_trace = 0;
-std::thread g_consumer;
-std::atomic<bool> g_stop{false};
-EVENT_TRACE_PROPERTIES* g_props = nullptr;
-
-// The event ids differ between Windows builds and between the DXGI and D3D9
-// providers, so the "a frame reached the screen" event is identified by its own
-// metadata rather than a hard-coded number: the display stack names that event
-// Present_Stop, and Tdh hands us that name for the record in hand.
-bool IsPresentStop(PEVENT_RECORD ev, USHORT* resolved) {
-  if (*resolved) return ev->EventHeader.EventDescriptor.Id == *resolved;
-  std::vector<BYTE> buf(4096);
-  ULONG size = (ULONG)buf.size();
-  ULONG rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
-  if (rc == ERROR_INSUFFICIENT_BUFFER) {
-    buf.resize(size);
-    rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
-  }
-  if (rc != ERROR_SUCCESS) return false;
-  auto* info = (PTRACE_EVENT_INFO)buf.data();
-  bool isStop = false;
-  if (info->OpcodeNameOffset) {
-    const wchar_t* nm = (const wchar_t*)(buf.data() + info->OpcodeNameOffset);
-    if (wcscmp(nm, L"Present_Stop") == 0) isStop = true;
-  }
-  if (isStop) *resolved = ev->EventHeader.EventDescriptor.Id;
-  return isStop;
-}
-
-// Per-process present counters. Counting every process (not just the filtered
-// one) is what makes detection general: any program that is really drawing
-// frames shows up here, whatever its executable is called.
-std::mutex g_pcMu;
-std::unordered_map<uint32_t, long long> g_pc;
-
-void WINAPI OnEvent(PEVENT_RECORD ev) {
-  if (!ev) return;
-  static USHORT dxgiStop = 0, d3d9Stop = 0;
-  USHORT* slot = &dxgiStop;
-  if (IsEqualGUID(ev->EventHeader.ProviderId, kD3d9Provider)) slot = &d3d9Stop;
-  if (!IsPresentStop(ev, slot)) return;
-  const uint32_t pid = ev->EventHeader.ProcessId;
-  {
-    std::lock_guard<std::mutex> lk(g_pcMu);
-    g_pc[pid] += 1;
-  }
-  if (pid == g_pid.load()) g_frameCount.fetch_add(1, std::memory_order_relaxed);
-}
-
-ULONG WINAPI OnBuffer(PEVENT_TRACE_LOGFILE) { return g_stop.load() ? 0 : 1; }
-
-void ConsumerLoop() {
-  EVENT_TRACE_LOGFILE lf{};
-  lf.LoggerName = const_cast<LPWSTR>(L"FlowLockFrames");
-  lf.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
-  lf.EventRecordCallback = OnEvent;
-  TRACEHANDLE h = OpenTrace(&lf);
-  if (h == INVALID_PROCESSTRACE_HANDLE) return;
-  g_trace = h;
-  ProcessTrace(&h, 1, nullptr, nullptr);
-  CloseTrace(h);
-  g_trace = 0;
-}
-
 // ---- GPU load: the documented "GPU Engine" performance counters (PDH) ----
 // The same counters Task Manager shows. Per engine type (3D, compute, copy,
 // video) the per-process figures are summed and the busiest type is reported.
@@ -244,6 +184,151 @@ void SlowLoop() {
   }
 }
 
+// ---- Frame timing: ETW on the display stack's own providers --------------
+// This is how PresentMon measures frames, and it is read-only: we subscribe to
+// events the graphics stack already emits. Nothing is injected into the game and
+// nothing hooks the game's Present, which is what anti-cheat flags.
+//
+// Three providers can carry "a frame reached the screen": DxgKrnl (every D3D11,
+// D3D12, Vulkan and flip-model present on modern Windows), DXGI (the swap-chain
+// layer) and D3D9 (the older runtime). A D3D9 game reports the same frame in more
+// than one of them, so a process's rate is the busiest single provider, never the
+// sum, or a game would read double its real frame rate.
+const GUID* const kProviders[3] = {&kDxgKrnlProvider, &kDxgiProvider, &kD3d9Provider};
+const wchar_t* const kProviderNames[3] = {L"Microsoft-Windows-DxgKrnl", L"Microsoft-Windows-DXGI",
+                                          L"Microsoft-Windows-D3D9"};
+
+TRACEHANDLE g_session = 0, g_trace = 0;
+std::thread g_consumer;
+std::atomic<bool> g_stop{false};
+EVENT_TRACE_PROPERTIES* g_props = nullptr;
+ULONG g_startRc = 0;
+ULONG g_enableRc[3] = {0, 0, 0};
+std::atomic<long long> g_events{0};    // every event the enabled providers sent
+std::atomic<long long> g_presents{0};  // events matched as "a frame reached the screen"
+
+int ProviderIndex(const GUID& g) {
+  for (int i = 0; i < 3; i++)
+    if (IsEqualGUID(g, *kProviders[i])) return i;
+  return -1;
+}
+
+// The event ids differ between Windows builds and between the providers, so the
+// "a frame reached the screen" event is identified by its own metadata rather
+// than a hard-coded number: the display stack names that event Present_Stop, and
+// Tdh hands us that name for the record in hand.
+bool IsPresentStop(PEVENT_RECORD ev, USHORT* resolved) {
+  if (*resolved) return ev->EventHeader.EventDescriptor.Id == *resolved;
+  std::vector<BYTE> buf(4096);
+  ULONG size = (ULONG)buf.size();
+  ULONG rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
+  if (rc == ERROR_INSUFFICIENT_BUFFER) {
+    buf.resize(size);
+    rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
+  }
+  if (rc != ERROR_SUCCESS) return false;
+  auto* info = (PTRACE_EVENT_INFO)buf.data();
+  bool isStop = false;
+  if (info->OpcodeNameOffset) {
+    const wchar_t* nm = (const wchar_t*)(buf.data() + info->OpcodeNameOffset);
+    if (wcscmp(nm, L"Present_Stop") == 0) isStop = true;
+  }
+  if (isStop) *resolved = ev->EventHeader.EventDescriptor.Id;
+  return isStop;
+}
+
+// Per-process present counters, one map per provider. Counting every process (not
+// just the filtered one) is what makes detection general: any program that is
+// really drawing frames shows up here, whatever its executable is called.
+std::mutex g_pcMu;
+std::unordered_map<uint32_t, long long> g_pc[3];
+
+// What actually arrives, for the frame-timing test (--fpsprobe). Off in normal
+// runs: a counter that shows nothing has to be diagnosable from data.
+struct InvRow {
+  long long count = 0;
+  UCHAR level = 0;
+  ULONGLONG keyword = 0;
+  std::wstring task, opcode;
+  uint32_t pid = 0;
+  bool present = false;
+};
+std::mutex g_invMu;
+std::unordered_map<std::string, InvRow> g_inv;
+std::atomic<bool> g_invOn{false};
+
+std::string Nz(const std::wstring& w) {
+  if (w.empty()) return std::string();
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+  std::string s((size_t)(n > 0 ? n : 0), '\0');
+  if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+  return s;
+}
+
+void RecordInv(int prov, PEVENT_RECORD ev, bool present) {
+  const std::string key = std::to_string(prov) + ":" +
+                          std::to_string((int)ev->EventHeader.EventDescriptor.Id) + (present ? "P" : "");
+  {
+    std::lock_guard<std::mutex> lk(g_invMu);
+    auto it = g_inv.find(key);
+    if (it != g_inv.end()) {
+      it->second.count++;
+      return;
+    }
+    if (g_inv.size() >= 400) return;  // a chatty provider must not grow this without end
+  }
+  InvRow row;
+  row.count = 1;
+  row.level = ev->EventHeader.EventDescriptor.Level;
+  row.keyword = ev->EventHeader.EventDescriptor.Keyword;
+  row.pid = ev->EventHeader.ProcessId;
+  row.present = present;
+  std::vector<BYTE> buf(8192);
+  ULONG size = (ULONG)buf.size();
+  ULONG rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
+  if (rc == ERROR_INSUFFICIENT_BUFFER) {
+    buf.resize(size);
+    rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
+  }
+  if (rc == ERROR_SUCCESS) {
+    auto* info = (PTRACE_EVENT_INFO)buf.data();
+    if (info->TaskNameOffset) row.task = (const wchar_t*)(buf.data() + info->TaskNameOffset);
+    if (info->OpcodeNameOffset) row.opcode = (const wchar_t*)(buf.data() + info->OpcodeNameOffset);
+  }
+  std::lock_guard<std::mutex> lk(g_invMu);
+  g_inv[key] = row;
+}
+
+void WINAPI OnEvent(PEVENT_RECORD ev) {
+  if (!ev) return;
+  static USHORT resolved[3] = {0, 0, 0};
+  const int prov = ProviderIndex(ev->EventHeader.ProviderId);
+  if (prov < 0) return;
+  g_events.fetch_add(1, std::memory_order_relaxed);
+  const bool present = IsPresentStop(ev, &resolved[prov]);
+  if (g_invOn.load(std::memory_order_relaxed)) RecordInv(prov, ev, present);
+  if (!present) return;
+  g_presents.fetch_add(1, std::memory_order_relaxed);
+  const uint32_t pid = ev->EventHeader.ProcessId;
+  std::lock_guard<std::mutex> lk(g_pcMu);
+  g_pc[prov][pid] += 1;
+}
+
+ULONG WINAPI OnBuffer(PEVENT_TRACE_LOGFILE) { return g_stop.load() ? 0 : 1; }
+
+void ConsumerLoop() {
+  EVENT_TRACE_LOGFILE lf{};
+  lf.LoggerName = const_cast<LPWSTR>(L"FlowLockFrames");
+  lf.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+  lf.EventRecordCallback = OnEvent;
+  TRACEHANDLE h = OpenTrace(&lf);
+  if (h == INVALID_PROCESSTRACE_HANDLE) return;
+  g_trace = h;
+  ProcessTrace(&h, 1, nullptr, nullptr);
+  CloseTrace(h);
+  g_trace = 0;
+}
+
 }  // namespace
 
 void StopSensors() {
@@ -267,18 +352,25 @@ Snapshot Read(uint32_t gamePid) {
   }
   s.cpuTempC = g_temp.load();
   s.gpuPct = g_gpu.load();
-  static long long prevFrames = 0;
+  static long long prevP[3] = {0, 0, 0};
   static ULONGLONG prevTick = 0;
-  long long frames = g_frameCount.load(std::memory_order_relaxed);
-  ULONGLONG now = GetTickCount64();
-  if (g_etwRunning.load() && prevTick && now > prevTick) {
-    double dt = (double)(now - prevTick) / 1000.0;
-    long long d = frames - prevFrames;
-    if (d > 0) s.fps = (double)d / dt;
-    else s.fps = 0;
+  const ULONGLONG now = GetTickCount64();
+  if (g_etwRunning.load() && prevTick && now > prevTick && gamePid) {
+    const double dt = (double)(now - prevTick) / 1000.0;
+    long long best = 0;
+    {
+      std::lock_guard<std::mutex> lk(g_pcMu);
+      for (int p = 0; p < 3; p++) {
+        auto it = g_pc[p].find(gamePid);
+        const long long cur = it == g_pc[p].end() ? 0 : it->second;
+        const long long d = cur - prevP[p];
+        prevP[p] = cur;
+        if (d > best) best = d;
+      }
+    }
+    s.fps = best > 0 ? (double)best / dt : 0.0;
     s.fpsSource = "etw";
   }
-  prevFrames = frames;
   prevTick = now;
   return s;
 }
@@ -286,29 +378,32 @@ Snapshot Read(uint32_t gamePid) {
 void SetFrameTimingPid(uint32_t pid) { g_pid.store(pid); }
 
 std::vector<uint32_t> PresentingPids(double minFps) {
-  static std::unordered_map<uint32_t, long long> prev;
+  static std::unordered_map<uint32_t, long long> prev[3];
   static ULONGLONG prevTick = 0;
   static std::vector<uint32_t> cached;
-  ULONGLONG now = GetTickCount64();
+  const ULONGLONG now = GetTickCount64();
   if (prevTick && now - prevTick < 700) return cached;
-  std::unordered_map<uint32_t, long long> cur;
+  std::unordered_map<uint32_t, long long> cur[3];
   {
     std::lock_guard<std::mutex> lk(g_pcMu);
-    cur = g_pc;
+    for (int p = 0; p < 3; p++) cur[p] = g_pc[p];
   }
   std::vector<uint32_t> hot;
   if (prevTick) {
-    double dt = (double)(now - prevTick) / 1000.0;
+    const double dt = (double)(now - prevTick) / 1000.0;
     if (dt > 0) {
-      for (const auto& kv : cur) {
-        auto it = prev.find(kv.first);
-        long long d = it == prev.end() ? kv.second : kv.second - it->second;
-        if (d <= 0) continue;
-        if ((double)d / dt >= minFps) hot.push_back(kv.first);
+      for (int p = 0; p < 3; p++) {
+        for (const auto& kv : cur[p]) {
+          auto it = prev[p].find(kv.first);
+          const long long d = it == prev[p].end() ? kv.second : kv.second - it->second;
+          if (d <= 0) continue;
+          if ((double)d / dt < minFps) continue;
+          if (std::find(hot.begin(), hot.end(), kv.first) == hot.end()) hot.push_back(kv.first);
+        }
       }
     }
   }
-  prev = cur;
+  for (int p = 0; p < 3; p++) prev[p] = cur[p];
   prevTick = now;
   cached = hot;
   return hot;
@@ -327,15 +422,17 @@ bool StartFrameTiming() {
   // A session name of our own, so a failure never disturbs PresentMon or the
   // system's own sessions.
   ULONG rc = StartTraceW(&g_session, L"FlowLockFrames", g_props);
+  g_startRc = rc;
   if (rc != ERROR_SUCCESS && rc != ERROR_ALREADY_EXISTS) {
     free(g_props);
     g_props = nullptr;
     return false;
   }
-  for (const GUID* p : {&kDxgiProvider, &kD3d9Provider}) {
+  for (int i = 0; i < 3; i++) {
     ENABLE_TRACE_PARAMETERS etp{};
     etp.Version = ENABLE_TRACE_PARAMETERS_VERSION_2;
-    EnableTraceEx2(g_session, p, EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_INFORMATION, 0, 0, 0, &etp);
+    g_enableRc[i] = EnableTraceEx2(g_session, kProviders[i], EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                                   TRACE_LEVEL_INFORMATION, 0, 0, 0, &etp);
   }
   g_stop.store(false);
   g_etwRunning.store(true);
@@ -360,6 +457,39 @@ void StopFrameTiming() {
   }
   if (g_consumer.joinable()) g_consumer.join();
   if (g_props) { free(g_props); g_props = nullptr; }
+}
+
+void SetFrameTimingDebug(bool on) { g_invOn.store(on); }
+
+long long PresentEvents() { return g_presents.load(); }
+
+std::string FrameTimingReport() {
+  std::string out;
+  char line[512];
+  std::snprintf(line, sizeof line, "ETW running=%d startRc=%lu enableRc=%lu/%lu/%lu events=%lld presents=%lld\n",
+                g_etwRunning.load() ? 1 : 0, (unsigned long)g_startRc, (unsigned long)g_enableRc[0],
+                (unsigned long)g_enableRc[1], (unsigned long)g_enableRc[2], g_events.load(), g_presents.load());
+  out += line;
+  std::vector<std::pair<std::string, InvRow>> rows;
+  {
+    std::lock_guard<std::mutex> lk(g_invMu);
+    for (const auto& kv : g_inv) rows.push_back(kv);
+  }
+  std::sort(rows.begin(), rows.end(),
+            [](const std::pair<std::string, InvRow>& a, const std::pair<std::string, InvRow>& b) {
+              return a.second.count > b.second.count;
+            });
+  for (const auto& r : rows) {
+    const size_t colon = r.first.find(':');
+    const int prov = std::atoi(r.first.substr(0, colon).c_str());
+    const std::string id = r.first.substr(colon + 1);
+    std::snprintf(line, sizeof line, "  %-26s id=%-4s count=%-8lld level=%u keyword=0x%llx task=%s opcode=%s pid=%u%s\n",
+                  (prov >= 0 && prov < 3) ? Nz(kProviderNames[prov]).c_str() : "?", id.c_str(), r.second.count,
+                  (unsigned)r.second.level, (unsigned long long)r.second.keyword, Nz(r.second.task).c_str(),
+                  Nz(r.second.opcode).c_str(), r.second.pid, r.second.present ? " [present]" : "");
+    out += line;
+  }
+  return out;
 }
 
 }  // namespace sensors

@@ -90,6 +90,24 @@ jobs:
           Write-Host "TEST stats-selftest exit=$($p.ExitCode)"
           Get-Content (Join-Path $env:APPDATA "FlowLock\stats-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST stats $_" }
           if ($p.ExitCode -ne 0) { throw "history and connection log self-test failed" }
+      - name: Frame counter test (real presents through the display stack)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $out = "$env:TEMP\fpsprobe.txt"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--fpsprobe" -PassThru -Wait -RedirectStandardOutput $out
+          Get-Content $out | ForEach-Object { Write-Host $_ }
+          if ($p.ExitCode -ne 0) { throw "TEST the frame counter saw no frames from a present loop (exit $($p.ExitCode))" }
+
+      - name: Overlay cost (measured while frames are presenting)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $out = "$env:TEMP\osdcost.txt"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--osdcost" -PassThru -Wait -RedirectStandardOutput $out
+          Get-Content $out | ForEach-Object { Write-Host $_ }
+          if ($p.ExitCode -ne 0) { throw "TEST the overlay cost run failed (exit $($p.ExitCode))" }
+
       - name: Settings round-trip (priorities, quotas with a top-up, filter ports survive a save and reload)
         shell: pwsh
         timeout-minutes: 2

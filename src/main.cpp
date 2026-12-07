@@ -2,6 +2,9 @@
 #include <shellapi.h>
 #include <psapi.h>
 #include <shlobj.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -11,6 +14,7 @@
 #include <vector>
 #include "config.h"
 #include "core/engine.h"
+#include "core/sensors.h"
 #include "core/doctor.h"
 #include "core/light.h"
 #include "core/vpn.h"
@@ -42,6 +46,10 @@ namespace {
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_SHOWUI = WM_APP + 2;
 constexpr UINT_PTR TIMER_TICK = 1;
+// The overlay has its own, faster timer: every number it shows is refreshed from
+// the service several times a second, so a redraw at the same pace is what makes
+// the strip read as live. One redraw is a few hundred microseconds of GDI+.
+constexpr UINT_PTR TIMER_OSD = 3;
 constexpr int HOTKEY_PANIC = 1;
 constexpr int HOTKEY_GAME = 2;
 enum { ID_OPEN = 100, ID_PANIC, ID_QUIT, ID_GAME };
@@ -263,8 +271,11 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       else if (w == HOTKEY_GAME) ToggleGameMode();
       return 0;
     case WM_TIMER:
+      if (w == TIMER_OSD) {
+        if (g_back) OsdTick(g_inst, g_cfg, *g_back);
+        return 0;
+      }
       if (w == TIMER_TICK) {
-        OsdTick(g_inst, g_cfg, *g_back);
         OverlayTick(g_inst, g_cfg, *g_back);
         // Smart game mode: when a game the detector is sure about owns the
         // screen, game mode comes on by itself. It only ever engages for a
@@ -995,6 +1006,259 @@ static int SelfTestVpn() {
   return fails ? 1 : 0;
 }
 
+
+// ---- Frame counter and overlay cost probes -------------------------------
+// Both present real frames through the display stack. The frame counter this
+// build ships has to be proven against something that actually presents, and the
+// overlay's cost has to be measured rather than asserted, so CI runs both on
+// Windows. --fpsprobe is also the tool for a machine where FPS reads "--": it
+// prints every event the display stack sent and what the counter made of it.
+namespace {
+
+struct FramePresenter {
+  HWND hwnd = nullptr;
+  ID3D11Device* dev = nullptr;
+  ID3D11DeviceContext* ctx = nullptr;
+  IDXGISwapChain* sc = nullptr;
+  ID3D11RenderTargetView* rtv = nullptr;
+  std::string driver = "none";
+
+  static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_CLOSE) return 0;
+    return DefWindowProcW(h, m, w, l);
+  }
+
+  bool open(std::string& why) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = Proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"FlowLockFrameProbe";
+    RegisterClassExW(&wc);
+    hwnd = CreateWindowExW(0, wc.lpszClassName, L"FlowLock frame probe", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60,
+                           480, 270, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!hwnd) {
+      why = "no-window";
+      return false;
+    }
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+    D3D_FEATURE_LEVEL want[] = {D3D_FEATURE_LEVEL_11_0};
+    D3D_FEATURE_LEVEL fl{};
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, want, 1, D3D11_SDK_VERSION, &dev,
+                                   &fl, &ctx);
+    driver = "hardware";
+    if (FAILED(hr)) {
+      hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, want, 1, D3D11_SDK_VERSION, &dev, &fl, &ctx);
+      driver = "warp";
+      if (FAILED(hr)) {
+        why = "no-d3d11-device";
+        return false;
+      }
+    }
+    IDXGIDevice* dxdev = nullptr;
+    IDXGIAdapter* ad = nullptr;
+    IDXGIFactory* fac = nullptr;
+    if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&dxdev))) || FAILED(dxdev->GetAdapter(&ad)) ||
+        FAILED(ad->GetParent(IID_PPV_ARGS(&fac)))) {
+      why = "no-dxgi-factory";
+      return false;
+    }
+    DXGI_SWAP_CHAIN_DESC sd{};
+    sd.BufferCount = 2;
+    sd.BufferDesc.Width = 480;
+    sd.BufferDesc.Height = 270;
+    sd.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    sd.BufferDesc.RefreshRate.Numerator = 60;
+    sd.BufferDesc.RefreshRate.Denominator = 1;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = hwnd;
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    hr = fac->CreateSwapChain(dev, &sd, &sc);
+    fac->Release();
+    ad->Release();
+    dxdev->Release();
+    if (FAILED(hr)) {
+      why = "no-swap-chain";
+      return false;
+    }
+    ID3D11Texture2D* back = nullptr;
+    if (SUCCEEDED(sc->GetBuffer(0, IID_PPV_ARGS(&back))) && back) {
+      dev->CreateRenderTargetView(back, nullptr, &rtv);
+      back->Release();
+    }
+    return true;
+  }
+
+  void frame(int i) {
+    if (rtv) {
+      const float c[4] = {(float)(i % 60) / 120.0f, 0.1f, 0.2f, 1.0f};
+      ctx->ClearRenderTargetView(rtv, c);
+    }
+    sc->Present(0, 0);
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+
+  void close() {
+    if (rtv) rtv->Release();
+    if (sc) sc->Release();
+    if (ctx) ctx->Release();
+    if (dev) dev->Release();
+    if (hwnd) DestroyWindow(hwnd);
+    rtv = nullptr;
+    sc = nullptr;
+    ctx = nullptr;
+    dev = nullptr;
+    hwnd = nullptr;
+  }
+};
+
+double ProcCpuSeconds() {
+  FILETIME c, e, k, u;
+  if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return -1;
+  auto secs = [](const FILETIME& f) {
+    return (double)(((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime) / 1e7;
+  };
+  return secs(k) + secs(u);
+}
+
+struct Phase {
+  int frames = 0;
+  double fps = 0;
+  double meanMs = 0, p99Ms = 0;
+  double over20 = 0, over33 = 0;  // percent of intervals over a 60 Hz / 30 Hz budget
+  double cpuSec = 0;
+  size_t wsKb = 0;
+  double osdUs = 0;
+  int osdCalls = 0;
+};
+
+// One measurement window. paced=false runs as fast as the machine can present, so
+// the frame rate itself carries the overlay's cost; paced=true holds 60 Hz and the
+// interval spread shows a stall the way a game would feel it.
+Phase RunPhase(FramePresenter& p, int frames, bool paced, Config* cfg, Backend* back, bool osd) {
+  Phase ph;
+  LARGE_INTEGER f, a, b;
+  QueryPerformanceFrequency(&f);
+  const double qpcMs = 1000.0 / (double)f.QuadPart;
+  std::vector<double> iv;
+  iv.reserve((size_t)frames);
+  const double cpu0 = ProcCpuSeconds();
+  double osdMs = 0;
+  double sinceOsd = 1e9;
+  LARGE_INTEGER prev;
+  QueryPerformanceCounter(&prev);
+  for (int i = 0; i < frames; i++) {
+    if (osd && cfg && back && sinceOsd >= 1.0) {
+      QueryPerformanceCounter(&a);
+      OsdTick(GetModuleHandleW(nullptr), *cfg, *back);
+      QueryPerformanceCounter(&b);
+      osdMs += (double)(b.QuadPart - a.QuadPart) * qpcMs;
+      ph.osdCalls++;
+      sinceOsd = 0;
+    }
+    p.frame(i);
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    const double ms = (double)(now.QuadPart - prev.QuadPart) * qpcMs;
+    prev = now;
+    iv.push_back(ms);
+    sinceOsd += ms / 1000.0;
+    if (paced) Sleep(16);
+  }
+  ph.frames = (int)iv.size();
+  ph.cpuSec = ProcCpuSeconds() - cpu0;
+  double total = 0, over20 = 0, over33 = 0;
+  for (double v : iv) {
+    total += v;
+    if (v > 20.0) over20 += 1;
+    if (v > 33.0) over33 += 1;
+  }
+  if (!iv.empty()) {
+    ph.meanMs = total / (double)iv.size();
+    ph.over20 = 100.0 * over20 / (double)iv.size();
+    ph.over33 = 100.0 * over33 / (double)iv.size();
+    std::vector<double> sorted = iv;
+    std::sort(sorted.begin(), sorted.end());
+    ph.p99Ms = sorted[(size_t)(0.99 * (double)(sorted.size() - 1))];
+  }
+  if (total > 0) ph.fps = (double)iv.size() * 1000.0 / total;
+  if (ph.osdCalls) ph.osdUs = osdMs * 1000.0 / (double)ph.osdCalls;
+  PROCESS_MEMORY_COUNTERS pmc{};
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) ph.wsKb = pmc.WorkingSetSize / 1024;
+  return ph;
+}
+
+}  // namespace
+
+int RunFpsProbe() {
+  FramePresenter p;
+  std::string why;
+  if (!p.open(why)) {
+    printf("FPSPROBE present=0 reason=%s\n", why.c_str());
+    return 1;
+  }
+  sensors::SetFrameTimingDebug(true);
+  const bool started = sensors::StartFrameTiming();
+  sensors::SetFrameTimingPid(GetCurrentProcessId());
+  printf("FPSPROBE driver=%s etw=%d pid=%lu\n", p.driver.c_str(), started ? 1 : 0,
+         (unsigned long)GetCurrentProcessId());
+  for (int i = 0; i < 90; i++) {  // warm up, and let the counter take its baseline
+    p.frame(i);
+    Sleep(16);
+  }
+  sensors::Read(GetCurrentProcessId());
+  const double cpu0 = ProcCpuSeconds();
+  for (int i = 0; i < 180; i++) {
+    p.frame(i);
+    Sleep(16);
+  }
+  const double cpu1 = ProcCpuSeconds();
+  const sensors::Snapshot sn = sensors::Read(GetCurrentProcessId());
+  printf("FPSPROBE fps=%.1f source=%s presents=%lld cpu=%.3f\n", sn.fps, sn.fpsSource, sensors::PresentEvents(),
+         cpu1 - cpu0);
+  printf("%s", sensors::FrameTimingReport().c_str());
+  sensors::SetFrameTimingDebug(false);
+  sensors::StopFrameTiming();
+  p.close();
+  return sn.fps >= 30.0 ? 0 : 1;
+}
+
+int RunOsdCost() {
+  FramePresenter p;
+  std::string why;
+  if (!p.open(why)) {
+    printf("OSDCOST present=0 reason=%s\n", why.c_str());
+    return 1;
+  }
+  Config cfg;
+  cfg.osd = true;  // the strip is forced up: no game is detected on a test machine
+  cfg.osdMask = 95;
+  cfg.osdLayout = 0;
+  Backend back(nullptr);
+  const Phase offFast = RunPhase(p, 300, false, nullptr, nullptr, false);
+  const Phase onFast = RunPhase(p, 300, false, &cfg, &back, true);
+  const Phase offPaced = RunPhase(p, 600, true, nullptr, nullptr, false);
+  const Phase onPaced = RunPhase(p, 600, true, &cfg, &back, true);
+  printf("OSDCOST unpaced fps_off=%.1f fps_on=%.1f cpu_off=%.3f cpu_on=%.3f\n", offFast.fps, onFast.fps,
+         offFast.cpuSec, onFast.cpuSec);
+  printf("OSDCOST paced mean_off=%.2f mean_on=%.2f p99_off=%.2f p99_on=%.2f over20_off=%.1f over20_on=%.1f "
+         "over33_off=%.1f over33_on=%.1f\n",
+         offPaced.meanMs, onPaced.meanMs, offPaced.p99Ms, onPaced.p99Ms, offPaced.over20, onPaced.over20,
+         offPaced.over33, onPaced.over33);
+  printf("OSDCOST osd_us=%.0f osd_calls=%d cpu_off=%.3f cpu_on=%.3f ws_off=%zuKB ws_on=%zuKB\n", onPaced.osdUs,
+         onPaced.osdCalls, offPaced.cpuSec, onPaced.cpuSec, offPaced.wsKb, onPaced.wsKb);
+  OsdShutdown();
+  p.close();
+  return 0;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_inst = inst;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1042,6 +1306,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--ping-selftest") != std::wstring::npos) return SelfTestPingGuard();
     size_t dp = c0.find(L"--doctor-run=");
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
+    if (c0.find(L"--fpsprobe") != std::wstring::npos) return RunFpsProbe();
+    if (c0.find(L"--osdcost") != std::wstring::npos) return RunOsdCost();
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
     if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
     if (c0.find(L"--vpn-selftest") != std::wstring::npos) return SelfTestVpn();
@@ -1161,6 +1427,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   RegisterHotKey(g_tray, HOTKEY_PANIC, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M');
   RegisterHotKey(g_tray, HOTKEY_GAME, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'G');
   SetTimer(g_tray, TIMER_TICK, 1000, nullptr);
+  SetTimer(g_tray, TIMER_OSD, 500, nullptr);
 
   if (!startInTray || !g_state.engineOk) ShowUi();
   else EmptyWorkingSet(GetCurrentProcess());
@@ -1188,6 +1455,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   UnregisterHotKey(g_tray, HOTKEY_PANIC);
   UnregisterHotKey(g_tray, HOTKEY_GAME);
   KillTimer(g_tray, TIMER_TICK);
+  KillTimer(g_tray, TIMER_OSD);
   Shell_NotifyIconW(NIM_DELETE, &g_nid);
   engine.stop();
   g_cfg.save();

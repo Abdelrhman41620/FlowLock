@@ -41,4 +41,11 @@ bool StartFrameTiming();
 void StopFrameTiming();
 void SetFrameTimingPid(uint32_t pid);
 
+// Diagnosis for the frame counter, used by --fpsprobe: which provider events
+// actually arrive, with their names, levels and keywords. Collection is off
+// unless SetFrameTimingDebug(true), so a normal run pays nothing for it.
+void SetFrameTimingDebug(bool on);
+std::string FrameTimingReport();
+long long PresentEvents();  // frames matched as reaching the screen, any process
+
 }  // namespace sensors

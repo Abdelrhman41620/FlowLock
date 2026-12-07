@@ -1524,6 +1524,7 @@ void Engine::controlLoop() {
   auto lastFallback = Clock::now();
   auto lastSensors = Clock::now();
   bool sensorsStarted = false;
+  auto lastWantFrames = Clock::now() - std::chrono::seconds(60);
   auto lastTick = Clock::now();
   while (running_) {
     for (int i = 0; i < 5 && running_; i++) {
@@ -1569,6 +1570,13 @@ void Engine::controlLoop() {
     std::unordered_map<uint32_t, std::string> pidName;
     std::string det;
     bool launcher = false;
+    // The process that owns the game window, when one is known. This is what the
+    // frame counter measures, so it has to be recorded on every detection path.
+    uint32_t detPid = 0;
+    // A foreground app that covers its screen and is not a desktop drawer: the
+    // candidate the present events decide about. The frame-event session has to
+    // be running to answer that, which is why the caller starts it for this.
+    bool candidate = false;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
       PROCESSENTRY32W pe;
@@ -1606,6 +1614,7 @@ void Engine::controlLoop() {
       if (it != pidName.end() && pol->games.count(it->second)) {
         det = it->second;
         detFg = true;
+        detPid = fpid;
       } else {
         wchar_t wt[512];
         int wn = GetWindowTextW(fg, wt, 512);
@@ -1616,6 +1625,9 @@ void Engine::controlLoop() {
             if (!running.count(sig.exe)) continue;
             det = sig.exe;
             detFg = true;
+            // Not the window's pid: a launcher window can carry the game's title
+            // while the game runs in its own process. The pid lookup below takes
+            // the process that actually carries the game's name.
             break;
           }
         }
@@ -1645,17 +1657,30 @@ void Engine::controlLoop() {
           coversScreen = ma > 0 && wa >= 0.7 * ma;
         }
       }
-      if (coversScreen && it != pidName.end() && !IsDesktopDrawer(it->second)) {
+      candidate = coversScreen && it != pidName.end() && !IsDesktopDrawer(it->second);
+      if (candidate) {
         for (uint32_t hp : sensors::PresentingPids(30.0)) {
           if (hp == fpid) {
             det = it->second;
             detFg = true;
-            gamePid_ = hp;
+            detPid = hp;
             break;
           }
         }
       }
     }
+    // A game the list already names gets its pid here, from the window in front
+    // or from the running process itself. Recording the pid only on the
+    // generalised path is what left the overlay's FPS at "--" for every title a
+    // user had written down: no pid meant no frame-event session at all.
+    if (!detPid && !det.empty()) {
+      for (const auto& kv : pidName)
+        if (kv.second == det) {
+          detPid = kv.first;
+          break;
+        }
+    }
+    gamePid_.store(detPid);
     {
       std::lock_guard<std::mutex> dl(detMu_);
       detected_ = det;
@@ -1668,7 +1693,16 @@ void Engine::controlLoop() {
     if (std::chrono::duration<double>(now - lastSensors).count() >= 1.0) {
       lastSensors = now;
       const uint32_t gpid = gamePid_.load();
-      if (gpid) {
+      // The session answers two questions: how fast the game presents, and
+      // whether the app in front is a game at all (detection reads the same
+      // present events). Starting it only once a pid was known was a deadlock,
+      // because a pid is one of the things only a running session can produce.
+      // It runs while anything needs it and for fifteen seconds after, so an
+      // alt-tab does not tear it down and rebuild it.
+      const bool wantFrames = gpid != 0 || !det.empty() || engaged_ || candidate;
+      if (wantFrames) lastWantFrames = now;
+      const bool keepFrames = wantFrames || std::chrono::duration<double>(now - lastWantFrames).count() < 15.0;
+      if (keepFrames) {
         sensors::SetFrameTimingPid(gpid);
         // Retrying a start that keeps failing every second is noise: five tries,
         // then wait until a game shows up again.
@@ -1677,7 +1711,8 @@ void Engine::controlLoop() {
           if (!sensorsStarted) etwFails_++;
         }
       } else if (sensorsStarted) {
-        // Nothing presenting: the session has nothing to measure, so it stops.
+        // Nothing to measure: the session has no reason to keep the display
+        // stack logging for it, so it stops.
         sensors::StopFrameTiming();
         sensorsStarted = false;
         etwFails_ = 0;
