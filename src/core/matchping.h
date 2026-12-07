@@ -38,6 +38,9 @@ std::string State();
 void Reset();
 
 // The rule itself, separated so it can be tested without packets or a clock.
+constexpr int kMinPps = 45;
+constexpr int kWindow = 3;
+
 // A flow is the match server when it belongs to the game process and carried at
 // least kMinPps packets a second in both directions in each of the last kWindow
 // seconds. Among those, the one with the highest sustained rate wins.
@@ -52,8 +55,6 @@ struct Flow {
   int hOut[kWindow] = {0, 0, 0};
   int hIn[kWindow] = {0, 0, 0};
 };
-constexpr int kMinPps = 45;
-constexpr int kWindow = 3;
 
 // Returns the address of the winning flow, or 0. `pps` gets its sustained rate.
 uint32_t Pick(const Flow* flows, int n, uint32_t gamePid, int* pps);
