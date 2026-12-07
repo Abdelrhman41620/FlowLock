@@ -186,7 +186,6 @@ void Backend::loadConfig(Config& cfg) {
     cfg.load();
     return;
   }
-  std::lock_guard<std::mutex> lk(mu_);
   std::string reply;
   if (!call(ipc::cmd::kGetConfig, "", reply)) return;
   json r = json::parse(reply, nullptr, false);
@@ -339,12 +338,11 @@ void Backend::engage(const std::string& game, bool autoMode) {
     return;
   }
   json args = {{"game", game}, {"auto", autoMode}};
-  std::lock_guard<std::mutex> lk(mu_);
   std::string reply;
-  if (call(ipc::cmd::kGameEngage, args.dump(), reply)) {
-    r_.engaged = true;
-    r_.engagedGame = game;
-  }
+  if (!call(ipc::cmd::kGameEngage, args.dump(), reply)) return;
+  std::lock_guard<std::mutex> lk(mu_);
+  r_.engaged = true;
+  r_.engagedGame = game;
 }
 void Backend::disengage() {
   if (eng_) {
@@ -619,7 +617,6 @@ std::vector<stats::Entry> Backend::recentConnections(size_t max) {
 bool Backend::exportTo(const std::string& dir, std::string& err) {
   if (!eng_) {
     json args = {{"dir", dir}};
-    std::lock_guard<std::mutex> lk(mu_);
     std::string reply;
     if (!call(ipc::cmd::kExport, args.dump(), reply)) {
       err = lastError();

@@ -1709,10 +1709,13 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     line = Tr("ping_st_line", lang);
     col = t.danger;
   }
-  SetSize(12.f / 15.f);
+  // Measured at the face it is drawn in, which is the 15px body. It used to be
+  // measured at the 12px caption and drawn at 15px, so the longer Arabic
+  // sentence wrapped to one more line than was budgeted and the card cut its
+  // last line off.
+  SetSize(1.0f);
   const float wrapW = ImGui::GetContentRegionAvail().x;
   const float textH = ImGui::CalcTextSize(line, nullptr, false, wrapW).y;
-  SetSize(1.0f);
   const float gapAbove = 13 * scale_;
   const float footerH = gapAbove + textH;
   // The sentence is measured first, then pinned to the card's own bottom edge.

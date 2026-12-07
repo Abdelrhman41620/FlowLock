@@ -234,7 +234,7 @@ std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok, 
   // history and connections stays open to the signed-in user who owns the window.
   static const char* kAdminOnly[] = {ipc::cmd::kSetConfig, ipc::cmd::kPanic,        ipc::cmd::kGameEngage,
                                      ipc::cmd::kGameDisengage, ipc::cmd::kQuotaTopUp, ipc::cmd::kQuotaReset,
-                                     ipc::cmd::kExport, ipc::cmd::kLineMeasure};
+                                     ipc::cmd::kExport, ipc::cmd::kLineMeasure, ipc::cmd::kEvents};
   if (!admin) {
     for (const char* a : kAdminOnly) {
       if (c == a) {
@@ -245,7 +245,10 @@ std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok, 
     }
   }
   // Events are taken out of the queue when they are read, so a read from another
-  // session would quietly steal the window's quota alerts.
+  // session would quietly steal the window's quota alerts. The same reason puts
+  // the command behind the administrator list above: a plain user's process in
+  // this session could empty the queue the window shows. The window itself runs
+  // elevated (the manifest asks for it), so it is unaffected.
   if (!ownSession && (c == ipc::cmd::kEvents || c == ipc::cmd::kSnapshot)) {
     out["ok"] = false;
     out["error"] = "this command belongs to the session in front of the user";
@@ -439,9 +442,13 @@ void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
   const bool ownSession = ClientInActiveSession(pipe);
   // There is exactly one client slot. A local process that connects and then
   // sends nothing (or stops reading) would hold it for the life of the service,
-  // and the window would look like the service had gone. The connection is
-  // dropped after this long, and the slot goes back to the accept loop.
-  const ULONGLONG deadline = GetTickCount64() + 30000;
+  // and the window would look like the service had gone. Two clocks do that: a
+  // client that has not asked for anything yet is dropped after eight seconds,
+  // which is what a process squatting on the slot costs the window, and a
+  // conversation that has already been served gets the full thirty.
+  ULONGLONG deadline = GetTickCount64() + 8000;
+  const ULONGLONG talkDeadline = GetTickCount64() + 30000;
+  bool served = false;
   char buf[16384];
   for (;;) {
     OVERLAPPED ov{};
@@ -463,6 +470,7 @@ void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
     std::string body;
     while (parser.next(type, body)) {
       if (type != ipc::Type::Request) continue;
+      served = true;
       bool ok = false;
       std::string reply = Handle(eng, cfg, body, ok, admin, ownSession);
       std::string frame = ipc::Encode(ipc::Type::Reply, reply);
@@ -488,6 +496,7 @@ void ServeClient(HANDLE pipe, Engine& eng, Config& cfg) {
       CloseHandle(wov.hEvent);
       if (!okWrite || written != (DWORD)frame.size()) return;
     }
+    if (served) deadline = talkDeadline;
     if (parser.bad()) return;
   }
 }

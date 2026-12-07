@@ -1222,11 +1222,43 @@ std::string Engine::exportHistoryCsv() {
 
 std::vector<stats::Entry> Engine::recentConnections(size_t max) {
   std::vector<stats::Entry> out;
+  if (max == 0) return out;
   std::ifstream in(FlowLockDataDir() / connLogPath().c_str(), std::ios::binary);
   if (!in) return out;
+  // The log grows all day and the window asks for its newest rows every couple
+  // of seconds. Reading the whole file to keep the tail made that call slower
+  // the longer the machine stayed on, so only the tail is read: blocks backwards
+  // until enough whole lines are in hand, then the last `max` of them.
+  in.seekg(0, std::ios::end);
+  const std::streamoff size = in.tellg();
+  if (size <= 0) return out;
+  const size_t wantLines = max + 1;
+  std::string tail;
+  std::streamoff pos = size;
+  size_t newlines = 0;
+  while (pos > 0 && newlines < wantLines) {
+    const std::streamoff step = std::min<std::streamoff>(16384, pos);
+    pos -= step;
+    std::string chunk((size_t)step, '\0');
+    in.seekg(pos, std::ios::beg);
+    in.read(&chunk[0], step);
+    chunk.resize((size_t)in.gcount());
+    newlines += (size_t)std::count(chunk.begin(), chunk.end(), '\n');
+    tail.insert(0, chunk);
+  }
+  // The first line of the tail is usually a fragment of a line cut by the block
+  // boundary; ParseEntry refuses it and it is skipped.
   std::vector<std::string> lines;
-  std::string line;
-  while (std::getline(in, line)) lines.push_back(line);
+  size_t start = 0;
+  for (;;) {
+    const size_t nl = tail.find('\n', start);
+    if (nl == std::string::npos) {
+      if (start < tail.size()) lines.push_back(tail.substr(start));
+      break;
+    }
+    lines.push_back(tail.substr(start, nl - start));
+    start = nl + 1;
+  }
   for (size_t i = lines.size(); i > 0 && out.size() < max; i--) {
     stats::Entry e;
     if (stats::ParseEntry(lines[i - 1], &e)) out.push_back(e);
