@@ -1606,7 +1606,10 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     bool sa = showAll;
     const char* lab = Tr("show_all", lang);
     float tw = ImGui::CalcTextSize(lab).x + 26 * scale_;
-    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - tw);
+    // The control goes to the far edge of the line: right in English, left in
+    // Arabic, where the right edge is already the title.
+    if (gRtl) ImGui::SameLine(ImGui::GetWindowContentRegionMin().x);
+    else ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - tw);
     ImGui::PushStyleColor(ImGuiCol_Text, meta);
     ImGui::PushStyleColor(ImGuiCol_CheckMark, t.accent);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3 * scale_, 2 * scale_));
