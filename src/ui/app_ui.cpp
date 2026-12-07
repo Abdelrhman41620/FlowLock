@@ -1537,7 +1537,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   // every screen and every window size, so two screenshots of the same tab are
   // comparable. A short card is the only thing that shrinks it.
   const float chartH =
-      std::min(180 * scale_, std::max(90 * scale_, ImGui::GetContentRegionAvail().y - stateH - 4 * scale_));
+      std::min(180 * scale_, std::max(0.0f, ImGui::GetContentRegionAvail().y - stateH - 4 * scale_));
   drawPingChart(t, ImGui::GetContentRegionAvail().x, chartH, (float)threshold);
   {
     // The sentence stays pinned to the bottom of the card whatever height the
@@ -2220,7 +2220,10 @@ void UiRuntime::drawPing() {
   // The reading keeps a band of its own and the switches under it take exactly
   // the height their contents need. Giving the controls whatever was left cut
   // the last line off at the window edge on a 768px screen.
-  const float heroH = std::clamp(availH * 0.5f, 220 * scale_, 340 * scale_);
+  // The hero needs room for its heading, the 180px plot and its sentence: a
+  // 50% split of a 768px window left the plot 126px and pushed the sentence
+  // out of the card entirely.
+  const float heroH = std::clamp(availH * 0.62f, 300 * scale_, 420 * scale_);
   drawPingHero(t, lang, availW, heroH, th);
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##pingctl", availW, t, scale_);
