@@ -214,11 +214,34 @@ int ProviderIndex(const GUID& g) {
 }
 
 // The event ids differ between Windows builds and between the providers, so the
-// "a frame reached the screen" event is identified by its own metadata rather
-// than a hard-coded number: the display stack names that event Present_Stop, and
-// Tdh hands us that name for the record in hand.
-bool IsPresentStop(PEVENT_RECORD ev, USHORT* resolved) {
-  if (*resolved) return ev->EventHeader.EventDescriptor.Id == *resolved;
+// event is identified by its own metadata rather than a hard-coded number. The
+// names come from the manifest, and the inventory from the first Windows run
+// showed what they really are: DxgKrnl carries task "Present" with an Info
+// opcode, and DXGI carries task "Present" and task "IDXGISwapChain_Present"
+// with Start and Stop around it. One frame is one Stop (or one Info), so Start
+// is skipped; PresentHistory is the desktop compositor's own copy and is left
+// out, otherwise the desktop would look like a game drawing frames.
+std::wstring SafeName(const std::vector<BYTE>& buf, ULONG off) {
+  if (!off || off >= buf.size()) return std::wstring();
+  const wchar_t* p = (const wchar_t*)(buf.data() + off);
+  const size_t room = (buf.size() - off) / sizeof(wchar_t);
+  size_t n = 0;
+  while (n < room && p[n]) n++;
+  return std::wstring(p, n);
+}
+
+struct PresentIds {
+  bool done = false;
+  bool present = false;
+};
+std::unordered_map<uint32_t, PresentIds> g_presentIds;  // (provider << 16) | event id
+
+bool IsPresentStop(PEVENT_RECORD ev, USHORT* /*resolved*/) {
+  const int prov = ProviderIndex(ev->EventHeader.ProviderId);
+  if (prov < 0) return false;
+  const USHORT id = ev->EventHeader.EventDescriptor.Id;
+  PresentIds& slot = g_presentIds[((uint32_t)prov << 16) | id];
+  if (slot.done) return slot.present;
   std::vector<BYTE> buf(4096);
   ULONG size = (ULONG)buf.size();
   ULONG rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
@@ -226,15 +249,14 @@ bool IsPresentStop(PEVENT_RECORD ev, USHORT* resolved) {
     buf.resize(size);
     rc = TdhGetEventInformation(ev, 0, nullptr, (PTRACE_EVENT_INFO)buf.data(), &size);
   }
+  slot.done = true;
+  slot.present = false;
   if (rc != ERROR_SUCCESS) return false;
   auto* info = (PTRACE_EVENT_INFO)buf.data();
-  bool isStop = false;
-  if (info->OpcodeNameOffset) {
-    const wchar_t* nm = (const wchar_t*)(buf.data() + info->OpcodeNameOffset);
-    if (wcscmp(nm, L"Present_Stop") == 0) isStop = true;
-  }
-  if (isStop) *resolved = ev->EventHeader.EventDescriptor.Id;
-  return isStop;
+  const std::wstring task = SafeName(buf, info->TaskNameOffset);
+  const std::wstring opcode = SafeName(buf, info->OpcodeNameOffset);
+  if (task == L"Present" || task == L"IDXGISwapChain_Present") slot.present = (opcode != L"Start");
+  return slot.present;
 }
 
 // Per-process present counters, one map per provider. Counting every process (not
@@ -292,8 +314,8 @@ void RecordInv(int prov, PEVENT_RECORD ev, bool present) {
   }
   if (rc == ERROR_SUCCESS) {
     auto* info = (PTRACE_EVENT_INFO)buf.data();
-    if (info->TaskNameOffset) row.task = (const wchar_t*)(buf.data() + info->TaskNameOffset);
-    if (info->OpcodeNameOffset) row.opcode = (const wchar_t*)(buf.data() + info->OpcodeNameOffset);
+    row.task = SafeName(buf, info->TaskNameOffset);
+    row.opcode = SafeName(buf, info->OpcodeNameOffset);
   }
   std::lock_guard<std::mutex> lk(g_invMu);
   g_inv[key] = row;
@@ -305,7 +327,7 @@ void WINAPI OnEvent(PEVENT_RECORD ev) {
   const int prov = ProviderIndex(ev->EventHeader.ProviderId);
   if (prov < 0) return;
   g_events.fetch_add(1, std::memory_order_relaxed);
-  const bool present = IsPresentStop(ev, &resolved[prov]);
+  const bool present = IsPresentStop(ev, resolved);
   if (g_invOn.load(std::memory_order_relaxed)) RecordInv(prov, ev, present);
   if (!present) return;
   g_presents.fetch_add(1, std::memory_order_relaxed);
