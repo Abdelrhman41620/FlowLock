@@ -108,19 +108,24 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
     err = "network stack failed to start (" + std::to_string(GetLastError()) + ")";
     return false;
   }
+  // Timeouts belong on the session, not on the request: setting them per request
+  // is what answered ERROR_INVALID_PARAMETER (87) on the Windows runner.
+  WinHttpSetTimeouts(s, loopback ? 5000 : 15000, loopback ? 5000 : 15000, loopback ? 5000 : 15000,
+                     loopback ? 5000 : 15000);
   HINTERNET conn = WinHttpConnect(s, host.c_str(), secure ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0);
-  HINTERNET req =
-      conn ? WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                secure ? WINHTTP_FLAG_SECURE : 0)
-           : nullptr;
-  if (req) {
+  HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+                                            WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0)
+                       : nullptr;
+  if (!req) {
+    err = "cannot build the request (" + std::to_string(GetLastError()) + ") " + Narrow(url);
+  } else {
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-    DWORD to = loopback ? 5000 : 20000;
-    WinHttpSetOption(req, WINHTTP_OPTION_SEND_TIMEOUT, &to, sizeof(to));
-    WinHttpSetOption(req, WINHTTP_OPTION_RECEIVE_TIMEOUT, &to, sizeof(to));
-    if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(req, nullptr)) {
+    if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+      err = "send failed (" + std::to_string(GetLastError()) + ") " + Narrow(url);
+    } else if (!WinHttpReceiveResponse(req, nullptr)) {
+      err = "receive failed (" + std::to_string(GetLastError()) + ") " + Narrow(url);
+    } else {
       DWORD status = 0, sz = sizeof(status);
       WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                           &status, &sz, WINHTTP_NO_HEADER_INDEX);
@@ -166,11 +171,7 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
       } else {
         err = "server answered HTTP " + std::to_string(status);
       }
-    } else {
-      err = "no connection (" + std::to_string(GetLastError()) + ") " + Narrow(url);
     }
-  } else {
-    err = "no connection (" + std::to_string(GetLastError()) + ") " + Narrow(url);
   }
   if (req) WinHttpCloseHandle(req);
   if (conn) WinHttpCloseHandle(conn);
