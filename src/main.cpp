@@ -12,6 +12,8 @@
 #include <set>
 #include <vector>
 #include <string>
+#include <cstdio>
+#include <cstring>
 #include <thread>
 #include <vector>
 #include "config.h"
@@ -1271,28 +1273,60 @@ std::string InstalledVersion() {
   return out;
 }
 
-int RunUpdateE2E() {
+namespace {
+std::wstring E2ELogPath() {
+  wchar_t tmp[MAX_PATH] = {0};
+  const DWORD n = GetTempPathW(MAX_PATH, tmp);
+  if (n == 0) return L"update-e2e-app.log";
+  return std::wstring(tmp, n) + L"update-e2e-app.log";
+}
+// The step's stdout redirect came back empty twice, so the probe keeps its own
+// log as well: this file says how far it got even if the console is lost.
+void E2ELine(const std::wstring& path, const char* s) {
+  printf("%s\n", s);
+  fflush(stdout);
+  FILE* f = nullptr;
+  if (_wfopen_s(&f, path.c_str(), L"a") == 0 && f) {
+    fwrite(s, 1, strlen(s), f);
+    fputc('\n', f);
+    fclose(f);
+  }
+}
+}  // namespace
+
+int RunUpdateE2E(const std::wstring& cmdLine) {
+  const std::wstring logPath = E2ELogPath();
+  DeleteFileW(logPath.c_str());
+  char buf[1024];
+  snprintf(buf, sizeof(buf), "UPDATEE2E enter cmdLine=%s log=%s", Narrow(cmdLine).c_str(),
+           Narrow(logPath).c_str());
+  E2ELine(logPath, buf);
   const updater::Info info = updater::Check("1.5.1");
-  printf("UPDATEE2E check ok=%d newer=%d version=%s size=%lld err=%s\n", info.ok ? 1 : 0, info.newer ? 1 : 0,
-         info.version.c_str(), info.size, info.error.c_str());
+  snprintf(buf, sizeof(buf), "UPDATEE2E check ok=%d newer=%d version=%s size=%lld err=%s",
+           info.ok ? 1 : 0, info.newer ? 1 : 0, info.version.c_str(), (long long)info.size,
+           info.error.c_str());
+  E2ELine(logPath, buf);
   if (!info.ok || !info.newer) return 1;
   const updater::Result r = updater::Fetch(info);
-  printf("UPDATEE2E fetch ok=%d path=%ls err=%s\n", r.ok ? 1 : 0, r.path.c_str(), r.error.c_str());
+  snprintf(buf, sizeof(buf), "UPDATEE2E fetch ok=%d err=%s", r.ok ? 1 : 0, r.error.c_str());
+  E2ELine(logPath, buf);
   if (!r.ok) return 1;
   const std::wstring appPath = L"C:\\Program Files\\FlowLock\\FlowLock.exe";
   std::string err;
   if (!updater::Run(r.path, appPath, err)) {
-    printf("UPDATEE2E run ok=0 err=%s\n", err.c_str());
+    snprintf(buf, sizeof(buf), "UPDATEE2E run ok=0 err=%s", err.c_str());
+    E2ELine(logPath, buf);
     return 1;
   }
-  printf("UPDATEE2E run ok=1 waiting for the installer\n");
+  E2ELine(logPath, "UPDATEE2E run ok=1 waiting for the installer");
   std::string installed = InstalledVersion();
   for (int i = 0; i < 120 && installed != info.version; i++) {
     Sleep(2000);
     installed = InstalledVersion();
   }
-  printf("UPDATEE2E installed=%s want=%s %s\n", installed.c_str(), info.version.c_str(),
-         installed == info.version ? "ok" : "FAILED");
+  snprintf(buf, sizeof(buf), "UPDATEE2E installed=%s want=%s %s", installed.c_str(),
+           info.version.c_str(), installed == info.version ? "ok" : "FAILED");
+  E2ELine(logPath, buf);
   return installed == info.version ? 0 : 1;
 }
 
@@ -1464,7 +1498,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
     if (c0.find(L"--fpsprobe") != std::wstring::npos) return RunFpsProbe();
     if (c0.find(L"--update-selftest") != std::wstring::npos) return RunUpdateTest();
-    if (c0.find(L"--update-e2e") != std::wstring::npos) return RunUpdateE2E();
+    if (c0.find(L"--update-e2e") != std::wstring::npos) return RunUpdateE2E(c0);
     if (c0.find(L"--osdcost") != std::wstring::npos) return RunOsdCost();
     if (c0.find(L"--osdgate") != std::wstring::npos) return RunOsdGate();
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();

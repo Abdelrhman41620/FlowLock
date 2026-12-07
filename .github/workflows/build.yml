@@ -153,6 +153,8 @@ jobs:
           $finished = $p.HasExited
           $code = if ($finished) { $p.ExitCode } else { -1 }
           if (Test-Path $out) { Get-Content $out | ForEach-Object { Write-Host $_ } } else { Write-Host "UPDATEE2E no output file at $out" }
+          $app = "$env:TEMP\update-e2e-app.log"
+          if (Test-Path $app) { Get-Content $app | ForEach-Object { Write-Host $_ } } else { Write-Host "UPDATEE2E no app log at $app" }
           Write-Host "UPDATEE2E exit=$code finished=$finished"
           Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $finished) { throw "TEST the update probe did not finish within 9 minutes" }
