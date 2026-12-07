@@ -1722,7 +1722,12 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   const float innerBottom =
       ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y;
   const float chartTop = ImGui::GetCursorScreenPos().y;
-  const float hairY = std::max(chartTop + 60 * scale_, innerBottom - footerH);
+  // The sentence owns the bottom of the card: when the card is too short for
+  // both, the plot gives up height down to a sliver before the footer's last
+  // line is ever clipped. A 60px floor here is what cut the second line of the
+  // Arabic sentence, which is longer than the English one and wraps in a
+  // narrower card. The 180px plot still wins whenever there is room for it.
+  const float hairY = std::max(chartTop + 4 * scale_, innerBottom - footerH);
   // The plot is a fixed 180px instrument, per the design: the same height on
   // every screen and every window size, so two screenshots of the same tab are
   // comparable. A card too short for it is the only thing that shrinks it.
