@@ -3,43 +3,71 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <iphlpapi.h>
-#include <netioapi.h>
+
+#include <map>
+#include <string>
 
 namespace linenet {
 namespace {
-double g_bps = -1;
+
+// The per-interface counters Windows keeps. They are 32-bit and wrap, so each
+// interface's delta is taken in 32-bit arithmetic (where the wrap cancels) and
+// then summed as 64-bit.
+std::map<DWORD, DWORD> g_prev;
 ULONGLONG g_prevTicks = 0;
-ULONGLONG g_prevBytes = 0;
+double g_bps = -1;
+
+bool VirtualByName(const WCHAR* descr) {
+  if (!descr) return false;
+  std::wstring d(descr);
+  for (auto& c : d) c = (WCHAR)towlower(c);
+  static const WCHAR* kSkip[] = {L"tap-", L"tap adapter", L"openvpn", L"wan miniport",
+                                 L"vpn", L"loopback", L"teredo", L"isatap", L"pseudo"};
+  for (const WCHAR* s : kSkip) {
+    if (d.find(s) != std::wstring::npos) return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 double DownBps() {
   const ULONGLONG now = GetTickCount64();
-  PMIB_IF_TABLE2 t = nullptr;
-  if (GetIfTable2(&t) != NO_ERROR || !t) {
+
+  DWORD size = 0;
+  if (GetIfTable(nullptr, &size, FALSE) != ERROR_INSUFFICIENT_BUFFER || size == 0) {
     g_bps = -1;
     return g_bps;
   }
-  ULONGLONG hw = 0, any = 0;
-  bool haveHw = false;
-  for (ULONG i = 0; i < t->NumEntries; ++i) {
-    const MIB_IF_ROW2& r = t->Table[i];
-    if (r.Type == IF_TYPE_SOFTWARE_LOOPBACK || r.Type == IF_TYPE_TUNNEL) continue;
-    if (r.OperStatus != IfOperStatusUp || r.MediaConnectState != MediaConnectStateConnected) continue;
-    any += r.InOctets;
-    // Hardware interfaces only, so a VPN's virtual adapter does not count the
-    // same bytes twice.
-    if (r.InterfaceAndOperStatusFlags.HardwareInterface) {
-      hw += r.InOctets;
-      haveHw = true;
+  std::map<DWORD, DWORD> cur;
+  {
+    std::wstring buf;
+    buf.resize(size);
+    MIB_IFTABLE* t = reinterpret_cast<MIB_IFTABLE*>(&buf[0]);
+    if (GetIfTable(t, &size, FALSE) != NO_ERROR) {
+      g_bps = -1;
+      return g_bps;
+    }
+    for (DWORD i = 0; i < t->dwNumEntries; ++i) {
+      const MIB_IFROW& r = t->table[i];
+      if (r.dwType == MIB_IF_TYPE_LOOPBACK || r.dwType == IF_TYPE_TUNNEL) continue;
+      if (r.dwOperStatus != MIB_IF_OPER_STATUS_CONNECTED) continue;
+      if (VirtualByName(r.bDescr)) continue;
+      cur[r.dwIndex] = r.dwInOctets;
     }
   }
-  FreeMibTable(t);
-  const ULONGLONG bytes = haveHw ? hw : any;
-  if (g_prevTicks != 0 && now > g_prevTicks && bytes >= g_prevBytes) {
-    g_bps = (double)(bytes - g_prevBytes) * 1000.0 / (double)(now - g_prevTicks);
+
+  if (g_prevTicks != 0 && now > g_prevTicks && !cur.empty()) {
+    unsigned long long delta = 0;
+    for (const auto& kv : cur) {
+      auto it = g_prev.find(kv.first);
+      if (it == g_prev.end()) continue;  // new interface: no baseline yet
+      delta += (DWORD)(kv.second - it->second);  // wrap-safe
+    }
+    g_bps = (double)delta * 1000.0 / (double)(now - g_prevTicks);
   }
+  g_prev = cur;
   g_prevTicks = now;
-  g_prevBytes = bytes;
   return g_bps;
 }
 
