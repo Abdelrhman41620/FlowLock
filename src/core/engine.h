@@ -236,6 +236,11 @@ class Engine {
   std::atomic<bool> panic_{false};
   std::atomic<bool> engaged_{false};
   std::atomic<uint32_t> gamePid_{0};
+  // Present streak for the generalised detector: which process was presenting
+  // and for how many consecutive detection passes. Written and read only by the
+  // control loop.
+  uint32_t presentPid_ = 0;
+  int presentStreak_ = 0;
   int etwFails_ = 0;       // control thread only
   int measureFails_ = 0;   // control thread only: how many line measurements came back empty
   mutable std::mutex snapMu_;

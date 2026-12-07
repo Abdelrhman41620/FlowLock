@@ -108,6 +108,43 @@ jobs:
           Get-Content $out | ForEach-Object { Write-Host $_ }
           if ($p.ExitCode -ne 0) { throw "TEST the overlay cost run failed (exit $($p.ExitCode))" }
 
+      - name: Self-update test (feed, download, hash, signature)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          # A local feed with a signed fixture: this proves the transport, the
+          # size check, the SHA-256 and the release signature, and that a wrong
+          # hash is refused. It never runs an installer.
+          $dir = Join-Path $PWD "tests/update-feed"
+          $job = Start-Job -ScriptBlock {
+            param($dir)
+            $l = New-Object System.Net.HttpListener
+            $l.Prefixes.Add("http://127.0.0.1:8731/")
+            $l.Start()
+            while ($l.IsListening) {
+              $c = $l.GetContext()
+              $name = $c.Request.Url.AbsolutePath.TrimStart('/')
+              $f = Join-Path $dir $name
+              if (Test-Path $f) {
+                $bytes = [System.IO.File]::ReadAllBytes($f)
+                $c.Response.ContentType = "application/octet-stream"
+                $c.Response.ContentLength64 = $bytes.Length
+                $c.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+              } else {
+                $c.Response.StatusCode = 404
+              }
+              $c.Response.Close()
+            }
+          } -ArgumentList $dir
+          Start-Sleep -Seconds 2
+          $env:FLOWLOCK_UPDATE_BASE = "http://127.0.0.1:8731/"
+          $out = "$env:TEMP\updatetest.txt"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--update-selftest" -PassThru -Wait -RedirectStandardOutput $out
+          Get-Content $out | ForEach-Object { Write-Host $_ }
+          Stop-Job $job -ErrorAction SilentlyContinue
+          Remove-Job $job -Force -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "TEST the self-update path failed (exit $($p.ExitCode))" }
+
       - name: Settings round-trip (priorities, quotas with a top-up, filter ports survive a save and reload)
         shell: pwsh
         timeout-minutes: 2

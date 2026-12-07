@@ -1573,6 +1573,11 @@ void Engine::controlLoop() {
     // The process that owns the game window, when one is known. This is what the
     // frame counter measures, so it has to be recorded on every detection path.
     uint32_t detPid = 0;
+    // A fullscreen app that is not a browser, a player, a launcher or a desktop
+    // drawer: the only kind of process whose presents are allowed to say "this is
+    // a game". The frame-event session has to be running for that question to be
+    // answerable, which is why the caller starts it for a candidate too.
+    bool candidate = false;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
       PROCESSENTRY32W pe;
@@ -1653,15 +1658,34 @@ void Engine::controlLoop() {
           coversScreen = ma > 0 && wa >= 0.7 * ma;
         }
       }
-      if (coversScreen && it != pidName.end() && !IsDesktopDrawer(it->second)) {
+      candidate = coversScreen && it != pidName.end() && !IsDesktopDrawer(it->second);
+      bool presents = false;
+      if (candidate) {
         for (uint32_t hp : sensors::PresentingPids(30.0)) {
           if (hp == fpid) {
-            det = it->second;
-            detFg = true;
-            detPid = hp;
+            presents = true;
             break;
           }
         }
+      }
+      // Sustained, not momentary: three detection passes (about three seconds) at
+      // 30 fps or more. A video that starts, a window dragged fullscreen or a
+      // one-off animation never gets there; a game's render loop always does.
+      if (presents) {
+        if (presentPid_ == fpid) {
+          presentStreak_++;
+        } else {
+          presentPid_ = fpid;
+          presentStreak_ = 1;
+        }
+        if (presentStreak_ >= 3) {
+          det = it->second;
+          detFg = true;
+          detPid = fpid;
+        }
+      } else {
+        presentPid_ = 0;
+        presentStreak_ = 0;
       }
     }
     // A game the list already names gets its pid here, from the window in front
@@ -1695,12 +1719,11 @@ void Engine::controlLoop() {
       // engaged and for fifteen seconds after, so an alt-tab does not tear it
       // down and rebuild it.
       //
-      // It is deliberately NOT started for a foreground app that merely covers
-      // its screen: that is what the present-driven detector would need to read
-      // an unnamed game, and it would read a fullscreen video the same way,
-      // engaging game mode and putting the strip over it. Turning that detector
-      // on is a decision of its own, not a side effect of measuring fps.
-      const bool wantFrames = gpid != 0 || !det.empty() || engaged_;
+      // A fullscreen candidate also keeps it running: that is the only way the
+      // present-driven detector can ever answer, and it is what lets an unnamed
+      // game be recognised. Browsers, players, launchers and desktop drawers are
+      // not candidates, so a fullscreen video never reaches this.
+      const bool wantFrames = gpid != 0 || !det.empty() || engaged_ || candidate;
       if (wantFrames) lastWantFrames = now;
       const bool keepFrames = wantFrames || std::chrono::duration<double>(now - lastWantFrames).count() < 15.0;
       if (keepFrames) {

@@ -5,16 +5,19 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <set>
 #include <vector>
 #include <string>
+#include <thread>
 #include <vector>
 #include "config.h"
 #include "core/engine.h"
 #include "core/sensors.h"
+#include "core/update.h"
 #include "core/doctor.h"
 #include "core/light.h"
 #include "core/vpn.h"
@@ -45,6 +48,7 @@ extern int g_gameScrollDemo;
 namespace {
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_SHOWUI = WM_APP + 2;
+constexpr UINT WM_UPDATE_QUIT = WM_APP + 4;
 constexpr UINT_PTR TIMER_TICK = 1;
 // The overlay has its own, faster timer: every number it shows is refreshed from
 // the service several times a second, so a redraw at the same pace is what makes
@@ -213,6 +217,29 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   if (f) f << j.dump(2);
 }
 
+// Self-update, checked once per start. The user's model is "close FlowLock, open
+// it, the change is there", so a newer build is fetched and applied silently and
+// the app comes back by itself. It never runs under a game: the installer stops
+// the service and the driver, which is the last thing a match needs.
+void UpdateCheckThread() {
+  const updater::Info info = updater::Check(FLOWLOCK_VERSION);
+  if (!info.ok || !info.newer) return;
+  for (int i = 0; i < 240; i++) {
+    if (!g_back) return;
+    if (g_back->engaged() || !g_back->detectedGame().empty()) {
+      std::this_thread::sleep_for(std::chrono::seconds(5));
+      continue;
+    }
+    break;
+  }
+  const updater::Result r = updater::Fetch(info);
+  if (!r.ok) return;
+  wchar_t self[MAX_PATH] = L"";
+  if (!GetModuleFileNameW(nullptr, self, MAX_PATH)) return;
+  std::string err;
+  if (updater::Run(r.path, self, err)) PostMessageW(g_tray, WM_UPDATE_QUIT, 0, 0);
+}
+
 void ToggleGameMode() {
   if (!g_back) return;
   int lang;
@@ -298,6 +325,12 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_back) ShowQuotaEvents();
         if (g_cfg.dirty && g_back) g_back->saveConfig(g_cfg);
       }
+      return 0;
+    case WM_UPDATE_QUIT:
+      // A verified update is on its way in: save what the user changed and get
+      // out of the way so the installer can replace this executable.
+      if (g_back) g_back->saveConfig(g_cfg);
+      PostQuitMessage(0);
       return 0;
     case WM_ENDSESSION:
       if (w && g_back) g_back->saveConfig(g_cfg);
@@ -1197,6 +1230,26 @@ Phase RunPhase(FramePresenter& p, int frames, bool paced, Config* cfg, Backend* 
 
 }  // namespace
 
+// The self-update path, end to end against whatever feed FLOWLOCK_UPDATE_BASE
+// points at: read it, download, check size, hash and signature, and prove a
+// tampered hash is refused. It never runs the installer, so it is safe on CI.
+int RunUpdateTest() {
+  const updater::Info info = updater::Check("0.0.1");
+  printf("UPDATETEST check ok=%d newer=%d version=%s size=%lld siglen=%zu err=%s\n", info.ok ? 1 : 0,
+         info.newer ? 1 : 0, info.version.c_str(), info.size, info.sig.size(), info.error.c_str());
+  if (!info.ok || !info.newer) return 1;
+  const updater::Result r = updater::Fetch(info);
+  printf("UPDATETEST fetch ok=%d path=%ls err=%s\n", r.ok ? 1 : 0, r.path.c_str(), r.error.c_str());
+  if (!r.ok) return 1;
+  std::string err;
+  const bool good = updater::VerifyFile(r.path, info.sha256, info.sig, err);
+  printf("UPDATETEST verify=%d err=%s\n", good ? 1 : 0, err.c_str());
+  std::string err2;
+  const bool tampered = updater::VerifyFile(r.path, std::string(64, '0'), info.sig, err2);
+  printf("UPDATETEST tamper_accepted=%d err=%s\n", tampered ? 1 : 0, err2.c_str());
+  return (good && !tampered) ? 0 : 1;
+}
+
 int RunFpsProbe() {
   FramePresenter p;
   std::string why;
@@ -1307,6 +1360,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     size_t dp = c0.find(L"--doctor-run=");
     if (dp != std::wstring::npos) return RunDoctorHeadless(_wtoi(c0.c_str() + dp + 13));
     if (c0.find(L"--fpsprobe") != std::wstring::npos) return RunFpsProbe();
+    if (c0.find(L"--update-selftest") != std::wstring::npos) return RunUpdateTest();
     if (c0.find(L"--osdcost") != std::wstring::npos) return RunOsdCost();
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
     if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
@@ -1428,6 +1482,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   RegisterHotKey(g_tray, HOTKEY_GAME, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'G');
   SetTimer(g_tray, TIMER_TICK, 1000, nullptr);
   SetTimer(g_tray, TIMER_OSD, 500, nullptr);
+  std::thread(UpdateCheckThread).detach();
 
   if (!startInTray || !g_state.engineOk) ShowUi();
   else EmptyWorkingSet(GetCurrentProcess());

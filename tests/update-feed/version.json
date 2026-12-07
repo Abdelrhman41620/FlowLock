@@ -1,0 +1,10 @@
+{
+ "exe_name": "FlowLock-9.9.9-setup.exe",
+ "file": "fixture.bin",
+ "size": 4096,
+ "version": "9.9.9",
+ "published": true,
+ "size_text": "4 KB",
+ "sha256": "b7334dd1ec16d37dea26d574d23f09da6a898c9786b79d13fcf67a8133f76d2a",
+ "sig": "5c8e21dbb098b336e4470aada7cb939de06c83d34d8b8fb0916db16faf1d376ee8e8a79b6360f66b6e2ab8b4b712cb8ccb2e5ec3776d2a1328e97e46e58bf9b1"
+}

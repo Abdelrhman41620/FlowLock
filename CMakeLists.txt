@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(FlowLock VERSION 1.5.1 LANGUAGES CXX RC)
+project(FlowLock VERSION 1.5.2 LANGUAGES CXX RC)
 
 # Short commit hash, shown on the About screen so bug reports name the build.
 # Passed as a generated header: command-line quoting of string defines is
@@ -40,7 +40,7 @@ target_compile_definitions(imgui PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 
 add_executable(FlowLock WIN32
   ${CMAKE_SOURCE_DIR}/app.rc
-  src/main.cpp src/service.cpp src/backend.cpp src/config.cpp src/core/engine.cpp src/core/doctor.cpp src/core/light.cpp src/core/pingguard.cpp src/core/priority.cpp src/core/quota.cpp src/core/connlimit.cpp src/core/stats.cpp src/core/ipc.cpp src/core/linebw.cpp src/core/vpn.cpp src/core/relays.cpp src/core/vpngate.cpp src/core/netguard.cpp src/core/tunnel.cpp src/core/sensors.cpp src/ui/flags.cpp src/ui/arabic.cpp
+  src/main.cpp src/service.cpp src/backend.cpp src/config.cpp src/core/engine.cpp src/core/doctor.cpp src/core/light.cpp src/core/pingguard.cpp src/core/priority.cpp src/core/quota.cpp src/core/connlimit.cpp src/core/stats.cpp src/core/ipc.cpp src/core/linebw.cpp src/core/vpn.cpp src/core/relays.cpp src/core/vpngate.cpp src/core/netguard.cpp src/core/tunnel.cpp src/core/sensors.cpp src/core/update.cpp src/ui/flags.cpp src/ui/arabic.cpp
   src/ui/i18n.cpp src/ui/theme.cpp src/ui/app_ui.cpp src/ui/osd.cpp src/ui/overlay.cpp src/ui/voicefix.cpp)
 
 target_include_directories(FlowLock PRIVATE src ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}/third_party ${WD_DIR}/include)

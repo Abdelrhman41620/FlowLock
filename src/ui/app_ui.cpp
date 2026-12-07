@@ -550,26 +550,30 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
   }
   SetSize(compact ? (12.f / 15.f) : 1.0f);
   ImVec2 ts = ImGui::CalcTextSize(label);
-  // The dot belongs to its name: 8px after the label, measured from the other
-  // side in Arabic, never floating at the far edge of a 180px rail.
-  const float pad = 14 * scale, dotR = 3.0f * scale, gapDot = 8 * scale;
-  const float room = w - 2 * pad - 2 * dotR - gapDot;
+  // The green is no longer a marker parked beside the name: it sits behind the
+  // name as a soft accent, so the row reads as one thing and the label carries
+  // the colour instead of sitting next to it. Measured from the reading edge, so
+  // Arabic mirrors rather than translates.
+  const float pad = 14 * scale, pillPad = 8 * scale;
+  const float room = w - 2 * pad - 2 * pillPad;
   if (ts.x > room && room > 1) {
     SetSize((compact ? (12.f / 15.f) : 1.0f) * room / ts.x);
     ts = ImGui::CalcTextSize(label);
   }
-  const ImVec4 txtc = sel ? t.text : t.dim;
-  if (rtl) {
-    const float tx = p.x + w - pad - ts.x;
-    dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(txtc), label);
-    dl->AddCircleFilled(ImVec2(tx - gapDot - dotR, p.y + h * 0.5f), dotR,
-                        ImGui::ColorConvertFloat4ToU32(Mix(t.good, t.card, sel ? 0.15f : 0.55f)));
-  } else {
-    const float tx = p.x + pad;
-    dl->AddText(ImVec2(tx, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(txtc), label);
-    dl->AddCircleFilled(ImVec2(tx + ts.x + gapDot + dotR, p.y + h * 0.5f), dotR,
-                        ImGui::ColorConvertFloat4ToU32(Mix(t.good, t.card, sel ? 0.15f : 0.55f)));
+  const float labelX = rtl ? (p.x + w - pad - ts.x) : (p.x + pad);
+  const float pillH = ts.y + 6 * scale;
+  {
+    // Low alpha over the row's own fill, so it works on every palette and never
+    // turns the label into a button: selected rows lean a little greener, and
+    // the pill behind the row is still what says "this is the page you are on".
+    ImVec4 acc = t.good;
+    acc.w = sel ? 0.22f : 0.13f;
+    dl->AddRectFilled(ImVec2(labelX - pillPad, p.y + (h - pillH) * 0.5f),
+                      ImVec2(labelX + ts.x + pillPad, p.y + (h + pillH) * 0.5f),
+                      ImGui::ColorConvertFloat4ToU32(acc), 6 * scale);
   }
+  const ImVec4 txtc = sel ? t.text : t.dim;
+  dl->AddText(ImVec2(labelX, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(txtc), label);
   SetSize(1.0f);
   return hit;
 }

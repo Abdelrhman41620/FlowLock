@@ -1,0 +1,407 @@
+#include "core/update.h"
+#include <windows.h>
+#include <shlobj.h>
+#include <bcrypt.h>
+#include <winhttp.h>
+#include <nlohmann/json.hpp>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "bcrypt.lib")
+
+using nlohmann::json;
+
+namespace updater {
+namespace {
+
+// The release key's public half, P-256, X and Y. The private half never leaves
+// the release machine: an update that is not signed with it is refused, so a
+// compromised web host or GitHub account cannot push code to an install.
+const char* kPubX =
+    "3caf4d0794721bbfcf86e049ceab43741ff1d9a0dfc0c139c318ea702b9b0248";
+const char* kPubY =
+    "c1dc642c1b7a8fb075f9b90257a2eb8aa6bfe31611e17fa5afbe5ac33bb01ca8";
+
+const wchar_t* kDefaultBase = L"https://vyron-gg.web.app/flowlock/";
+
+std::string Narrow(const std::wstring& w) {
+  if (w.empty()) return std::string();
+  int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+  std::string s((size_t)(n > 0 ? n : 0), '\0');
+  if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
+  return s;
+}
+
+std::wstring Widen(const std::string& s) {
+  if (s.empty()) return std::wstring();
+  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+  std::wstring w((size_t)(n > 0 ? n : 0), L'\0');
+  if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
+  return w;
+}
+
+std::string Lower(std::string s) {
+  for (auto& c : s) c = (char)tolower((unsigned char)c);
+  return s;
+}
+
+std::string Hex(const BYTE* p, size_t n) {
+  static const char* d = "0123456789abcdef";
+  std::string s;
+  s.reserve(n * 2);
+  for (size_t i = 0; i < n; i++) {
+    s.push_back(d[p[i] >> 4]);
+    s.push_back(d[p[i] & 0xf]);
+  }
+  return s;
+}
+
+bool FromHex(const std::string& hex, std::vector<BYTE>& out) {
+  if (hex.size() % 2) return false;
+  out.clear();
+  out.reserve(hex.size() / 2);
+  auto nib = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  for (size_t i = 0; i < hex.size(); i += 2) {
+    const int a = nib(hex[i]), b = nib(hex[i + 1]);
+    if (a < 0 || b < 0) return false;
+    out.push_back((BYTE)((a << 4) | b));
+  }
+  return true;
+}
+
+// One GET, following redirects. http:// is only for the local test feed; the
+// real feed is https.
+bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outFile, long long* got,
+             std::string& err) {
+  const size_t scheme = url.find(L"://");
+  if (scheme == std::wstring::npos) {
+    err = "bad url";
+    return false;
+  }
+  const bool secure = Lower(Narrow(url.substr(0, scheme))) == "https";
+  const size_t slash = url.find(L'/', scheme + 3);
+  const std::wstring host = url.substr(scheme + 3, slash == std::wstring::npos ? std::wstring::npos : slash - scheme - 3);
+  const std::wstring path = slash == std::wstring::npos ? L"/" : url.substr(slash);
+  if (host.empty()) {
+    err = "bad url";
+    return false;
+  }
+  bool ok = false;
+  HINTERNET s = WinHttpOpen(L"FlowLock-update", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                            WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!s) {
+    err = "network stack failed to start";
+    return false;
+  }
+  HINTERNET conn = WinHttpConnect(s, host.c_str(), secure ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0);
+  HINTERNET req =
+      conn ? WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                secure ? WINHTTP_FLAG_SECURE : 0)
+           : nullptr;
+  if (req) {
+    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
+    DWORD to = 20000;
+    WinHttpSetOption(req, WINHTTP_OPTION_SEND_TIMEOUT, &to, sizeof(to));
+    WinHttpSetOption(req, WINHTTP_OPTION_RECEIVE_TIMEOUT, &to, sizeof(to));
+    if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(req, nullptr)) {
+      DWORD status = 0, sz = sizeof(status);
+      WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                          &status, &sz, WINHTTP_NO_HEADER_INDEX);
+      if (status == 200) {
+        ok = true;
+        HANDLE f = INVALID_HANDLE_VALUE;
+        if (!outFile.empty()) {
+          f = CreateFileW(outFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+          if (f == INVALID_HANDLE_VALUE) {
+            err = "cannot write the download";
+            ok = false;
+          }
+        }
+        while (ok) {
+          DWORD avail = 0;
+          if (!WinHttpQueryDataAvailable(req, &avail)) {
+            err = "connection dropped mid-download";
+            ok = false;
+            break;
+          }
+          if (avail == 0) break;
+          std::vector<BYTE> buf(avail);
+          DWORD rd = 0;
+          if (!WinHttpReadData(req, buf.data(), avail, &rd)) {
+            err = "connection dropped mid-download";
+            ok = false;
+            break;
+          }
+          if (rd == 0) continue;
+          if (f != INVALID_HANDLE_VALUE) {
+            DWORD wr = 0;
+            if (!WriteFile(f, buf.data(), rd, &wr, nullptr) || wr != rd) {
+              err = "cannot write the download";
+              ok = false;
+              break;
+            }
+          } else if (mem) {
+            mem->append((const char*)buf.data(), rd);
+          }
+          if (got) *got += rd;
+        }
+        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+      } else {
+        err = "server answered HTTP " + std::to_string(status);
+      }
+    } else {
+      err = "no connection";
+    }
+  } else {
+    err = "no connection";
+  }
+  if (req) WinHttpCloseHandle(req);
+  if (conn) WinHttpCloseHandle(conn);
+  WinHttpCloseHandle(s);
+  return ok;
+}
+
+bool Sha256File(const std::wstring& path, std::string& hexOut, std::string& err) {
+  BCRYPT_ALG_HANDLE alg = nullptr;
+  BCRYPT_HASH_HANDLE h = nullptr;
+  bool ok = false;
+  if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0) {
+    DWORD hlen = 0, cb = 0;
+    if (BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, (PUCHAR)&hlen, sizeof(hlen), &cb, 0) == 0 &&
+        BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0) == 0) {
+      HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+      if (f != INVALID_HANDLE_VALUE) {
+        std::vector<BYTE> buf(64 * 1024);
+        DWORD rd = 0;
+        ok = true;
+        while (ReadFile(f, buf.data(), (DWORD)buf.size(), &rd, nullptr) && rd > 0) {
+          if (BCryptHashData(h, buf.data(), rd, 0) != 0) {
+            ok = false;
+            break;
+          }
+        }
+        CloseHandle(f);
+      } else {
+        err = "cannot read the download";
+      }
+      if (ok) {
+        std::vector<BYTE> hash(hlen);
+        if (BCryptFinishHash(h, hash.data(), hlen, 0) == 0) {
+          hexOut = Hex(hash.data(), hash.size());
+        } else {
+          ok = false;
+          err = "hashing failed";
+        }
+      }
+    } else {
+      err = "hashing unavailable";
+    }
+  } else {
+    err = "hashing unavailable";
+  }
+  if (h) BCryptDestroyHash(h);
+  if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+  return ok;
+}
+
+// ECDSA P-256 over the SHA-256 of the file, signature as raw r||s.
+bool EcdsaOk(const std::string& sha256Hex, const std::string& sigHex, std::string& err) {
+  std::vector<BYTE> digest, sig, x, y;
+  if (!FromHex(sha256Hex, digest) || digest.size() != 32) {
+    err = "bad hash";
+    return false;
+  }
+  if (!FromHex(sigHex, sig) || sig.size() != 64) {
+    err = "bad signature length";
+    return false;
+  }
+  if (!FromHex(kPubX, x) || !FromHex(kPubY, y) || x.size() != 32 || y.size() != 32) {
+    err = "bad public key";
+    return false;
+  }
+  BCRYPT_ALG_HANDLE alg = nullptr;
+  BCRYPT_KEY_HANDLE key = nullptr;
+  bool ok = false;
+  if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) == 0) {
+    BCRYPT_ECCKEY_BLOB hdr{};
+    hdr.dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
+    hdr.cbKey = 32;
+    std::vector<BYTE> blob(sizeof(hdr) + 64);
+    memcpy(blob.data(), &hdr, sizeof(hdr));
+    memcpy(blob.data() + sizeof(hdr), x.data(), 32);
+    memcpy(blob.data() + sizeof(hdr) + 32, y.data(), 32);
+    if (BCryptImportKeyPair(alg, nullptr, BCRYPT_ECCPUBLIC_BLOB, &key, blob.data(), (ULONG)blob.size(), 0) == 0) {
+      const NTSTATUS st = BCryptVerifySignature(key, nullptr, digest.data(), (ULONG)digest.size(), sig.data(),
+                                                (ULONG)sig.size(), 0);
+      ok = st == 0;
+      if (!ok) err = "signature does not match (0x" + Hex((const BYTE*)&st, sizeof(st)) + ")";
+    } else {
+      err = "cannot import the release key";
+    }
+  } else {
+    err = "signature checking unavailable";
+  }
+  if (key) BCryptDestroyKey(key);
+  if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+  return ok;
+}
+
+std::wstring UpdateDir() {
+  std::wstring dir;
+  PWSTR p = nullptr;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &p))) {
+    dir = std::wstring(p) + L"\\FlowLock\\update";
+    CoTaskMemFree(p);
+  } else {
+    dir = L"C:\\ProgramData\\FlowLock\\update";
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(dir), ec);
+  return dir;
+}
+
+}  // namespace
+
+std::wstring BaseUrl() {
+  wchar_t buf[512];
+  const DWORD n = GetEnvironmentVariableW(L"FLOWLOCK_UPDATE_BASE", buf, 512);
+  if (n > 0 && n < 512) {
+    std::wstring s(buf, n);
+    if (!s.empty() && s.back() != L'/') s += L'/';
+    return s;
+  }
+  return kDefaultBase;
+}
+
+bool Newer(const std::string& a, const std::string& b) {
+  auto part = [](const std::string& s, size_t& i) {
+    long long v = 0;
+    while (i < s.size() && isdigit((unsigned char)s[i])) v = v * 10 + (s[i++] - '0');
+    while (i < s.size() && s[i] != '.') i++;
+    if (i < s.size()) i++;
+    return v;
+  };
+  size_t ia = 0, ib = 0;
+  for (int k = 0; k < 4; k++) {
+    const long long va = part(a, ia), vb = part(b, ib);
+    if (va != vb) return va > vb;
+  }
+  return false;
+}
+
+Info Check(const std::string& currentVersion) {
+  Info info;
+  std::string body, err;
+  if (!HttpGet(BaseUrl() + L"version.json", &body, std::wstring(), nullptr, err)) {
+    info.error = err;
+    return info;
+  }
+  json j = json::parse(body, nullptr, false);
+  if (j.is_discarded() || !j.is_object()) {
+    info.error = "feed is not JSON";
+    return info;
+  }
+  if (j.contains("published") && j["published"].is_boolean() && !j["published"].get<bool>()) {
+    info.error = "feed is not published";
+    return info;
+  }
+  info.version = j.value("version", std::string());
+  info.sha256 = Lower(j.value("sha256", std::string()));
+  info.sig = Lower(j.value("sig", std::string()));
+  info.size = j.value("size", (long long)0);
+  std::string file = j.value("file", std::string());
+  if (info.version.empty() || info.sha256.empty() || file.empty()) {
+    info.error = "feed is missing version, sha256 or file";
+    return info;
+  }
+  if (file.rfind("http", 0) == 0) {
+    info.url = file;
+  } else {
+    if (!file.empty() && file.front() == '/') file.erase(file.begin());
+    info.url = Narrow(BaseUrl()) + file;
+  }
+  info.ok = true;
+  info.newer = Newer(info.version, currentVersion);
+  return info;
+}
+
+bool VerifyFile(const std::wstring& path, const std::string& sha256Hex, const std::string& sigHex,
+                std::string& err) {
+  std::string have;
+  if (!Sha256File(path, have, err)) return false;
+  if (Lower(sha256Hex) != have) {
+    err = "hash mismatch";
+    return false;
+  }
+  if (sigHex.empty()) {
+    err = "the feed carries no signature";
+    return false;
+  }
+  return EcdsaOk(have, sigHex, err);
+}
+
+Result Fetch(const Info& info) {
+  Result r;
+  const std::wstring dir = UpdateDir();
+  const std::wstring finalPath = dir + L"\\FlowLock-" + Widen(info.version) + L"-setup.exe";
+  const std::wstring partPath = finalPath + L".part";
+  long long got = 0;
+  if (!HttpGet(Widen(info.url), nullptr, partPath, &got, r.error)) {
+    DeleteFileW(partPath.c_str());
+    return r;
+  }
+  if (info.size > 0 && got != info.size) {
+    r.error = "size mismatch (" + std::to_string(got) + " of " + std::to_string(info.size) + ")";
+    DeleteFileW(partPath.c_str());
+    return r;
+  }
+  if (!VerifyFile(partPath, info.sha256, info.sig, r.error)) {
+    DeleteFileW(partPath.c_str());
+    return r;
+  }
+  DeleteFileW(finalPath.c_str());
+  if (!MoveFileW(partPath.c_str(), finalPath.c_str())) {
+    r.error = "cannot keep the download";
+    DeleteFileW(partPath.c_str());
+    return r;
+  }
+  r.ok = true;
+  r.path = finalPath;
+  return r;
+}
+
+bool Run(const std::wstring& setupPath, const std::wstring& appPath, std::string& err) {
+  wchar_t comspec[MAX_PATH] = L"";
+  if (!GetEnvironmentVariableW(L"ComSpec", comspec, MAX_PATH)) wcscpy_s(comspec, L"C:\\Windows\\System32\\cmd.exe");
+  // cmd waits for the installer to finish and then starts FlowLock again. Both
+  // run with this process's elevated token, so no UAC prompt appears, and the
+  // installer can replace the executable because this process is about to exit.
+  std::wstring line = std::wstring(L"\"") + comspec + L"\" /c start \"\" /wait \"" + setupPath +
+                      L"\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS & start \"\" \"" + appPath +
+                      L"\"";
+  std::vector<wchar_t> buf(line.begin(), line.end());
+  buf.push_back(0);
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(comspec, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    err = "cannot start the installer (error " + std::to_string(GetLastError()) + ")";
+    return false;
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return true;
+}
+
+}  // namespace updater
