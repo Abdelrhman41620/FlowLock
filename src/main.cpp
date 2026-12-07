@@ -1283,6 +1283,49 @@ int RunFpsProbe() {
   return sn.fps >= 30.0 ? 0 : 1;
 }
 
+// The strip's gate, the way the recording showed it failing: up on a desktop
+// with no game, down over the game that was in front. This runs the decision
+// itself, and checks the foreground pid the real gate compares against.
+int RunOsdGate() {
+  struct Case {
+    const char* name;
+    const char* det;
+    bool inGame, inFront, forced, want;
+  } cases[] = {
+      {"desktop, nothing detected", "", true, false, false, false},
+      {"desktop, game running behind it", "VALORANT", true, false, false, false},
+      {"game in front", "VALORANT", true, true, false, true},
+      {"game in front, overlay switched off", "VALORANT", false, true, false, false},
+      {"forced up for testing", "", true, false, true, true},
+  };
+  int bad = 0;
+  for (const Case& c : cases) {
+    const bool got = OsdGateShow(c.det, c.inGame, c.inFront, c.forced);
+    printf("OSDGATE case=\"%s\" det=%d inGame=%d inFront=%d forced=%d show=%d want=%d %s\n", c.name,
+           c.det[0] ? 1 : 0, c.inGame ? 1 : 0, c.inFront ? 1 : 0, c.forced ? 1 : 0, got ? 1 : 0, c.want ? 1 : 0,
+           got == c.want ? "ok" : "WRONG");
+    if (got != c.want) bad++;
+  }
+  FramePresenter p;
+  std::string why;
+  if (p.open(why)) {
+    SetForegroundWindow(p.hwnd);
+    Sleep(150);
+    DWORD fpid = 0;
+    HWND fg = GetForegroundWindow();
+    if (fg) GetWindowThreadProcessId(fg, &fpid);
+    const bool same = fpid == GetCurrentProcessId();
+    printf("OSDGATE foreground pid=%lu self=%lu same=%d gate_for_that_window=%d\n", (unsigned long)fpid,
+           (unsigned long)GetCurrentProcessId(), same ? 1 : 0,
+           OsdGateShow("presenting-window", true, same, false) ? 1 : 0);
+    p.close();
+  } else {
+    printf("OSDGATE no window: %s\n", why.c_str());
+  }
+  printf("OSDGATE failures=%d\n", bad);
+  return bad == 0 ? 0 : 1;
+}
+
 int RunOsdCost() {
   FramePresenter p;
   std::string why;
@@ -1362,6 +1405,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--fpsprobe") != std::wstring::npos) return RunFpsProbe();
     if (c0.find(L"--update-selftest") != std::wstring::npos) return RunUpdateTest();
     if (c0.find(L"--osdcost") != std::wstring::npos) return RunOsdCost();
+    if (c0.find(L"--osdgate") != std::wstring::npos) return RunOsdGate();
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
     if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
     if (c0.find(L"--vpn-selftest") != std::wstring::npos) return SelfTestVpn();

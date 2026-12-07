@@ -108,6 +108,15 @@ jobs:
           Get-Content $out | ForEach-Object { Write-Host $_ }
           if ($p.ExitCode -ne 0) { throw "TEST the overlay cost run failed (exit $($p.ExitCode))" }
 
+      - name: Overlay gate (no strip on the desktop, strip over the window in front)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $out = "$env:TEMP\osdgate.txt"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--osdgate" -PassThru -Wait -RedirectStandardOutput $out
+          Get-Content $out | ForEach-Object { Write-Host $_ }
+          if ($p.ExitCode -ne 0) { throw "TEST the overlay showed where it should not (exit $($p.ExitCode))" }
+
       - name: Self-update test (feed, download, hash, signature)
         shell: pwsh
         timeout-minutes: 10

@@ -314,6 +314,11 @@ void EnsureWindow(HINSTANCE inst) {
 }
 }  // namespace
 
+bool OsdGateShow(const std::string& det, bool inGame, bool inFront, bool forced) {
+  if (forced) return true;
+  return !det.empty() && inGame && inFront;
+}
+
 void OsdShutdown() {
   if (g_osd) { DestroyWindow(g_osd); g_osd = nullptr; }
   g_timingStarted = false;
@@ -352,7 +357,7 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
     if (fg) GetWindowThreadProcessId(fg, &fpid);
     if (fpid == gpid) inFront = true;
   }
-  if ((det.empty() || !inGame || !inFront) && !forced) {
+  if (!OsdGateShow(det, inGame, inFront, forced)) {
     if (g_osd) ShowWindow(g_osd, SW_HIDE);
     // The engine owns the frame-event session and stops it when no game is on
     // screen, so there is nothing to stop from here.
