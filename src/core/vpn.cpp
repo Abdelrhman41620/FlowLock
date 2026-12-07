@@ -30,11 +30,14 @@ Stage g_stage = Stage::Idle;  // guarded by g_m
 std::string g_stageRelay;     // guarded by g_m
 netguard::Snapshot g_snap;
 
-// The whole attempt has to fit inside this. Two relays, one dial each, and the
-// SSTP fallback all live in it: a line that blocks the transport fails in a
-// minute and says so, instead of sitting on Connecting while Windows works
-// through its own timeouts.
-constexpr unsigned long long kAttemptMs = 75000;
+// The whole attempt has to fit inside this. Two relays, one dial each, live in
+// it: a line that blocks the transport fails inside a minute and says so,
+// instead of sitting on Connecting while Windows works through its own
+// timeouts. There is no second transport to make room for: SSTP against these
+// relays is refused by Windows either way, by address on the certificate and by
+// name because the published name does not resolve (both seen on the runner),
+// so an attempt here is one transport and a short wait, honestly ended.
+constexpr unsigned long long kAttemptMs = 60000;
 
 void SetState(State s, const std::string& errKey) {
   std::lock_guard<std::mutex> lk(g_m);
@@ -112,17 +115,6 @@ void ConnectWorker(std::string code) {
       up = true;
       usedHost = r.ip;
       break;
-    }
-  }
-  // L2TP did not get through anywhere in this country. The same relay over SSTP
-  // on TCP 443 is what a line that filters L2TP or IPsec still lets past, so it
-  // is tried before the attempt is called a failure.
-  if (!up && !g_cancel && GetTickCount64() < deadline) {
-    SetStage(Stage::SettingUp, tries[0].ip);
-    tunnelmask::Set(tries[0].ip);
-    if (tunnel::UpSstp(tries[0], errKey, deadline)) {
-      up = true;
-      usedHost = tries[0].ip;
     }
   }
   if (g_cancel) {
