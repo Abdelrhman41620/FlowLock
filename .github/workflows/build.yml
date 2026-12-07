@@ -180,6 +180,7 @@ jobs:
             throw "TEST the local feed listener never answered on 127.0.0.1:8731"
           }
           $env:FLOWLOCK_UPDATE_BASE = "http://127.0.0.1:8731/"
+          Write-Host "feed base for the app: $env:FLOWLOCK_UPDATE_BASE"
           $out = "$env:TEMP\updatetest.txt"
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--update-selftest" -PassThru -Wait -RedirectStandardOutput $out
           Get-Content $out | ForEach-Object { Write-Host $_ }

@@ -105,7 +105,7 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
                             loopback ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) {
-    err = "network stack failed to start";
+    err = "network stack failed to start (" + std::to_string(GetLastError()) + ")";
     return false;
   }
   HINTERNET conn = WinHttpConnect(s, host.c_str(), secure ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT, 0);
@@ -167,10 +167,10 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
         err = "server answered HTTP " + std::to_string(status);
       }
     } else {
-      err = "no connection";
+      err = "no connection (" + std::to_string(GetLastError()) + ") " + Narrow(url);
     }
   } else {
-    err = "no connection";
+    err = "no connection (" + std::to_string(GetLastError()) + ") " + Narrow(url);
   }
   if (req) WinHttpCloseHandle(req);
   if (conn) WinHttpCloseHandle(conn);
