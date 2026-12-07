@@ -1,0 +1,11 @@
+name: SSTP probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dial VPNGate SSTP by IP and by host name
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/sstp-probe.ps1
