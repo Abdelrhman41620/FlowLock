@@ -1,4 +1,5 @@
 #include "ui/osd.h"
+#include <winsock2.h>
 #include <windows.h>
 #include <algorithm>
 using std::min;
