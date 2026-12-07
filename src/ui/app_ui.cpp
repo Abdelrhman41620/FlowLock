@@ -1121,15 +1121,37 @@ void UiRuntime::draw() {
       ImGui::Dummy(ImVec2(0, 6 * scale_));
     }
     ImGui::Dummy(ImVec2(0, 10 * scale_));
-    if (ButtonStart(Tr("fr_setup", lang))) {
-      tab_ = 6;
-      firstRunClosed_ = true;
-      st_->firstRun = false;
-    }
-    ImGui::SameLine(0, 10 * scale_);
-    if (ImGui::Button(Tr("fr_later", lang))) {
-      firstRunClosed_ = true;
-      st_->firstRun = false;
+    if (gRtl) {
+      // Mirrored: the primary button sits on the reading start (the right
+      // edge) and the secondary to its left. SameLine only ever grows to the
+      // right, so both positions are measured instead of chained.
+      const float pw = BtnW(Tr("fr_setup", lang)), sw = BtnW(Tr("fr_later", lang));
+      const float maxX = ImGui::GetWindowContentRegionMax().x;
+      const float xP = maxX - pw, xS = xP - 10 * scale_ - sw;
+      ImGui::SetCursorPosX(xP);
+      if (ImGui::Button(Tr("fr_setup", lang))) {
+        tab_ = 6;
+        firstRunClosed_ = true;
+        st_->firstRun = false;
+      }
+      if (xS > ImGui::GetWindowContentRegionMin().x) {
+        ImGui::SameLine(xS);
+        if (ImGui::Button(Tr("fr_later", lang))) {
+          firstRunClosed_ = true;
+          st_->firstRun = false;
+        }
+      }
+    } else {
+      if (ButtonStart(Tr("fr_setup", lang))) {
+        tab_ = 6;
+        firstRunClosed_ = true;
+        st_->firstRun = false;
+      }
+      ImGui::SameLine(0, 10 * scale_);
+      if (ImGui::Button(Tr("fr_later", lang))) {
+        firstRunClosed_ = true;
+        st_->firstRun = false;
+      }
     }
     ImGui::End();
   }

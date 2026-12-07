@@ -1096,6 +1096,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.vpnList = num(L"--vpn-list=", 0);
     g_state.limitsDemo = num(L"--limits=", 0);
     g_state.bannerDemo = num(L"--banner-demo=", 0);
+    // The screenshot tour runs on a fresh profile, where every launch would
+    // otherwise open the first-run card over the tab it is trying to capture.
+    if (c.find(L"--no-firstrun") != std::wstring::npos) g_state.firstRun = false;
     if (c.find(L"--relay-demo") != std::wstring::npos) relays::UseDemoList();
     if (c.find(L"--vf-confirm") != std::wstring::npos) g_state.vfPreview = 2;
     if (c.find(L"--vf-downloading") != std::wstring::npos) g_state.vfPreview = 4;

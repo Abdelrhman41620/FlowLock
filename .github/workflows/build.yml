@@ -323,7 +323,10 @@ jobs:
             if ($t[0] -like "state-vpn*") { $extra = " --banner-demo=3" }
             if ($t[0] -like "state-panic*") { $extra = " --banner-demo=4" }
             if ($t[0] -like "state-firstrun*") { $extra = " --banner-demo=5" }
-            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3])$extra" -PassThru
+            # The tour's profile is always fresh, so every launch would open
+            # the first-run card over the tab being captured. The two
+            # state-firstrun shots force it back on with --banner-demo=5.
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3]) --no-firstrun$extra" -PassThru
             $wait = 5; if ($t[0] -like "*doctor*" -and $t[0] -notlike "*demo*") { $wait = 22 }
             # The apps screen is empty until the engine has sampled processes;
             # give the shell shots room so the table is never captured blank.
