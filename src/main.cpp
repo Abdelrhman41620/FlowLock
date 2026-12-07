@@ -1323,9 +1323,17 @@ int RunFpsProbe() {
   printf("FPSPROBE fps=%.1f source=%s presents=%lld cpu=%.3f\n", sn.fps, sn.fpsSource, sensors::PresentEvents(),
          cpu1 - cpu0);
   printf("%s", sensors::FrameTimingReport().c_str());
+  printf("FPSPROBE teardown 1 (debug off)\n");
+  fflush(nullptr);
   sensors::SetFrameTimingDebug(false);
+  printf("FPSPROBE teardown 2 (stop timing)\n");
+  fflush(nullptr);
   sensors::StopFrameTiming();
+  printf("FPSPROBE teardown 3 (close presenter)\n");
+  fflush(nullptr);
   p.close();
+  printf("FPSPROBE done\n");
+  fflush(nullptr);
   return sn.fps >= 30.0 ? 0 : 1;
 }
 

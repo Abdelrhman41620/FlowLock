@@ -198,7 +198,8 @@ const GUID* const kProviders[3] = {&kDxgKrnlProvider, &kDxgiProvider, &kD3d9Prov
 const wchar_t* const kProviderNames[3] = {L"Microsoft-Windows-DxgKrnl", L"Microsoft-Windows-DXGI",
                                           L"Microsoft-Windows-D3D9"};
 
-TRACEHANDLE g_session = 0, g_trace = 0;
+TRACEHANDLE g_session = 0;
+std::atomic<TRACEHANDLE> g_trace{0};
 std::thread g_consumer;
 std::atomic<bool> g_stop{false};
 EVENT_TRACE_PROPERTIES* g_props = nullptr;
@@ -255,7 +256,17 @@ bool IsPresentStop(PEVENT_RECORD ev, USHORT* /*resolved*/) {
   auto* info = (PTRACE_EVENT_INFO)buf.data();
   const std::wstring task = SafeName(buf, info->TaskNameOffset);
   const std::wstring opcode = SafeName(buf, info->OpcodeNameOffset);
-  if (task == L"Present" || task == L"IDXGISwapChain_Present") slot.present = (opcode != L"Start");
+  // One event per frame, chosen explicitly per provider. The runner's inventory
+  // showed DXGI reporting Present and IDXGISwapChain_Present with a Start and a
+  // Stop around each frame, and DxgKrnl reporting Present with an Info opcode;
+  // counting every one of those made the rate four times what it was.
+  if (prov == 1) {
+    slot.present = (task == L"Present" || task == L"IDXGISwapChain_Present") && opcode == L"Stop";
+  } else if (prov == 0) {
+    slot.present = task == L"Present" && opcode == L"Info";
+  } else {
+    slot.present = task == L"Present" && opcode == L"Stop";
+  }
   return slot.present;
 }
 
@@ -345,10 +356,12 @@ void ConsumerLoop() {
   lf.EventRecordCallback = OnEvent;
   TRACEHANDLE h = OpenTrace(&lf);
   if (h == INVALID_PROCESSTRACE_HANDLE) return;
-  g_trace = h;
+  g_trace.store(h);
   ProcessTrace(&h, 1, nullptr, nullptr);
-  CloseTrace(h);
-  g_trace = 0;
+  // Only close what this thread still owns: the stopping thread may have closed
+  // it already to make ProcessTrace return.
+  TRACEHANDLE expected = h;
+  if (g_trace.compare_exchange_strong(expected, 0)) CloseTrace(h);
 }
 
 }  // namespace
@@ -465,6 +478,14 @@ bool StartFrameTiming() {
 void StopFrameTiming() {
   if (!g_etwRunning.exchange(false)) return;
   g_stop.store(true);
+  // Closing the trace from this thread is what makes ProcessTrace return in the
+  // consumer; stopping the session first and joining afterwards left the two
+  // calls racing over the same handle, which is what took the probe down at
+  // shutdown with 0xC0000409.
+  {
+    TRACEHANDLE t = g_trace.exchange(0);
+    if (t) CloseTrace(t);
+  }
   if (g_session) {
     EVENT_TRACE_PROPERTIES* p = (EVENT_TRACE_PROPERTIES*)calloc(
         1, sizeof(EVENT_TRACE_PROPERTIES) + 64 * sizeof(wchar_t));
