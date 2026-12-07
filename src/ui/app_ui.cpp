@@ -1801,6 +1801,9 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // Counted before the table is opened: a table given an explicit height has
   // to know how many rows it is about to receive.
   int shownCount = 0;
+  // The longest name that will actually be drawn decides whether the name
+  // column has enough room, so it is measured here in the face the cells use.
+  float wNameNeed = 0.f;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     for (auto& r : rows_) {
@@ -1810,6 +1813,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           !r.throttled)
         continue;
       shownCount++;
+      wNameNeed = std::max(wNameNeed, ImGui::CalcTextSize(r.name.c_str()).x);
     }
   }
   ImGuiTableFlags fl = ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
@@ -1832,10 +1836,42 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   const float room = ImGui::GetContentRegionAvail().y - 1 * scale_ - headH;
   const float fits = std::floor(std::max(1.0f, room / rowH));
   const float tableH = std::min((float)shownCount, fits) * rowH + headH;
+  // The app name is the primary content of this tab. Every other column holds a
+  // short number or the toggle and nothing else, so each is measured and given
+  // only what it draws; the name takes everything left over. Before, the five
+  // fixed columns kept their widths on a narrow card and the name was cut to
+  // seven characters ("hosted-c..."), which is the one thing this tab is for.
+  // Measured before the table opens: ImGui wants the column count up front.
+  SetSize(12.f / 15.f);
+  float wRate = 0.f;
+  for (const char* s : {"000 B/s", "00.0 KB/s", "0.00 MB/s"})
+    wRate = std::max(wRate, ImGui::CalcTextSize(s).x);
+  const float capPadX = 5 * scale_;
+  const float wCap = ImGui::CalcTextSize("000").x + capPadX * 2 + 6 * scale_;
+  SetSize(1.0f);
+  // The toggle sizes itself off the frame height, so it is measured the same way.
+  const float wToggle = ImGui::GetFrameHeight() * 0.78f * 1.85f + 2 * scale_;
+  const float padX = 8 * scale_;  // CellPadding.x, pushed above
+  // A column's width includes its own cell padding.
+  const float colW[6] = {0.f, wRate + 2 * padX, wRate + 2 * padX,
+                         wCap + 2 * padX, wCap + 2 * padX, wToggle + 2 * padX};
+  const float innerW = ImGui::GetContentRegionAvail().x;
+  const float room6 = innerW - (colW[1] + colW[2] + colW[3] + colW[4] + colW[5]) - 2 * padX;
+  const float room5 = room6 + colW[4];
+  // The Up cap column is the one that gives way, and only when the six-column
+  // card would cut the longest visible name and dropping it actually buys room.
+  // At a wide window all six columns come back.
+  const bool upCap = !(room6 < wNameNeed && room5 > room6 + 24 * scale_);
+  const char* const keys[6] = {"app", "down", "up", "limit_down", "limit_up", "block"};
+  std::vector<int> cols = {0, 1, 2, 3};
+  if (upCap) cols.push_back(4);
+  cols.push_back(5);
+  const bool rtl = lang == 1;
+  if (rtl) std::reverse(cols.begin(), cols.end());
   // In Arabic the table's own scrollbar sits on the wrong edge, so it is hidden
   // and drawn on the reading side instead.
   if (gRtl) ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 0.0f);
-  if (!ImGui::BeginTable("apps", 6, fl, ImVec2(ImGui::GetContentRegionAvail().x, tableH))) {
+  if (!ImGui::BeginTable("apps", (int)cols.size(), fl, ImVec2(ImGui::GetContentRegionAvail().x, tableH))) {
     if (gRtl) ImGui::PopStyleVar();
     ImGui::PopStyleColor(6);
     ImGui::PopStyleVar();
@@ -1846,42 +1882,23 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   // Column order follows the reading direction: in Arabic the app name sits on
   // the right and the status on the left, so the table is mirrored, not just
   // its labels.
-  struct ColDef { const char* key; ImGuiTableColumnFlags flags; float w; };
   // Six columns, not seven: the mock puts an app's state in a tag beside its
   // name, so a whole status column was eating width the name and the two
   // limits need on a narrow card. Every control is still here.
-  // The five numeric/control columns are fixed so they stay a tight, scannable
-  // cluster at the reading end of the row; the app name takes everything left
-  // over, which is what keeps a 715px-wide card from spreading six columns
-  // across it.
-  // The five fixed columns give way before the app name does. On a narrow card
-  // their full widths left the name column 48px, so every row read "...": the
-  // numbers are still scannable at 70% width, a truncated app name is useless.
-  const float innerW = ImGui::GetContentRegionAvail().x;
-  const float fixedSum = 366 * scale_;
-  const float k = std::clamp((innerW - 150 * scale_) / fixedSum, 0.55f, 1.0f);
-  const ColDef defs[6] = {{"app", ImGuiTableColumnFlags_WidthStretch, 2.4f},
-                          {"down", ImGuiTableColumnFlags_WidthFixed, 82 * scale_ * k},
-                          {"up", ImGuiTableColumnFlags_WidthFixed, 82 * scale_ * k},
-                          {"limit_down", ImGuiTableColumnFlags_WidthFixed, 76 * scale_ * k},
-                          {"limit_up", ImGuiTableColumnFlags_WidthFixed, 76 * scale_ * k},
-                          {"block", ImGuiTableColumnFlags_WidthFixed, 50 * scale_ * k}};
-  const bool rtl = lang == 1;
-  auto colAt = [&](int i) { return rtl ? (5 - i) : i; };
-  for (int i = 0; i < 6; i++) {
-    const ColDef& d = defs[colAt(i)];
-    ImGui::TableSetupColumn(Tr(d.key, lang), d.flags, d.w);
-  }
+  for (int c : cols)
+    ImGui::TableSetupColumn(Tr(keys[c], lang),
+                            c == 0 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed,
+                            c == 0 ? 1.0f : colW[c]);
   // Headers drawn by hand: ImGui::TableHeadersRow() always left-aligns them, so
   // in one language or the other the numeric headers sat on the opposite side
   // of their own values.
   SetSize(12.f / 15.f);
   ImGui::PushStyleColor(ImGuiCol_Text, meta);
   ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-  for (int i = 0; i < 6; i++) {
+  for (int c : cols) {
     ImGui::TableNextColumn();
-    const char* hk = Tr(defs[colAt(i)].key, lang);
-    if (colAt(i) == 0) {
+    const char* hk = Tr(keys[c], lang);
+    if (c == 0) {
       TxtCell(hk);
     } else {
       const float hw = ImGui::CalcTextSize(hk).x;
@@ -1909,26 +1926,15 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     ImGui::PushID(r.name.c_str());
     ImGui::TableNextRow(ImGuiTableRowFlags_None, rowH);
     bool changed = false;
-    for (int i = 0; i < 6; i++) {
+    for (int c : cols) {
       ImGui::TableNextColumn();
-      switch (colAt(i)) {
+      switch (c) {
         case 0: {
           ImGui::AlignTextToFramePadding();
           SetSize(1.0f);
-          // A long executable name is shortened with an ellipsis inside its
-          // cell rather than running under the numbers beside it.
-          const float cellW = ImGui::GetContentRegionAvail().x;
-          std::string shown = r.name;
-          if (ImGui::CalcTextSize(shown.c_str()).x > cellW) {
-            while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > cellW)
-              shown.pop_back();
-            shown += "...";
-          }
-          ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : Mix(t.text, t.dim, 0.15f));
-          TxtCell(shown.c_str());
-          ImGui::PopStyleColor();
           // One tag at most, in the mock's sand: what the row is doing, where
-          // the mock puts it.
+          // the mock puts it. It is measured before the name so the name is
+          // shortened for it instead of drawing underneath it.
           const char* tag = nullptr;
           ImVec4 tagCol = t.accent2;
           if (essential) {
@@ -1946,6 +1952,24 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
             tag = Tr("st_allowed", lang);
             tagCol = t.good;
           }
+          float tagW = 0.f;
+          if (tag) {
+            SetSize(11.f / 15.f);
+            tagW = ImGui::CalcTextSize(tag).x + 16 * scale_ + 8 * scale_;
+            SetSize(1.0f);
+          }
+          // A long executable name is shortened with an ellipsis inside its
+          // cell rather than running under the numbers beside it.
+          const float cellW = std::max(24 * scale_, ImGui::GetContentRegionAvail().x - tagW);
+          std::string shown = r.name;
+          if (ImGui::CalcTextSize(shown.c_str()).x > cellW) {
+            while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > cellW)
+              shown.pop_back();
+            shown += "...";
+          }
+          ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : Mix(t.text, t.dim, 0.15f));
+          TxtCell(shown.c_str());
+          ImGui::PopStyleColor();
           if (tag) {
             ImGui::SameLine(0, 8 * scale_);
             SetSize(11.f / 15.f);
@@ -1971,17 +1995,26 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           // Essential rows are read-only even in Show all: blocking one of
           // these breaks Windows networking or the antivirus.
           if (!essential) {
+            // The field only ever holds a small number, so its inner padding is
+            // narrowed to match the column it was given; the row height is the
+            // style's own, so the rows keep their rhythm.
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                ImVec2(capPadX, ImGui::GetStyle().FramePadding.y));
             ImGui::SetNextItemWidth(-FLT_MIN);
             // An edit typed and then clicked away from never fires the
             // return value, and the row re-reads the saved rule next frame, so
             // the number was silently dropped. Deactivation counts as an edit.
             if (ImGui::InputInt("##d", &rule.downKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+            ImGui::PopStyleVar();
           }
           break;
         case 4:
           if (!essential) {
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                ImVec2(capPadX, ImGui::GetStyle().FramePadding.y));
             ImGui::SetNextItemWidth(-FLT_MIN);
             if (ImGui::InputInt("##u", &rule.upKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+            ImGui::PopStyleVar();
           }
           break;
         case 5:
