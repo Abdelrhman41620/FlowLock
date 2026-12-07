@@ -131,10 +131,14 @@ jobs:
           if (-not $env:FLOWLOCK_E2E_FEED) { Write-Host "UPDATEE2E skipped: this run was not given a feed"; exit 0 }
           $env:FLOWLOCK_UPDATE_BASE = $env:FLOWLOCK_E2E_FEED
           $out = "$env:TEMP\updatee2e.txt"
+          if (Test-Path $out) { Remove-Item $out -Force }
           $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6C2A9E44-5B71-4E3B-9A2C-1D7B3E5F8A10}_is1"
-          # No -Wait: it also waits for the app the installer starts, and that app stays
-          # open, so -Wait hung the step until its timeout. The probe's own exit is the signal.
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--update-e2e" -PassThru -RedirectStandardOutput $out
+          # cmd does the redirect. Start-Process -RedirectStandardOutput gave an empty file
+          # for this build, so the probe's own lines were lost.
+          # No -Wait either: it also waits for the app the installer starts, and that app
+          # stays open, so -Wait hung the step until its timeout.
+          $p = Start-Process -FilePath cmd.exe -WindowStyle Hidden -PassThru `
+            -ArgumentList '/c', "dist\FlowLock\FlowLock.exe --update-e2e > `"$out`" 2>&1"
           $tick = 0
           $deadline = (Get-Date).AddMinutes(9)
           while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
@@ -148,7 +152,8 @@ jobs:
           }
           $finished = $p.HasExited
           $code = if ($finished) { $p.ExitCode } else { -1 }
-          if (Test-Path $out) { Get-Content $out | ForEach-Object { Write-Host $_ } }
+          if (Test-Path $out) { Get-Content $out | ForEach-Object { Write-Host $_ } } else { Write-Host "UPDATEE2E no output file at $out" }
+          Write-Host "UPDATEE2E exit=$code finished=$finished"
           Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $finished) { throw "TEST the update probe did not finish within 9 minutes" }
           if ($code -ne 0) { throw "TEST the in-place update did not land (exit $code)" }
