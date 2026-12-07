@@ -71,6 +71,12 @@ class Backend {
   void disengage();
   bool pingGuardActive() const;
   double pingMs() const;
+  // The match server the game is on: its address, the wire to it, and what the
+  // strip should say. "match" answered, "gateway" only the hop before it did,
+  // "silent" nothing did, "none" no flow looks like a match.
+  double matchRtt() const;
+  std::string matchState() const;
+  std::string matchIp() const;
   double pingBaseline() const;
   int pingState() const;
   double pingLossPct() const;
@@ -109,6 +115,9 @@ class Backend {
     std::string engagedGame, detectedGame, lightError, lightWant;
     uint32_t gamePid = 0;
     double pingMs = 0, pingBase = 0, pingLoss = 0, pingJitter = 0;
+    double matchRtt = -1;
+    int matchPps = 0;
+    std::string matchState = "none", matchIp;
     int pingState = 0;
     std::vector<float> pingHist;
     int blocked = 0, throttled = 0, lightBlocked = 0, lightThrottled = 0;

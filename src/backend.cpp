@@ -6,6 +6,7 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include "core/ipc.h"
+#include "core/matchping.h"
 #include "service.h"
 #include "util.h"
 
@@ -152,6 +153,10 @@ void Backend::applyStatus(const std::string& text) {
   r.lightError = j.value("lightError", std::string());
   r.lightWant = j.value("lightWant", std::string());
   r.pingMs = j.value("pingMs", 0.0);
+  r.matchRtt = j.value("matchRtt", -1.0);
+  r.matchPps = j.value("matchPps", 0);
+  r.matchState = j.value("matchState", std::string("none"));
+  r.matchIp = j.value("matchIp", std::string());
   r.pingBase = j.value("pingNormalMs", 0.0);
   r.pingLoss = j.value("pingLossPct", 0.0);
   r.pingJitter = j.value("pingJitterMs", 0.0);
@@ -366,6 +371,27 @@ bool Backend::pingGuardActive() const {
   std::lock_guard<std::mutex> lk(mu_);
   return r_.pingGuard;
 }
+double Backend::matchRtt() const {
+  if (eng_) return matchping::Rtt();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.matchRtt;
+}
+std::string Backend::matchState() const {
+  if (eng_) return matchping::State();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.matchState;
+}
+std::string Backend::matchIp() const {
+  if (eng_) {
+    const uint32_t ip = matchping::Endpoint();
+    char b[32];
+    snprintf(b, sizeof b, "%u.%u.%u.%u", (ip >> 24) & 255, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+    return ip ? std::string(b) : std::string();
+  }
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.matchIp;
+}
+
 double Backend::pingMs() const {
   if (eng_) return eng_->pingMs();
   std::lock_guard<std::mutex> lk(mu_);

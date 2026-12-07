@@ -28,6 +28,8 @@ int g_theme = 0;
 double g_netDown = 0;
 int g_osdTheme = 0;
 std::wstring g_pingText = L"--";
+std::string g_matchState = "none";
+double g_matchRtt = -1;
 double g_pingMs = -1;
 bool g_timingStarted = false;
 std::string g_game;
@@ -180,9 +182,26 @@ std::vector<Reading> Readings(int mask) {
   if (mask & 4) r.push_back({L"RAM", g_snap.ramUsedMb >= 0 ? Num(g_snap.ramUsedMb / 1024.0, L"", 1) : L"--", L"GB", Pal(2)});
   if (mask & 8) {
     Color c = Pal(3);
-    if (g_pingMs > 100) c = Color(255, 0xF4, 0x3F, 0x5E);
-    else if (g_pingMs > 65) c = Color(255, 0xF5, 0x9E, 0x0B);
-    r.push_back({L"PING", g_pingMs > 0 ? Num(g_pingMs, L"") : L"--", L"ms", c});
+    auto shade = [&](double ms) {
+      if (ms > 100) c = Color(255, 0xF4, 0x3F, 0x5E);
+      else if (ms > 65) c = Color(255, 0xF5, 0x9E, 0x0B);
+    };
+    // Two different numbers, never one wearing the other's name. The scoreboard's
+    // figure is measured inside the game and cannot be read from outside; what is
+    // measured here is the wire to the server the game is playing on, and it says
+    // so. When that server stays silent the strip shows the dash and puts the
+    // line figure beside it, rather than a number that would be taken for it.
+    const bool inMatch = g_matchState != "none" && g_matchState != "";
+    if (inMatch && g_matchState == "match" && g_matchRtt > 0) {
+      shade(g_matchRtt);
+      r.push_back({L"MATCH", Num(g_matchRtt, L""), L"ms", c});
+    } else if (inMatch) {
+      r.push_back({L"MATCH", L"--", L"", c});
+      if (g_pingMs > 0) r.push_back({L"LINE", Num(g_pingMs, L""), L"ms", Pal(3)});
+    } else {
+      shade(g_pingMs);
+      r.push_back({L"LINE", g_pingMs > 0 ? Num(g_pingMs, L"") : L"--", L"ms", c});
+    }
   }
   if (mask & 16) {
     if (g_netDown < 0) {
@@ -423,6 +442,8 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   g_snap.cpuTempC = eng.osdCpuTempC();
   g_theme = theme;
   {
+    g_matchState = eng.matchState();
+    g_matchRtt = eng.matchRtt();
     const double ping = eng.pingMs();
     g_pingMs = ping;
     wchar_t b[24];

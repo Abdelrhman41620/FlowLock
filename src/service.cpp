@@ -13,6 +13,7 @@
 
 #include "config.h"
 #include "core/engine.h"
+#include "core/matchping.h"
 #include "core/sensors.h"
 #include "core/ipc.h"
 #include "core/stats.h"
@@ -92,6 +93,17 @@ json StatusJson(Engine& eng, Config& cfg) {
   // the window never has to guess what the service is doing.
   j["prioClamping"] = eng.prioClamping();
   j["pingMs"] = eng.pingMs();
+  // The strip's ping: which server the game is on, and the wire to it. The window
+  // draws this, the service is where the packets are seen.
+  j["matchRtt"] = matchping::Rtt();
+  j["matchState"] = matchping::State();
+  j["matchPps"] = matchping::EndpointPps();
+  {
+    const uint32_t ip = matchping::Endpoint();
+    char b[32];
+    snprintf(b, sizeof b, "%u.%u.%u.%u", (ip >> 24) & 255, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+    j["matchIp"] = ip ? std::string(b) : std::string();
+  }
   j["pingNormalMs"] = eng.pingBaseline();
   j["pingLossPct"] = eng.pingLossPct();
   j["pingJitterMs"] = eng.pingJitterMs();
