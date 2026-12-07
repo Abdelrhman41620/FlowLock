@@ -61,6 +61,9 @@ class Backend {
   // The overlay's numbers, whether they come from the engine in this process or
   // from the service that owns it.
   double osdFps() const;
+  // The process the detector took for the game, 0 when unknown. The overlay only
+  // draws while that process owns the window in front.
+  uint32_t osdGamePid() const;
   double osdCpuPct() const;
   double osdRamUsedMb() const;
   double osdGpuPct() const;
@@ -104,6 +107,7 @@ class Backend {
     bool detectedForeground = false, launcher = false, autoEngaged = false;
     double fps = -1, cpuPct = -1, ramUsedMb = -1, gpuPct = -1, cpuTempC = -1;
     std::string engagedGame, detectedGame, lightError, lightWant;
+    uint32_t gamePid = 0;
     double pingMs = 0, pingBase = 0, pingLoss = 0, pingJitter = 0;
     int pingState = 0;
     std::vector<float> pingHist;

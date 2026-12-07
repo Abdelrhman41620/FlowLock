@@ -1573,10 +1573,6 @@ void Engine::controlLoop() {
     // The process that owns the game window, when one is known. This is what the
     // frame counter measures, so it has to be recorded on every detection path.
     uint32_t detPid = 0;
-    // A foreground app that covers its screen and is not a desktop drawer: the
-    // candidate the present events decide about. The frame-event session has to
-    // be running to answer that, which is why the caller starts it for this.
-    bool candidate = false;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
       PROCESSENTRY32W pe;
@@ -1657,8 +1653,7 @@ void Engine::controlLoop() {
           coversScreen = ma > 0 && wa >= 0.7 * ma;
         }
       }
-      candidate = coversScreen && it != pidName.end() && !IsDesktopDrawer(it->second);
-      if (candidate) {
+      if (coversScreen && it != pidName.end() && !IsDesktopDrawer(it->second)) {
         for (uint32_t hp : sensors::PresentingPids(30.0)) {
           if (hp == fpid) {
             det = it->second;
@@ -1693,13 +1688,19 @@ void Engine::controlLoop() {
     if (std::chrono::duration<double>(now - lastSensors).count() >= 1.0) {
       lastSensors = now;
       const uint32_t gpid = gamePid_.load();
-      // The session answers two questions: how fast the game presents, and
-      // whether the app in front is a game at all (detection reads the same
-      // present events). Starting it only once a pid was known was a deadlock,
-      // because a pid is one of the things only a running session can produce.
-      // It runs while anything needs it and for fifteen seconds after, so an
-      // alt-tab does not tear it down and rebuild it.
-      const bool wantFrames = gpid != 0 || !det.empty() || engaged_ || candidate;
+      // The session has to run whenever the overlay might draw, not only once a
+      // pid is known: a pid is one of the things only a running session can
+      // produce, so gating the start on it was a deadlock, and a game the list
+      // already named never got one at all. It runs while a game is known or
+      // engaged and for fifteen seconds after, so an alt-tab does not tear it
+      // down and rebuild it.
+      //
+      // It is deliberately NOT started for a foreground app that merely covers
+      // its screen: that is what the present-driven detector would need to read
+      // an unnamed game, and it would read a fullscreen video the same way,
+      // engaging game mode and putting the strip over it. Turning that detector
+      // on is a decision of its own, not a side effect of measuring fps.
+      const bool wantFrames = gpid != 0 || !det.empty() || engaged_;
       if (wantFrames) lastWantFrames = now;
       const bool keepFrames = wantFrames || std::chrono::duration<double>(now - lastWantFrames).count() < 15.0;
       if (keepFrames) {

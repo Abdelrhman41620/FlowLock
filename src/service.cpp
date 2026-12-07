@@ -100,6 +100,7 @@ json StatusJson(Engine& eng, Config& cfg) {
   j["pingHistory"] = eng.pingHistory();
   j["detectedGame"] = eng.detectedGame();
   j["detectedForeground"] = eng.detectedForeground();
+  j["gamePid"] = (int)eng.gamePid();
   j["launcher"] = eng.launcherRunning();
   j["interceptOn"] = eng.interceptOn();
   j["sniffOn"] = eng.sniffOn();

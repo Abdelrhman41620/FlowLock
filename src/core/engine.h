@@ -67,6 +67,9 @@ class Engine {
   // True when the detected game owns the foreground window, not just a process
   // that happens to be running. Auto game mode keys off this.
   bool detectedForeground() const;
+  // The process the detector took for the game, 0 when none is known. The overlay
+  // uses it to follow the game's window rather than the game's process.
+  uint32_t gamePid() const { return gamePid_.load(); }
   bool launcherRunning() const;
 
   // Game mode is entered by the user (the button or Ctrl+Alt+G), never on its own.

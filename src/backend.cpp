@@ -148,6 +148,7 @@ void Backend::applyStatus(const std::string& text) {
   r.detectedForeground = j.value("detectedForeground", false);
   r.launcher = j.value("launcher", false);
   r.detectedGame = j.value("detectedGame", std::string());
+  r.gamePid = (uint32_t)j.value("gamePid", 0);
   r.lightError = j.value("lightError", std::string());
   r.lightWant = j.value("lightWant", std::string());
   r.pingMs = j.value("pingMs", 0.0);
@@ -285,6 +286,11 @@ bool Backend::engaged() const {
 double Backend::osdFps() const {
   if (eng_) return eng_->sensorsSnapshot().fps;
   return r_.fps;
+}
+
+uint32_t Backend::osdGamePid() const {
+  if (eng_) return eng_->gamePid();
+  return r_.gamePid;
 }
 
 double Backend::osdCpuPct() const {

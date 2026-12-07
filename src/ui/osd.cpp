@@ -339,7 +339,20 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   std::string det = eng.detectedGame();
   const bool engaged = eng.engaged();
   if (engaged && !eng.engagedGame().empty()) det = eng.engagedGame();
-  if ((det.empty() || !inGame) && !forced) {
+  // The strip belongs to the game on screen, not to a game that is merely
+  // running: it hides the moment the window in front belongs to something else
+  // and comes back when the game is in front again. The window is the test
+  // because a game keeps its process alive behind the desktop and behind other
+  // apps, which is why the overlay used to sit on the desktop.
+  bool inFront = eng.detectedForeground();
+  const uint32_t gpid = eng.osdGamePid();
+  if (gpid) {
+    DWORD fpid = 0;
+    HWND fg = GetForegroundWindow();
+    if (fg) GetWindowThreadProcessId(fg, &fpid);
+    if (fpid == gpid) inFront = true;
+  }
+  if ((det.empty() || !inGame || !inFront) && !forced) {
     if (g_osd) ShowWindow(g_osd, SW_HIDE);
     // The engine owns the frame-event session and stops it when no game is on
     // screen, so there is nothing to stop from here.
