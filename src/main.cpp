@@ -1296,11 +1296,20 @@ void E2ELine(const std::wstring& path, const char* s) {
 
 int RunUpdateE2E(const std::wstring& cmdLine) {
   const std::wstring logPath = E2ELogPath();
-  DeleteFileW(logPath.c_str());
   char buf[1024];
-  snprintf(buf, sizeof(buf), "UPDATEE2E enter cmdLine=%s log=%s", Narrow(cmdLine).c_str(),
-           Narrow(logPath).c_str());
+  snprintf(buf, sizeof(buf), "UPDATEE2E enter cmdLine=%s", Narrow(cmdLine).c_str());
   E2ELine(logPath, buf);
+  // Setup closes the running app to replace its files and starts it again
+  // afterwards with the same command line. That second run is the installed
+  // build: there is nothing left for it to do, and it says so instead of
+  // starting another install.
+  wchar_t tmp[MAX_PATH] = {0};
+  GetTempPathW(MAX_PATH, tmp);
+  const std::wstring marker = std::wstring(tmp) + L"update-e2e-launched.flag";
+  if (GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES) {
+    E2ELine(logPath, "UPDATEE2E restarted after the install, nothing to do");
+    return 0;
+  }
   const updater::Info info = updater::Check("1.5.1");
   snprintf(buf, sizeof(buf), "UPDATEE2E check ok=%d newer=%d version=%s size=%lld err=%s",
            info.ok ? 1 : 0, info.newer ? 1 : 0, info.version.c_str(), (long long)info.size,
@@ -1313,21 +1322,18 @@ int RunUpdateE2E(const std::wstring& cmdLine) {
   if (!r.ok) return 1;
   const std::wstring appPath = L"C:\\Program Files\\FlowLock\\FlowLock.exe";
   std::string err;
+  HANDLE m = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                         nullptr);
+  if (m != INVALID_HANDLE_VALUE) CloseHandle(m);
   if (!updater::Run(r.path, appPath, err)) {
     snprintf(buf, sizeof(buf), "UPDATEE2E run ok=0 err=%s", err.c_str());
     E2ELine(logPath, buf);
     return 1;
   }
-  E2ELine(logPath, "UPDATEE2E run ok=1 waiting for the installer");
-  std::string installed = InstalledVersion();
-  for (int i = 0; i < 120 && installed != info.version; i++) {
-    Sleep(2000);
-    installed = InstalledVersion();
-  }
-  snprintf(buf, sizeof(buf), "UPDATEE2E installed=%s want=%s %s", installed.c_str(),
-           info.version.c_str(), installed == info.version ? "ok" : "FAILED");
-  E2ELine(logPath, buf);
-  return installed == info.version ? 0 : 1;
+  // Setup is replacing this very file, so this process does not get to watch the
+  // result: the step reads the installed version from the registry.
+  E2ELine(logPath, "UPDATEE2E run ok=1 installer started");
+  return 0;
 }
 
 int RunFpsProbe() {

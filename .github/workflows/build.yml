@@ -131,34 +131,36 @@ jobs:
           if (-not $env:FLOWLOCK_E2E_FEED) { Write-Host "UPDATEE2E skipped: this run was not given a feed"; exit 0 }
           $env:FLOWLOCK_UPDATE_BASE = $env:FLOWLOCK_E2E_FEED
           $out = "$env:TEMP\updatee2e.txt"
-          if (Test-Path $out) { Remove-Item $out -Force }
-          $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6C2A9E44-5B71-4E3B-9A2C-1D7B3E5F8A10}_is1"
-          # cmd does the redirect. Start-Process -RedirectStandardOutput gave an empty file
-          # for this build, so the probe's own lines were lost.
-          # No -Wait either: it also waits for the app the installer starts, and that app
-          # stays open, so -Wait hung the step until its timeout.
-          $p = Start-Process -FilePath cmd.exe -WindowStyle Hidden -PassThru `
-            -ArgumentList '/c', "dist\FlowLock\FlowLock.exe --update-e2e > `"$out`" 2>&1"
-          $tick = 0
-          $deadline = (Get-Date).AddMinutes(9)
-          while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
-            Start-Sleep -Seconds 5
-            $tick++
-            if ($tick % 6 -eq 0) {
-              $n = @(Get-Process FlowLock -ErrorAction SilentlyContinue).Count
-              $v = (Get-ItemProperty -Path $key -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
-              Write-Host "UPDATEE2E wait ${tick} running=$n installed=$v"
-            }
-          }
-          $finished = $p.HasExited
-          $code = if ($finished) { $p.ExitCode } else { -1 }
-          if (Test-Path $out) { Get-Content $out | ForEach-Object { Write-Host $_ } } else { Write-Host "UPDATEE2E no output file at $out" }
           $app = "$env:TEMP\update-e2e-app.log"
-          if (Test-Path $app) { Get-Content $app | ForEach-Object { Write-Host $_ } } else { Write-Host "UPDATEE2E no app log at $app" }
-          Write-Host "UPDATEE2E exit=$code finished=$finished"
+          Remove-Item $out, $app, "$env:TEMP\update-e2e-launched.flag" -Force -ErrorAction SilentlyContinue
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6C2A9E44-5B71-4E3B-9A2C-1D7B3E5F8A10}_is1"
+          # The probe reads the feed, downloads the installer, checks it and starts
+          # setup, which closes the probe to replace its files. So the step, not the
+          # probe, is what confirms the result: the installed version in the registry.
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--update-e2e" -PassThru -RedirectStandardOutput $out
+          $null = $p.WaitForExit(120000)
+          Write-Host "UPDATEE2E probe exit=$($p.ExitCode) (the installer closes the probe, so this is not the verdict)"
+          if (Test-Path $out) { Get-Content $out | ForEach-Object { Write-Host $_ } } else { Write-Host "UPDATEE2E no console output" }
+          if (Test-Path $app) { Get-Content $app | ForEach-Object { Write-Host $_ } } else { Write-Host "UPDATEE2E the probe left no log at $app" }
+          $installed = ""
+          $deadline = (Get-Date).AddMinutes(6)
+          while ((Get-Date) -lt $deadline) {
+            $installed = (Get-ItemProperty -Path $key -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
+            if ($installed) { break }
+            Start-Sleep -Seconds 5
+          }
+          Write-Host "UPDATEE2E registry says installed=$installed"
           Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          if (-not $finished) { throw "TEST the update probe did not finish within 9 minutes" }
-          if ($code -ne 0) { throw "TEST the in-place update did not land (exit $code)" }
+          $exe = "C:\Program Files\FlowLock\FlowLock.exe"
+          if (Test-Path $exe) { Write-Host "UPDATEE2E installed exe file version=$((Get-Item $exe).VersionInfo.FileVersion)" }
+          if (-not (Test-Path $app)) { throw "TEST the probe never ran" }
+          $log = @(Get-Content $app)
+          if (-not ($log -match 'UPDATEE2E check ok=1 newer=1 version=1\.5\.2')) { throw "TEST the probe did not read 1.5.2 from the feed" }
+          if (-not ($log -match 'UPDATEE2E fetch ok=1')) { throw "TEST the probe did not download and verify the installer" }
+          if (-not ($log -match 'UPDATEE2E run ok=1')) { throw "TEST the probe did not start the installer" }
+          if ($installed -ne "1.5.2") { throw "TEST the in-place update did not land (registry says '$installed')" }
+          if (-not (Test-Path $exe)) { throw "TEST the installed app is not on disk" }
+          if ($log -match 'restarted after the install') { Write-Host "UPDATEE2E setup restarted the installed app, which found nothing left to do" }
 
       - name: Self-update test (feed, download, hash, signature)
         shell: pwsh
