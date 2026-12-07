@@ -26,7 +26,7 @@ static const Theme kThemes[kThemeCount] = {
     // what needs a look. Chosen as the default look - the shell draws its
     // panes with a light top edge so this palette reads as glass, not as a
     // flat dark rectangle.
-    {"Stealth Glass", H(0x0E1013), H(0x171B1F), H(0x1F242A), H(0xE8E6E1), H(0x8A8F98), H(0xA9BFA0), H(0xD9C7A7),
+    {"Stealth Glass", H(0x0E1013), H(0x171B1F), H(0x1F242A), H(0xDCDAD4), H(0x8A8F98), H(0xA9BFA0), H(0xD9C7A7),
      H(0x252A30), H(0xC98B8B), H(0x9DBE9C)},
 };
 
@@ -45,12 +45,12 @@ void ApplyTheme(int idx, float scale) {
   s.WindowRounding = 16;
   s.ChildRounding = 14;
   s.FrameRounding = 10;
-  s.PopupRounding = 12;
+  s.PopupRounding = 14;
   s.GrabRounding = 10;
   s.TabRounding = 10;
   s.ScrollbarRounding = 10;
   s.WindowPadding = ImVec2(18, 16);
-  s.FramePadding = ImVec2(12, 8);
+  s.FramePadding = ImVec2(12, 9);
   s.ItemSpacing = ImVec2(12, 10);
   // ImGui's default 4px put the tick box and the radio ring right against
   // their labels; 8px matches the rest of the scale.
@@ -58,9 +58,12 @@ void ApplyTheme(int idx, float scale) {
   s.CellPadding = ImVec2(10, 9);
   s.ScrollbarSize = 12;
   // 1px borders: flat surfaces without strokes read as one floating panel.
+  // Inputs, combos and checkboxes carry no frame of their own: the tonal step
+  // from card to cardHi is the whole affordance, and a hard 1px cage around
+  // every field is what made the page read as a form instead of a dashboard.
   s.WindowBorderSize = 0;
   s.ChildBorderSize = 1;
-  s.FrameBorderSize = 1;
+  s.FrameBorderSize = 0;
   s.ScaleAllSizes(scale);
   ImVec4* c = s.Colors;
   c[ImGuiCol_Text] = t.text;

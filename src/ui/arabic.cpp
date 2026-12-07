@@ -32,6 +32,17 @@ const Forms* Find(char32_t c) {
 bool IsDiacritic(char32_t c) { return c >= 0x064B && c <= 0x065F; }
 bool CanJoinNext(const Forms* f) { return f && f->ini != 0; }
 bool IsArabicRange(char32_t c) { return (c >= 0x0600 && c <= 0x06FF) || (c >= 0xFB50 && c <= 0xFEFF); }
+// A bracket that is reversed into an RTL run has to open the other way, or
+// "(trial)" comes out as ")trial(".
+char32_t MirrorBracket(char32_t c) {
+  switch (c) {
+    case '(': return ')';
+    case ')': return '(';
+    case '[': return ']';
+    case ']': return '[';
+    default: return c;
+  }
+}
 
 std::vector<char32_t> Decode(const std::string& s) {
   std::vector<char32_t> out;
@@ -115,6 +126,10 @@ std::string ShapeArabicUtf8(const std::string& logical) {
   auto isNeutral = [](char32_t c) { return c == ' ' || c == '+' || c == '-' || c == ':' || c == '/' || c == '(' || c == ')'; };
   std::vector<bool> dir(sh.size());  // true = LTR
   for (size_t i = 0; i < sh.size(); i++) dir[i] = isLtr(sh[i]);
+  // A sign belongs to the number it opens. Left neutral, the '+' of "+15 ms"
+  // joined the RTL run and the label printed as "15 ms+".
+  for (size_t i = 0; i + 1 < sh.size(); i++)
+    if ((sh[i] == '+' || sh[i] == '-') && sh[i + 1] >= '0' && sh[i + 1] <= '9') dir[i] = true;
   for (size_t i = 0; i < sh.size(); i++) {
     if (!isNeutral(sh[i])) continue;
     size_t j = i;
@@ -134,7 +149,7 @@ std::string ShapeArabicUtf8(const std::string& logical) {
   std::string out;
   for (size_t r = runs.size(); r-- > 0;) {
     if (runs[r].ltr) for (auto c : runs[r].ch) Append(out, c);
-    else for (size_t k = runs[r].ch.size(); k-- > 0;) Append(out, runs[r].ch[k]);
+    else for (size_t k = runs[r].ch.size(); k-- > 0;) Append(out, MirrorBracket(runs[r].ch[k]));
   }
   return out;
 }

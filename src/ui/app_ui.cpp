@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <cwctype>
 #include <atomic>
 #include <mutex>
@@ -106,6 +107,37 @@ bool Toggle(const char* id, bool* v, const Theme& t) {
 // paragraph, TxtCell for text inside a table cell.
 bool gRtl = false;
 
+// The four faces the design is set in, loaded at their own sizes: a 12px
+// caption produced by shrinking a 15px atlas is what read harsh and blurry.
+// Call sites keep writing the size they want against the 15px body, and
+// SetSize maps it onto the nearest real face.
+ImFont* gCaption = nullptr;  // 12px
+ImFont* gTitle = nullptr;    // 20px
+ImFont* gHero = nullptr;     // 42px
+int gSizeDepth = 0;
+
+void SetSize(float s) {
+  if (s > 0.999f && s < 1.001f) {
+    while (gSizeDepth > 0) { ImGui::PopFont(); gSizeDepth--; }
+    ImGui::SetWindowFontScale(1.0f);
+    return;
+  }
+  while (gSizeDepth > 0) { ImGui::PopFont(); gSizeDepth--; }
+  const float px = 15.f * s;
+  ImFont* f = nullptr;
+  float real = 15.f;
+  if (px <= 12.6f && gCaption) { f = gCaption; real = 12.f; }
+  else if (px >= 18.f && px < 30.f && gTitle) { f = gTitle; real = 20.f; }
+  else if (px >= 30.f && gHero) { f = gHero; real = 42.f; }
+  if (f) {
+    ImGui::PushFont(f);
+    gSizeDepth = 1;
+    ImGui::SetWindowFontScale(px / real);
+  } else {
+    ImGui::SetWindowFontScale(s);
+  }
+}
+
 bool FirstOnLine() {
   return ImGui::GetCursorPosX() <= ImGui::GetWindowContentRegionMin().x + 0.5f;
 }
@@ -153,9 +185,9 @@ float TxtPairCol(const char* first, const ImVec4& cFirst, const char* second, co
   const float maxX = ImGui::GetWindowContentRegionMax().x;
   const float minX = ImGui::GetWindowContentRegionMin().x;
   const float wFirst = ImGui::CalcTextSize(first).x;
-  ImGui::SetWindowFontScale(secondScale);
+  SetSize(secondScale);
   const float wSecond = ImGui::CalcTextSize(second).x;
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   if (!gRtl) {
     const float start = ImGui::GetCursorPosX();
     ImGui::PushStyleColor(ImGuiCol_Text, cFirst);
@@ -163,9 +195,9 @@ float TxtPairCol(const char* first, const ImVec4& cFirst, const char* second, co
     ImGui::PopStyleColor();
     ImGui::SameLine(0, gap);
     ImGui::PushStyleColor(ImGuiCol_Text, cSecond);
-    ImGui::SetWindowFontScale(secondScale);
+    SetSize(secondScale);
     ImGui::TextUnformatted(second);
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     ImGui::PopStyleColor();
     return start;
   }
@@ -178,17 +210,17 @@ float TxtPairCol(const char* first, const ImVec4& cFirst, const char* second, co
     ImGui::PopStyleColor();
     ImGui::SetCursorPosX(maxX - wSecond);
     ImGui::PushStyleColor(ImGuiCol_Text, cSecond);
-    ImGui::SetWindowFontScale(secondScale);
+    SetSize(secondScale);
     ImGui::TextUnformatted(second);
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     ImGui::PopStyleColor();
     return xFirst;
   }
   ImGui::SetCursorPosX(xSecond);
   ImGui::PushStyleColor(ImGuiCol_Text, cSecond);
-  ImGui::SetWindowFontScale(secondScale);
+  SetSize(secondScale);
   ImGui::TextUnformatted(second);
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   ImGui::PopStyleColor();
   ImGui::SameLine(xFirst);
   ImGui::PushStyleColor(ImGuiCol_Text, cFirst);
@@ -217,8 +249,79 @@ float RowX(const float* w, const float* gaps, int n, int i, bool rtl, float star
   return x - w[i];
 }
 // A labelled button's width, so a mirrored row can be measured before it is drawn.
+// "Label###id" draws only the label, so only the label is measured.
 float BtnW(const char* label) {
-  return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
+  const char* hash = std::strstr(label, "###");
+  const std::string shown = hash ? std::string(label, (size_t)(hash - label)) : std::string(label);
+  return ImGui::CalcTextSize(shown.c_str()).x + ImGui::GetStyle().FramePadding.x * 2;
+}
+
+// One header row: the title at the reading start, one trailing control at the
+// reading end, both measured at their own font scales before either is placed.
+// A pair that cannot fit drops the control to its own line instead of letting
+// a long Arabic label run into the title on a narrow card.
+template <typename Fn>
+void HeaderRow(const char* title, float titleScale, float trailW, float trailH, float gap,
+               const ImVec4& titleCol, Fn&& drawTrail) {
+  const float minX = ImGui::GetWindowContentRegionMin().x;
+  const float maxX = ImGui::GetWindowContentRegionMax().x;
+  const float availW = maxX - minX;
+  const float rowY = ImGui::GetCursorPosY();
+  SetSize(titleScale);
+  const float titleW = ImGui::CalcTextSize(title).x;
+  const float titleH = ImGui::GetTextLineHeight();
+  SetSize(1.0f);
+  const bool fits = (trailW <= 0.f) || (titleW + gap + trailW <= availW);
+  const float titleX = gRtl ? (maxX - titleW) : minX;
+  ImGui::SetCursorPos(ImVec2(titleX, rowY + (fits && trailH > titleH ? (trailH - titleH) * 0.5f : 0.f)));
+  SetSize(titleScale);
+  ImGui::PushStyleColor(ImGuiCol_Text, titleCol);
+  ImGui::TextUnformatted(title);
+  ImGui::PopStyleColor();
+  SetSize(1.0f);
+  if (trailW <= 0.f) {
+    ImGui::SetCursorPosY(rowY + titleH);
+    return;
+  }
+  if (fits) {
+    const float trailX = gRtl ? minX : (maxX - trailW);
+    ImGui::SetCursorPos(ImVec2(trailX, rowY + (titleH > trailH ? (titleH - trailH) * 0.5f : 0.f)));
+    drawTrail();
+    ImGui::SetCursorPosY(rowY + std::max(titleH, trailH));
+  } else {
+    ImGui::SetCursorPosY(rowY + titleH + 6 * (titleH / 15.f));
+    if (gRtl) ItemRight(trailW);
+    drawTrail();
+  }
+}
+
+// N buttons in reading order (index 0 at the reading start: left in English,
+// right in Arabic). Every x comes from RowX, so nothing is ever placed after a
+// right-aligned widget, which is what put the second button past the card edge.
+// A row that cannot fit stacks instead of overrunning. Returns the pressed index.
+int ButtonRow(const char* const* labels, int count, float gap, bool quietTail = false) {
+  float widths[8], gaps[8];
+  if (count > 8) count = 8;
+  for (int i = 0; i < count; i++) { widths[i] = BtnW(labels[i]); gaps[i] = gap; }
+  const float minX = ImGui::GetWindowContentRegionMin().x;
+  const float maxX = ImGui::GetWindowContentRegionMax().x;
+  const float total = RowW(widths, gaps, count);
+  const bool fits = total <= (maxX - minX) + 0.5f;
+  const float startX = (gRtl && fits) ? (maxX - total) : minX;
+  int clicked = -1;
+  for (int k = 0; k < count; k++) {
+    const int idx = (gRtl && fits) ? (count - 1 - k) : k;
+    if (fits) {
+      const float x = RowX(widths, gaps, count, idx, gRtl && fits, startX, maxX);
+      if (k == 0) ImGui::SetCursorPosX(x);
+      else ImGui::SameLine(x);
+    } else if (gRtl) {
+      ItemRight(widths[idx]);
+    }
+    const bool quiet = quietTail && idx > 0;
+    if (quiet ? ImGui::SmallButton(labels[idx]) : ImGui::Button(labels[idx])) clicked = idx;
+  }
+  return clicked;
 }
 
 // ImGui only ever draws a window's scrollbar on the right. In Arabic the reading
@@ -233,7 +336,11 @@ void DrawReadingScrollbar(float scale) {
   const float contentH = ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y;
   const float viewH = ImGui::GetWindowSize().y;
   const float over = std::max(maxY, contentH - viewH);
-  if (over <= 1.0f) return;
+  // The content height is known on the first frame the page overflows, but
+  // ScrollMaxY is only settled after EndChild. Arming the invisible button on
+  // the content height alone left a 10px strip down the reading edge that ate
+  // clicks before the page could scroll at all.
+  if (over <= 1.0f || maxY <= 1.0f) return;
   const ImVec2 wp = ImGui::GetWindowPos();
   const float barW = 8 * scale;
   const float inset = 2 * scale;
@@ -259,20 +366,22 @@ void DrawReadingScrollbar(float scale) {
 // The reading-side bar for a region that is not the page: a scrolling card, or
 // the table inside it. ImGui always draws its own on the right, so in Arabic
 // the region hides that one and this draws the bar where the text starts.
-void DrawBarIn(ImVec2 wp, ImVec2 ws, float scroll, float maxScroll, float scale) {
+// The track's own x is passed in: a table inside a card starts 22px in from the
+// card edge, and drawing from the table's origin put the thumb on the first
+// column's text. The 2px inset it used before also poked outside the card's
+// rounded corner.
+void DrawBarIn(float trackX, float topY, float viewH, float scroll, float maxScroll, float scale) {
   if (maxScroll <= 1.0f) return;
-  const float barW = 8 * scale, inset = 2 * scale;
-  const float viewH = ws.y;
-  const float trackH = std::max(20.f, viewH - inset * 2);
+  const float barW = 6 * scale, insetX = 5 * scale, insetY = 10 * scale;
+  const float trackH = std::max(20.f, viewH - insetY * 2);
   const float contentH = viewH + maxScroll;
   const float thumbH = std::max(24 * scale, trackH * (viewH / contentH));
   const float span = std::max(1.f, trackH - thumbH);
   const float frac = std::clamp(scroll / maxScroll, 0.f, 1.f);
-  const float y = wp.y + inset + span * frac;
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(ImVec2(wp.x + inset, y), ImVec2(wp.x + inset + barW, y + thumbH),
-                    ImGui::ColorConvertFloat4ToU32(ImGui::GetStyleColorVec4(ImGuiCol_ScrollbarGrab)),
-                    barW * 0.5f);
+  const float y = topY + insetY + span * frac;
+  ImGui::GetWindowDrawList()->AddRectFilled(
+      ImVec2(trackX + insetX, y), ImVec2(trackX + insetX + barW, y + thumbH),
+      ImGui::ColorConvertFloat4ToU32(ImGui::GetStyleColorVec4(ImGuiCol_ScrollbarGrab)), barW * 0.5f);
 }
 
 // A button that is the first thing on its line goes to the reading start, so in
@@ -304,13 +413,28 @@ void TxtWrap(const char* s) {
   // words out, put them back in reading order, pack the lines in that order, and
   // reverse each finished line again only when drawing it, because a line drawn
   // left to right has to carry its words in visual order.
+  // Tokens, not words. A run of ASCII words ("Windows Defender Firewall") is
+  // one piece in visual order; reversing it word by word put "Firewall" first
+  // and dropped the rest onto the next line whenever the phrase wrapped.
   std::vector<std::string> words;
-  const char* p = s;
-  while (*p) {
-    const char* q = p;
-    while (*q && *q != ' ') q++;
-    words.emplace_back(p, (size_t)(q - p));
-    p = (*q == ' ') ? q + 1 : q;
+  std::vector<bool> asciiTok;
+  {
+    const char* p = s;
+    while (*p) {
+      const char* q = p;
+      while (*q && *q != ' ') q++;
+      std::string w(p, (size_t)(q - p));
+      bool ascii = true;
+      for (unsigned char ch : w)
+        if (ch >= 0x80) { ascii = false; break; }
+      if (ascii && !words.empty() && asciiTok.back()) {
+        words.back() += " " + w;
+      } else {
+        words.push_back(w);
+        asciiTok.push_back(ascii);
+      }
+      p = (*q == ' ') ? q + 1 : q;
+    }
   }
   std::reverse(words.begin(), words.end());
   const float spaceW = ImGui::CalcTextSize(" ").x;
@@ -356,7 +480,7 @@ void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
   // The mock's pill: 9px 15px padding, fully round, a 6% white edge and a lit
   // top rim, which is what makes it read as a piece of glass rather than a
   // flat lozenge.
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   ImVec2 ts = ImGui::CalcTextSize(text);
   ImVec2 pad(15, 9);
   ImVec2 p = ImGui::GetCursorScreenPos();
@@ -369,14 +493,14 @@ void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
   dl->AddLine(ImVec2(p.x + r, p.y + 1.0f), ImVec2(p.x + sz.x - r, p.y + 1.0f), IM_COL32(255, 255, 255, 23),
               1.0f);
   dl->AddText(ImVec2(p.x + pad.x * s, p.y + pad.y * s), ImGui::ColorConvertFloat4ToU32(txt), text);
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   ImGui::Dummy(sz);
 }
 
 // The mock's command-bar action: a pill with no fill of its own, only a soft
 // accent edge and a light accent label.
 bool GhostPill(const char* text, const Theme& t) {
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   ImVec2 ts = ImGui::CalcTextSize(text);
   ImVec2 pad(16, 9);
   float s = ImGui::GetFontSize() / 13.f;
@@ -394,7 +518,7 @@ bool GhostPill(const char* text, const Theme& t) {
   dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(edge), r, 0, 1.0f);
   dl->AddText(ImVec2(p.x + pad.x * s, p.y + pad.y * s),
               ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.accent, 0.45f)), text);
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   return hit;
 }
 
@@ -418,14 +542,14 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
     const ImU32 bgc = ImGui::ColorConvertFloat4ToU32(sel ? t.cardHi : t.card);
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bgc, 8 * scale);
   }
-  ImGui::SetWindowFontScale(compact ? (12.f / 15.f) : 1.0f);
+  SetSize(compact ? (12.f / 15.f) : 1.0f);
   ImVec2 ts = ImGui::CalcTextSize(label);
   // The dot belongs to its name: 8px after the label, measured from the other
   // side in Arabic, never floating at the far edge of a 180px rail.
   const float pad = 14 * scale, dotR = 3.0f * scale, gapDot = 8 * scale;
   const float room = w - 2 * pad - 2 * dotR - gapDot;
   if (ts.x > room && room > 1) {
-    ImGui::SetWindowFontScale((compact ? (12.f / 15.f) : 1.0f) * room / ts.x);
+    SetSize((compact ? (12.f / 15.f) : 1.0f) * room / ts.x);
     ts = ImGui::CalcTextSize(label);
   }
   const ImVec4 txtc = sel ? t.text : t.dim;
@@ -440,7 +564,7 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
     dl->AddCircleFilled(ImVec2(tx + ts.x + gapDot + dotR, p.y + h * 0.5f), dotR,
                         ImGui::ColorConvertFloat4ToU32(Mix(t.good, t.card, sel ? 0.15f : 0.55f)));
   }
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   return hit;
 }
 
@@ -452,70 +576,59 @@ static bool CardIsLight(const ImVec4& card) {
   return (0.2126f * card.x + 0.7152f * card.y + 0.0722f * card.z) > 0.6f;
 }
 static ImVec4 CardEdge(const Theme& t) {
-  return CardIsLight(t.card) ? ImVec4(0.0f, 0.0f, 0.0f, 0.10f) : ImVec4(1, 1, 1, 0.055f);
+  return CardIsLight(t.card) ? ImVec4(0.0f, 0.0f, 0.0f, 0.08f) : ImVec4(1, 1, 1, 0.028f);
 }
 // ImGui only strokes a child's border when the child was opened with the
 // border flag, and this build never passes it, so PushStyleColor(Border) alone
 // drew nothing: on the light palettes two cards side by side merged into one
 // sheet with no seam. CardBegin records the edge here and CardEnd strokes the
 // rounded rect itself, which works for fixed and auto-sized cards alike.
-static ImVec4 g_cardEdge = ImVec4(1, 1, 1, 0.055f);
-static ImVec2 g_cardMin{}, g_cardMax{};
-static float g_cardRad = 16.0f;
+// A card's own frame, kept on a stack. It used to be three file-scope globals,
+// so a nested child overwrote the outer card's radius and edge and CardEnd drew
+// the outer pane with whatever the innermost one had set.
+struct CardFrame {
+  ImVec2 min, max;
+  ImVec4 edge;
+  float rad;
+  float scale;
+};
+static std::vector<CardFrame> g_cardStack;
 
 // A pane of glass: rounded, hairline border, and a 1px light line along its top
 // edge so the surface reads as lit from above instead of as a flat rectangle.
 void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
-  // The mock's card is not a stroke of the theme colour: it is a 5.5% white
-  // hairline, which is what makes the pane read as glass on any palette.
-  ImGui::PushStyleColor(ImGuiCol_Border, CardEdge(t));
-  g_cardEdge = CardEdge(t);
-  g_cardRad = 12 * scale;
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12 * scale);
+  // The mock's card is not a stroke of the theme colour: it is a 2.8% white
+  // hairline, which reads as soft glass on any palette. The 1px white line
+  // along the top edge is gone: that specular streak is what made every pane
+  // look metallic instead of matte.
+  const ImVec4 edge = CardEdge(t);
+  ImGui::PushStyleColor(ImGuiCol_Border, edge);
+  const float rad = 16 * scale;
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, rad);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 18 * scale));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * scale, 20 * scale));
   ImGui::BeginChild(id, size, ImGuiChildFlags_AlwaysUseWindowPadding,
                     gRtl ? ImGuiWindowFlags_NoScrollbar : 0);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p = ImGui::GetWindowPos();
-  float w = ImGui::GetWindowWidth();
-  g_cardMin = p;
-  g_cardMax = ImVec2(p.x + w, p.y + ImGui::GetWindowHeight());
-  // The mock fills each card with a light wash at the top fading to almost
-  // nothing. ImDrawList has no gradient fill with rounded corners, so it is
-  // three stacked rounded-top bands whose alphas add up to the same ramp.
-  const float rad = 12 * scale;
-  // Fixed band heights, not fractions of the card: a child's height is only
-  // settled after its content has laid out, so a fraction of it painted a band
-  // in the wrong place. The child's clip rect trims the long one.
-  if (!CardIsLight(t.card)) {
-    // No wash inside the card. Three stacked white bands made the top half of
-    // every pane a grey gradient; the mock's surfaces sit almost level, so the
-    // card is its fill and a hairline at the top edge and nothing else.
-    dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + w - 18 * scale, p.y + 0.5f),
-                IM_COL32(255, 255, 255, 15), 1.0f);
-  }
+  const float w = ImGui::GetWindowWidth();
+  g_cardStack.push_back({p, ImVec2(p.x + w, p.y + ImGui::GetWindowHeight()), edge, rad, scale});
 }
 
 // A card that grows with its contents: used where a screen is a stack of
 // groups rather than two panes side by side.
 void CardBeginAuto(const char* id, float w, const Theme& t, float scale) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
-  ImGui::PushStyleColor(ImGuiCol_Border, CardEdge(t));
-  g_cardEdge = CardEdge(t);
-  g_cardRad = 12 * scale;
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12 * scale);
+  const ImVec4 edge = CardEdge(t);
+  ImGui::PushStyleColor(ImGuiCol_Border, edge);
+  const float rad = 16 * scale;
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, rad);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * scale, 16 * scale));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * scale, 20 * scale));
   ImGui::BeginChild(id, ImVec2(w, 0), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p = ImGui::GetWindowPos();
-  float ww = ImGui::GetWindowWidth();
-  if (!CardIsLight(t.card)) {
-    dl->AddLine(ImVec2(p.x + 18 * scale, p.y + 0.5f), ImVec2(p.x + ww - 18 * scale, p.y + 0.5f),
-                IM_COL32(255, 255, 255, 15), 1.0f);
-  }
+  const float ww = ImGui::GetWindowWidth();
+  g_cardStack.push_back({p, ImVec2(p.x + ww, p.y + ImGui::GetWindowHeight()), edge, rad, scale});
 }
 
 // The mock's card heading: the title in the accent, with a small muted note
@@ -524,44 +637,36 @@ void CardTitle(const char* title, const char* meta, const Theme& t, float scale)
   // The mock keeps its hierarchy in one place: the hero number is the only
   // display type on the screen. A card title is a small muted step above the
   // body - not accent, not display - so nothing competes with the number.
-  ImGui::SetWindowFontScale(13.f / 15.f);
-  ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.25f));
-  Txt(title);
-  ImGui::PopStyleColor();
-  ImGui::SetWindowFontScale(1.0f);
-  if (meta && *meta) {
-    if (gRtl) {
-      // In Arabic the title ends at the right edge, so the far edge is the
-      // left one and the note goes there on the same line.
-      const float mw = ImGui::CalcTextSize(meta).x;
-      const float minX = ImGui::GetWindowContentRegionMin().x;
-      const float titleStart = ImGui::GetWindowContentRegionMax().x -
-                               ImGui::CalcTextSize(title).x;
-      if (minX + mw + 12 * scale < titleStart) ImGui::SameLine(minX);
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      Txt(meta);
-      ImGui::PopStyleColor();
-    } else {
-      const float mw = ImGui::CalcTextSize(meta).x;
-      const float maxX = ImGui::GetWindowContentRegionMax().x;
-      if (maxX - mw > ImGui::GetCursorPosX() + 12 * scale) ImGui::SameLine(maxX - mw);
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      Txt(meta);
-      ImGui::PopStyleColor();
-    }
+  const bool hasMeta = meta && *meta;
+  float metaW = 0.f, metaH = 0.f;
+  if (hasMeta) {
+    SetSize(12.f / 15.f);
+    metaW = ImGui::CalcTextSize(meta).x;
+    metaH = ImGui::GetTextLineHeight();
+    SetSize(1.0f);
   }
+  HeaderRow(title, 13.f / 15.f, metaW, metaH, 12 * scale, Mix(t.text, t.dim, 0.25f), [&]() {
+    SetSize(12.f / 15.f);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextUnformatted(meta);
+    ImGui::PopStyleColor();
+    SetSize(1.0f);
+  });
   ImGui::Dummy(ImVec2(0, 8 * scale));
 }
 
 // The hairline between two rows of a list card, the way the mock separates
 // the app rows: 6px of air above and below a 1px 5% white line.
 void RowSep(float scale) {
-  ImGui::Dummy(ImVec2(0, 6 * scale));
+  // 2px of air over a 1px 3% line and 2px under it. 6px either side plus the
+  // window's own item spacing turned every separator into a 25-33px gap, which
+  // is what made stacked cards feel choppy rather than calm.
+  ImGui::Dummy(ImVec2(0, 2 * scale));
   ImVec2 p = ImGui::GetCursorScreenPos();
   float w = ImGui::GetContentRegionAvail().x;
   ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x, p.y + 0.5f), ImVec2(p.x + w, p.y + 0.5f),
-                                      IM_COL32(255, 255, 255, 12), 1.0f);
-  ImGui::Dummy(ImVec2(0, 6 * scale));
+                                      IM_COL32(255, 255, 255, 8), 1.0f);
+  ImGui::Dummy(ImVec2(0, 2 * scale));
 }
 
 void CardEnd() {
@@ -573,9 +678,14 @@ void CardEnd() {
   const float cardScroll = ImGui::GetScrollY();
   const float cardMax = ImGui::GetScrollMaxY();
   ImGui::EndChild();
-  if (gRtl) DrawBarIn(p, sz, cardScroll, cardMax, g_cardRad / 10.0f);
+  CardFrame f{p, ImVec2(p.x + sz.x, p.y + sz.y), CardEdge(GetTheme(0)), 16.0f, 1.0f};
+  if (!g_cardStack.empty()) {
+    f = g_cardStack.back();
+    g_cardStack.pop_back();
+  }
+  if (gRtl) DrawBarIn(f.min.x, f.min.y, sz.y, cardScroll, cardMax, f.scale);
   ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y),
-                                     ImGui::ColorConvertFloat4ToU32(g_cardEdge), g_cardRad, 0, 1.0f);
+                                     ImGui::ColorConvertFloat4ToU32(f.edge), f.rad, 0, 1.0f);
   ImGui::PopStyleVar(3);
   ImGui::PopStyleColor(2);
 }
@@ -597,14 +707,14 @@ void SpeedCell(double bps, double scaleMax, const Theme& t, bool stale) {
   ImGui::PushStyleColor(ImGuiCol_Text, stale ? Mix(t.dim, t.card, 0.45f) : Mix(t.dim, t.text, 0.25f));
   ImFont* mono = gMono;
   if (mono) ImGui::PushFont(mono);
-  ImGui::SetWindowFontScale(12.f / 15.f);
+  SetSize(12.f / 15.f);
   {
     const float tw = ImGui::CalcTextSize(s.c_str()).x;
     const float room = ImGui::GetContentRegionAvail().x;
     if (room > tw) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (gRtl ? 0.0f : room - tw));
   }
   Txt(s.c_str());
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   if (mono) ImGui::PopFont();
   ImGui::PopStyleColor();
 }
@@ -721,48 +831,53 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   // 1.0 is body and every other size is expressed against 15.
   const float fs = 15.0f * scale_;
   static const ImWchar arRanges[] = {0x0600, 0x06FF, 0xFB50, 0xFDFF, 0xFE70, 0xFEFF, 0};
-  ImFont* base = nullptr;
-  if (GetFileAttributesW(L"C:\\Windows\\Fonts\\segoeui.ttf") != INVALID_FILE_ATTRIBUTES)
-    base = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", fs, nullptr,
-                                        io.Fonts->GetGlyphRangesDefault());
-  if (!base) base = io.Fonts->AddFontDefault();
-  ImFontConfig mc;
-  mc.MergeMode = true;
-  if (GetFileAttributesW(L"C:\\Windows\\Fonts\\tahoma.ttf") != INVALID_FILE_ATTRIBUTES)
-    io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahoma.ttf", fs, &mc, arRanges);
-  else if (GetFileAttributesW(L"C:\\Windows\\Fonts\\arial.ttf") != INVALID_FILE_ATTRIBUTES)
-    io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\arial.ttf", fs, &mc, arRanges);
+  auto hasFace = [](const wchar_t* p) { return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; };
+  const char* uiRegular =
+      hasFace(L"C:\\Windows\\Fonts\\segoeui.ttf") ? "C:\\Windows\\Fonts\\segoeui.ttf" : nullptr;
+  const char* uiLight =
+      hasFace(L"C:\\Windows\\Fonts\\segoeuil.ttf") ? "C:\\Windows\\Fonts\\segoeuil.ttf" : nullptr;
+  const char* arFace = hasFace(L"C:\\Windows\\Fonts\\tahoma.ttf") ? "C:\\Windows\\Fonts\\tahoma.ttf"
+                       : hasFace(L"C:\\Windows\\Fonts\\arial.ttf") ? "C:\\Windows\\Fonts\\arial.ttf"
+                                                                     : nullptr;
+  // Every size the design uses is a real face in the atlas. One 15px atlas
+  // stretched to 12 and 20 blurred the hinting, and a caption drawn at its own
+  // size is the difference between quiet type and harsh type. Arabic is merged
+  // into each face, so none of them can fall back to "?".
+  auto addFace = [&](const char* file, float px) -> ImFont* {
+    ImFont* f = file ? io.Fonts->AddFontFromFileTTF(file, px, nullptr, io.Fonts->GetGlyphRangesDefault()) : nullptr;
+    if (!f) f = io.Fonts->AddFontDefault();
+    if (arFace) {
+      ImFontConfig mc;
+      mc.MergeMode = true;
+      io.Fonts->AddFontFromFileTTF(arFace, px, &mc, arRanges);
+    }
+    return f;
+  };
+  ImFont* base = addFace(uiRegular, fs);
+  gCaption = addFace(uiRegular, 12.0f * scale_);
+  gTitle = addFace(uiRegular, 20.0f * scale_);
   // Every number the mock sets is in a mono face (Noto Sans Mono in the CSS).
-  // Consolas is the closest thing Windows ships.
+  // Consolas is the closest thing Windows ships, with Arabic merged in: a
+  // number cell that carried an Arabic unit came out as rows of "?".
   {
-    ImFont* mono = nullptr;
-    if (GetFileAttributesW(L"C:\\Windows\\Fonts\\consola.ttf") != INVALID_FILE_ATTRIBUTES)
-      mono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", fs, nullptr,
-                                          io.Fonts->GetGlyphRangesDefault());
+    ImFont* mono = hasFace(L"C:\\Windows\\Fonts\\consola.ttf")
+                       ? io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", fs, nullptr,
+                                                     io.Fonts->GetGlyphRangesDefault())
+                       : nullptr;
+    if (mono && arFace) {
+      ImFontConfig mc;
+      mc.MergeMode = true;
+      io.Fonts->AddFontFromFileTTF(arFace, fs, &mc, arRanges);
+    }
     monoFont_ = mono;
     gMono = mono;
   }
-  // The mock sets the ping reading at 42px in a light weight. Scaling a 17px
-  // atlas up that far is mush, so the reading gets its own face at its own size.
+  // The mock sets the ping reading at 42px in a light weight: a scaled-up body
+  // face reads bulky, so the reading gets a light face at its own size.
   {
-    ImFont* hero = nullptr;
-    if (GetFileAttributesW(L"C:\\Windows\\Fonts\\consola.ttf") != INVALID_FILE_ATTRIBUTES)
-      hero = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consola.ttf", 42.0f * scale_, nullptr,
-                                          io.Fonts->GetGlyphRangesDefault());
-    if (!hero)
-      hero = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 42.0f * scale_, nullptr,
-                                          io.Fonts->GetGlyphRangesDefault());
-    if (hero) {
-      ImFontConfig hc;
-      hc.MergeMode = true;
-      if (GetFileAttributesW(L"C:\\Windows\\Fonts\\tahoma.ttf") != INVALID_FILE_ATTRIBUTES)
-        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahoma.ttf", 42.0f * scale_, &hc, arRanges);
-      else if (GetFileAttributesW(L"C:\\Windows\\Fonts\\arial.ttf") != INVALID_FILE_ATTRIBUTES)
-        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\arial.ttf", 42.0f * scale_, &hc, arRanges);
-      heroFont_ = hero;
-    } else {
-      heroFont_ = base;
-    }
+    ImFont* hero = addFace(uiLight ? uiLight : uiRegular, 42.0f * scale_);
+    heroFont_ = hero ? hero : base;
+    gHero = heroFont_;
   }
   ImGui_ImplWin32_Init(hwnd_);
   ImGui_ImplDX11_Init((ID3D11Device*)dev_, (ID3D11DeviceContext*)ctx_);
@@ -841,10 +956,10 @@ bool Banner(const char* title, const char* body, const char* act, const Theme& t
   const float w = ImGui::GetContentRegionAvail().x;
   const float padX = 14 * scale, padY = 12 * scale;
   const float actW = act ? ImGui::CalcTextSize(act).x + 26 * scale : 0.f;
-  ImGui::SetWindowFontScale(12.f / 15.f);
+  SetSize(12.f / 15.f);
   const float bodyW = w - 2 * padX - (act ? actW + 16 * scale : 0.f);
   const float bodyH = ImGui::CalcTextSize(body, nullptr, false, bodyW).y;
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   const float titleH = ImGui::GetTextLineHeight();
   const float h = padY * 2 + titleH + 5 * scale + bodyH;
   ImVec2 p = ImGui::GetCursorScreenPos();
@@ -883,9 +998,9 @@ bool Banner(const char* title, const char* body, const char* act, const Theme& t
 void EmptyState(const char* title, const char* body, const Theme& t, float scale) {
   const float w = ImGui::GetContentRegionAvail().x;
   const float padX = 16 * scale, padY = 14 * scale;
-  ImGui::SetWindowFontScale(12.f / 15.f);
+  SetSize(12.f / 15.f);
   const float bodyH = ImGui::CalcTextSize(body, nullptr, false, w - 2 * padX).y;
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   const float titleH = ImGui::GetTextLineHeight();
   const float h = padY * 2 + titleH + 6 * scale + bodyH;
   ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1094,11 +1209,11 @@ void UiRuntime::draw() {
                      ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
-    ImGui::SetWindowFontScale(20.f / 15.f);
+    SetSize(20.f / 15.f);
     ImGui::PushStyleColor(ImGuiCol_Text, t.text);
     Txt(Tr("fr_title", lang));
     ImGui::PopStyleColor();
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     ImGui::Dummy(ImVec2(0, 8 * scale_));
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     TxtWrap(Tr("fr_body", lang));
@@ -1112,46 +1227,29 @@ void UiRuntime::draw() {
       bdl->AddCircleFilled(ImVec2(dotX, bp.y + ImGui::GetTextLineHeight() * 0.5f), 3 * scale_,
                            ImGui::ColorConvertFloat4ToU32(t.accent));
       ImGui::Indent(14 * scale_);
-      ImGui::SetWindowFontScale(12.f / 15.f);
+      SetSize(12.f / 15.f);
       ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.dim, t.text, 0.4f));
       TxtWrap(bullets[i]);
       ImGui::PopStyleColor();
-      ImGui::SetWindowFontScale(1.0f);
+      SetSize(1.0f);
       ImGui::Unindent(14 * scale_);
       ImGui::Dummy(ImVec2(0, 6 * scale_));
     }
     ImGui::Dummy(ImVec2(0, 10 * scale_));
-    if (gRtl) {
-      // Mirrored: the primary button sits on the reading start (the right
-      // edge) and the secondary to its left. SameLine only ever grows to the
-      // right, so both positions are measured instead of chained.
-      const float pw = BtnW(Tr("fr_setup", lang)), sw = BtnW(Tr("fr_later", lang));
-      const float maxX = ImGui::GetWindowContentRegionMax().x;
-      const float xP = maxX - pw, xS = xP - 10 * scale_ - sw;
-      ImGui::SetCursorPosX(xP);
-      if (ImGui::Button(Tr("fr_setup", lang))) {
-        tab_ = 6;
-        firstRunClosed_ = true;
-        st_->firstRun = false;
-      }
-      if (xS > ImGui::GetWindowContentRegionMin().x) {
-        ImGui::SameLine(xS);
-        if (ImGui::Button(Tr("fr_later", lang))) {
-          firstRunClosed_ = true;
-          st_->firstRun = false;
-        }
-      }
-    } else {
-      if (ButtonStart(Tr("fr_setup", lang))) {
-        tab_ = 6;
-        firstRunClosed_ = true;
-        st_->firstRun = false;
-      }
-      ImGui::SameLine(0, 10 * scale_);
-      if (ImGui::Button(Tr("fr_later", lang))) {
-        firstRunClosed_ = true;
-        st_->firstRun = false;
-      }
+    // Both buttons through the one row helper: measured at their own sizes,
+    // placed in reading order (primary at the right in Arabic), and stacked if
+    // the card is too narrow for the pair.
+    const std::string frSetup = Lbl("fr_setup", lang, "frsetup");
+    const std::string frLater = Lbl("fr_later", lang, "frlater");
+    const char* frLabels[2] = {frSetup.c_str(), frLater.c_str()};
+    const int frHit = ButtonRow(frLabels, 2, 10 * scale_);
+    if (frHit == 0) {
+      tab_ = 6;
+      firstRunClosed_ = true;
+      st_->firstRun = false;
+    } else if (frHit == 1) {
+      firstRunClosed_ = true;
+      st_->firstRun = false;
     }
     ImGui::End();
   }
@@ -1238,9 +1336,9 @@ void UiRuntime::drawTopBar() {
   const float padX = ImGui::GetStyle().WindowPadding.x;
   const float rowY = ImGui::GetCursorPosY();
   const char* gm = Tr("game", lang);
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   const float gmW = ImGui::CalcTextSize(gm).x + 32 * s;
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   const float pillW = ImGui::CalcTextSize(msg).x + 28 * s;
   const float dW = ImGui::CalcTextSize(db).x + 28 * s;
   const float uW = ImGui::CalcTextSize(ub).x + 28 * s;
@@ -1306,20 +1404,31 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
   for (float v : hist)
     if (v > 0) { anyValid = true; break; }
   if (!anyValid) {
-    // No plot at all reads as a broken graphic. A single pill says the chart is
-    // waiting on its first probe, and it is the same pill in both languages.
+    // A resting instrument, not an empty box: two faint reference lines, a
+    // horizon at 70% with the waiting pill sitting on it, and a soft fill under
+    // it. The 180px void with one floating pill read as a broken graphic.
     int lang0 = 0;
     {
       std::lock_guard<std::mutex> lk(st_->cfg->m);
       lang0 = st_->cfg->lang;
     }
     const char* lab = Tr("chart_waiting", lang0);
-    ImGui::SetWindowFontScale(12.f / 15.f);
+    ImVec2 cp = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float horizon = cp.y + h * 0.70f;
+    dl->AddRectFilled(ImVec2(cp.x, horizon), ImVec2(cp.x + w, cp.y + h),
+                      ImGui::ColorConvertFloat4ToU32(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.03f)));
+    dl->AddLine(ImVec2(cp.x, cp.y + h * 0.35f), ImVec2(cp.x + w, cp.y + h * 0.35f),
+                IM_COL32(255, 255, 255, 9), 1.0f);
+    dl->AddLine(ImVec2(cp.x, cp.y + h * 0.70f), ImVec2(cp.x + w, cp.y + h * 0.70f),
+                IM_COL32(255, 255, 255, 9), 1.0f);
+    for (float x = cp.x; x < cp.x + w; x += 10 * scale_)
+      dl->AddLine(ImVec2(x, horizon), ImVec2(std::min(x + 4 * scale_, cp.x + w), horizon),
+                  IM_COL32(255, 255, 255, 22), 1.0f);
+    SetSize(12.f / 15.f);
     const float tw = ImGui::CalcTextSize(lab).x;
     const float ph = 26 * scale_, pw = tw + 22 * scale_;
-    ImVec2 cp = ImGui::GetCursorScreenPos();
-    const float cx = cp.x + (w - pw) * 0.5f, cy = cp.y + (h - ph) * 0.5f;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float cx = cp.x + (w - pw) * 0.5f, cy = horizon - ph * 0.5f;
     dl->AddRectFilled(ImVec2(cx, cy), ImVec2(cx + pw, cy + ph),
                       ImGui::ColorConvertFloat4ToU32(Mix(t.card, t.dim, 0.10f)), ph * 0.5f);
     dl->AddRect(ImVec2(cx, cy), ImVec2(cx + pw, cy + ph),
@@ -1328,7 +1437,7 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
     ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.dim, t.bg, 0.1f));
     ImGui::TextUnformatted(lab);
     ImGui::PopStyleColor();
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     ImGui::SetCursorScreenPos(cp);
     ImGui::Dummy(ImVec2(w, h));
     return;
@@ -1443,28 +1552,49 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   // 12px sentence pinned to the bottom behind a hairline.
   const ImVec4 meta = Mix(t.dim, t.bg, 0.15f);
   const ImVec4 kvVal = t.text;
-  const ImVec4 bigCol = Mix(t.text, ImVec4(1, 1, 1, 1), 0.28f);
-  ImGui::SetWindowFontScale(14.f / 15.f);
-  ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.25f));
-  Txt(Tr("ping_now", lang));
-  ImGui::PopStyleColor();
+  // The hero number is the theme's own ink: the 28% white boost made it glare
+  // against a near-black card, which is the opposite of the mock's quiet type.
+  const ImVec4 bigCol = t.text;
   {
     const char* lab = Tr("last30", lang);
-    ImGui::SetWindowFontScale(12.f / 15.f);
-    float tw = ImGui::CalcTextSize(lab).x;
-    float x = ImGui::GetWindowContentRegionMax().x - tw;
-    ImGui::SameLine(x);
-    ImGui::PushStyleColor(ImGuiCol_Text, meta);
-    Txt(lab);
-    ImGui::PopStyleColor();
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(12.f / 15.f);
+    const float tw = ImGui::CalcTextSize(lab).x;
+    const float th = ImGui::GetTextLineHeight();
+    SetSize(1.0f);
+    HeaderRow(Tr("ping_now", lang), 14.f / 15.f, tw, th, 12 * scale_, Mix(t.text, t.dim, 0.25f), [&]() {
+      SetSize(12.f / 15.f);
+      ImGui::PushStyleColor(ImGuiCol_Text, meta);
+      ImGui::TextUnformatted(lab);
+      ImGui::PopStyleColor();
+      SetSize(1.0f);
+    });
   }
   ImGui::Dummy(ImVec2(0, 8 * scale_));
   const double ms = st_->eng->pingMs();
+  // Whether a probe has come back yet decides the whole card: before the first
+  // one the reading is a state, not a number.
+  std::vector<float> heroHist = st_->eng->pingHistory();
+  bool heroMeasured = false;
+  for (float v : heroHist)
+    if (v > 0) { heroMeasured = true; break; }
+  const bool guardOn = st_->eng->pingGuardActive();
   char num[32];
   if (ms > 0) std::snprintf(num, sizeof num, "%.0f", ms);
   else std::snprintf(num, sizeof num, "%s", "--");
-  {
+  const float heroTop = ImGui::GetCursorScreenPos().y;
+  const float heroBox = 42 * scale_;
+  if (!heroMeasured) {
+    // Never "-- ms": a unit on a pair of dashes reads as a failed sensor. The
+    // card says which state it is in, at 26px, inside the same 42px line box,
+    // so the first number landing does not move anything under it.
+    SetSize(26.f / 15.f);
+    ImGui::PushStyleColor(ImGuiCol_Text, guardOn ? Mix(t.text, t.accent, 0.35f) : Mix(t.text, t.dim, 0.35f));
+    Txt(guardOn ? Tr("ping_probing", lang) : Tr("ping_standby", lang));
+    ImGui::PopStyleColor();
+    SetSize(1.0f);
+    const float after = ImGui::GetCursorScreenPos().y;
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, std::max(after, heroTop + heroBox)));
+  } else {
     ImFont* big = heroFont_ ? heroFont_ : ImGui::GetFont();
     ImGui::PushFont(big);
     ImGui::PushStyleColor(ImGuiCol_Text, bigCol);
@@ -1479,15 +1609,17 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     // cursor down inside the same line keeps it on that line; setting a screen
     // position above the line start made ImGui wrap it to the next one.
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (bigH - smallH) - 2 * scale_);
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     ImGui::PushStyleColor(ImGuiCol_Text, meta);
     Txt("ms");
     ImGui::PopStyleColor();
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
+    const float after = ImGui::GetCursorScreenPos().y;
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, std::max(after, heroTop + heroBox)));
   }
   // The three figures that explain the reading.
   ImGui::Dummy(ImVec2(0, 6 * scale_));
-  ImGui::SetWindowFontScale(12.f / 15.f);
+  SetSize(12.f / 15.f);
   {
     std::vector<float> hh = st_->eng->pingHistory();
     bool measured = false;
@@ -1506,9 +1638,13 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
       std::snprintf(b3, sizeof b3, "%s", "--");
     }
     struct KV { const char* label; const char* value; ImVec4 col; };
-    KV kvs[3] = {{Tr("ping_base", lang), b1, kvVal},
-                 {Tr("doc_col_loss", lang), b2, kvVal},
-                 {Tr("doc_col_jit", lang), b3, kvVal}};
+    // Unmeasured dashes sit back in the card instead of carrying the same
+    // weight as a live reading.
+    const ImVec4 pendCol = Mix(t.dim, t.card, 0.25f);
+    const ImVec4 vcol = measured ? kvVal : pendCol;
+    KV kvs[3] = {{Tr("ping_base", lang), b1, vcol},
+                 {Tr("doc_col_loss", lang), b2, vcol},
+                 {Tr("doc_col_jit", lang), b3, vcol}};
     // The row is measured before it is drawn: in Arabic it starts at the right
     // edge and grows leftwards, and SameLine only ever grows rightwards, which
     // pushed the second and third figure off the card.
@@ -1540,19 +1676,27 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     }
     ImGui::SetCursorPos(ImVec2(startX, rowY + ImGui::GetTextLineHeight()));
   }
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   ImGui::Dummy(ImVec2(0, 14 * scale_));
   // One sentence, and only when it is true, pinned to the bottom of the card.
   int gs = st_->eng->pingState();
   const char* line = Tr("ping_st_idle", lang);
   ImVec4 col = t.accent2;
-  if (gs == 1) {
+  // Three different silences, told apart: the guard is off, the guard is on but
+  // has no samples yet, or the guard is watching a measured line.
+  if (!guardOn) {
+    line = Tr("ping_st_off", lang);
+    col = t.dim;
+  } else if (!heroMeasured) {
+    line = Tr("ping_st_warming", lang);
+    col = t.accent2;
+  } else if (gs == 1) {
     line = Tr("ping_st_clamp", lang);
   } else if (gs == 2) {
     line = Tr("ping_st_line", lang);
     col = t.danger;
   }
-  ImGui::SetWindowFontScale(12.f / 15.f);
+  SetSize(12.f / 15.f);
   const float stateH = ImGui::CalcTextSize(line, nullptr, false, ImGui::GetContentRegionAvail().x).y +
                        14 * scale_ + 1.0f;
   // The plot is a fixed 180px instrument, per the design: the same height on
@@ -1576,7 +1720,7 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
     TxtWrap(line);
     ImGui::PopStyleColor();
   }
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   CardEnd();
 }
 
@@ -1594,36 +1738,37 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     CardEnd();
     return;
   }
-  // Heading on the reading start side, the show-all control where the mock
-  // puts its 11px note, both at the mock's sizes.
+  // Heading at the reading start, the show-all control at the reading end, both
+  // measured at their own sizes before either is placed. The old row measured
+  // the checkbox and then never used the width, so a long Arabic label could
+  // still reach the title on a narrow card.
   const ImVec4 meta = Mix(t.dim, t.bg, 0.15f);
-  ImGui::SetWindowFontScale(20.f / 15.f);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-  Txt(Tr("apps", lang));
-  ImGui::PopStyleColor();
-  ImGui::SetWindowFontScale(12.f / 15.f);
+  bool sa = showAll;
+  const char* lab = Tr("show_all", lang);
+  float cbW = 0.f, cbH = 0.f;
   {
-    bool sa = showAll;
-    const char* lab = Tr("show_all", lang);
-    float tw = ImGui::CalcTextSize(lab).x + 26 * scale_;
-    // The control goes to the far edge of the line: right in English, left in
-    // Arabic, where the right edge is already the title.
-    if (gRtl) ImGui::SameLine(ImGui::GetWindowContentRegionMin().x);
-    else ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - tw);
+    SetSize(12.f / 15.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3 * scale_, 2 * scale_));
+    cbH = ImGui::GetFrameHeight();
+    cbW = cbH + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(lab).x;
+    ImGui::PopStyleVar();
+    SetSize(1.0f);
+  }
+  HeaderRow(Tr("apps", lang), 20.f / 15.f, cbW, cbH, 14 * scale_, t.text, [&]() {
+    SetSize(12.f / 15.f);
     ImGui::PushStyleColor(ImGuiCol_Text, meta);
     ImGui::PushStyleColor(ImGuiCol_CheckMark, t.accent);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3 * scale_, 2 * scale_));
-    bool toggled = ImGui::Checkbox(Tr("show_all", lang), &sa);
+    bool toggled = ImGui::Checkbox(lab, &sa);
     ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
+    SetSize(1.0f);
     if (toggled) {
       std::lock_guard<std::mutex> lk(cfg.m);
       cfg.showAll = sa;
       cfg.dirty = true;
     }
-  }
-  ImGui::SetWindowFontScale(1.0f);
+  });
   ImGui::Dummy(ImVec2(0, 6 * scale_));
   if (rows_.empty()) {
     EmptyState(Tr("em_apps_t", lang), Tr("em_apps_b", lang), t, scale_);
@@ -1649,7 +1794,9 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   ImGuiTableFlags fl = ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
                        ImGuiTableFlags_PadOuterX | ImGuiTableFlags_BordersInnerH;
   // 32px rows separated by a 4.5% hairline, not alternating fills.
-  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(5 * scale_, 7 * scale_));
+  // 8/9 with 44px rows: 5/7 put the text and the limit fields against the row
+  // hairlines, which is what made the table read as cramped next to the mock.
+  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8 * scale_, 9 * scale_));
   ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(1, 1, 1, 0.039f));
   ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(1, 1, 1, 0.039f));
   ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImVec4(0, 0, 0, 0));
@@ -1699,11 +1846,26 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     const ColDef& d = defs[colAt(i)];
     ImGui::TableSetupColumn(Tr(d.key, lang), d.flags, d.w);
   }
-  ImGui::SetWindowFontScale(12.f / 15.f);
+  // Headers drawn by hand: ImGui::TableHeadersRow() always left-aligns them, so
+  // in one language or the other the numeric headers sat on the opposite side
+  // of their own values.
+  SetSize(12.f / 15.f);
   ImGui::PushStyleColor(ImGuiCol_Text, meta);
-  ImGui::TableHeadersRow();
+  ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+  for (int i = 0; i < 6; i++) {
+    ImGui::TableNextColumn();
+    const char* hk = Tr(defs[colAt(i)].key, lang);
+    if (colAt(i) == 0) {
+      TxtCell(hk);
+    } else {
+      const float hw = ImGui::CalcTextSize(hk).x;
+      const float room = ImGui::GetContentRegionAvail().x;
+      if (room > hw) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (gRtl ? 0.0f : room - hw));
+      ImGui::TextUnformatted(hk);
+    }
+  }
   ImGui::PopStyleColor();
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   for (auto& r : rows_) {
     Rule rule;
     bool hasRule = false;
@@ -1726,7 +1888,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       switch (colAt(i)) {
         case 0: {
           ImGui::AlignTextToFramePadding();
-          ImGui::SetWindowFontScale(1.0f);
+          SetSize(1.0f);
           // A long executable name is shortened with an ellipsis inside its
           // cell rather than running under the numbers beside it.
           const float cellW = ImGui::GetContentRegionAvail().x;
@@ -1760,7 +1922,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           }
           if (tag) {
             ImGui::SameLine(0, 8 * scale_);
-            ImGui::SetWindowFontScale(11.f / 15.f);
+            SetSize(11.f / 15.f);
             ImVec2 ts = ImGui::CalcTextSize(tag);
             ImVec2 p = ImGui::GetCursorScreenPos();
             const float padx = 8 * scale_, pady = 2 * scale_;
@@ -1774,7 +1936,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
             ImGui::TextUnformatted(tag);
             ImGui::PopStyleColor();
           }
-          ImGui::SetWindowFontScale(1.0f);
+          SetSize(1.0f);
           break;
         }
         case 1: SpeedCell(r.downBps, mx, t, st_->eng->remote() && !st_->eng->connected()); break;
@@ -1784,13 +1946,16 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           // these breaks Windows networking or the antivirus.
           if (!essential) {
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputInt("##d", &rule.downKB, 0, 0)) changed = true;
+            // An edit typed and then clicked away from never fires the
+            // return value, and the row re-reads the saved rule next frame, so
+            // the number was silently dropped. Deactivation counts as an edit.
+            if (ImGui::InputInt("##d", &rule.downKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
           }
           break;
         case 4:
           if (!essential) {
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputInt("##u", &rule.upKB, 0, 0)) changed = true;
+            if (ImGui::InputInt("##u", &rule.upKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
           }
           break;
         case 5:
@@ -1819,8 +1984,11 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     const ImVec2 tsz = ImGui::GetWindowSize();
     const float tScroll = ImGui::GetScrollY();
     const float tMax = ImGui::GetScrollMaxY();
+    // The track is the card's gutter, not the table's origin: the table starts
+    // 22px inside the card, so a bar drawn from it landed on the first column.
+    const float trackX = g_cardStack.empty() ? tp.x : g_cardStack.back().min.x;
     ImGui::EndTable();
-    if (gRtl) DrawBarIn(tp, tsz, tScroll, tMax, scale_);
+    if (gRtl) DrawBarIn(trackX, tp.y, tsz.y, tScroll, tMax, scale_);
   }
   if (gRtl) ImGui::PopStyleVar();
   ImGui::PopStyleColor(6);
@@ -1894,10 +2062,13 @@ void UiRuntime::drawApps() {
   // rows to fill a card and then asking the table for the same space twice
   // rounded the two numbers apart, and the last row came out clipped behind a
   // scrollbar in a card that was supposed to fit it.
-  const float padY = 36 * scale_, titleBlock = 34 * scale_, theadH = 24 * scale_;
-  const float rowH = 40 * scale_;
+  const float padY = 40 * scale_, titleBlock = 38 * scale_, theadH = 26 * scale_;
+  const float rowH = 44 * scale_;
   const float tableNat = padY + titleBlock + theadH + shown * rowH + 24 * scale_;
-  const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 90 * scale_ + 40 * scale_;
+  // The ping card is measured against the 180px plot it actually draws. It
+  // budgeted 90px, so on a screen with one or two apps the plot was squashed to
+  // half the height the Ping tab gives it.
+  const float pingNat = padY + titleBlock + 46 * scale_ + 18 * scale_ + 12 * scale_ + 180 * scale_ + 40 * scale_;
   const float cardH = std::min(std::max(std::max(tableNat, pingNat) + 16 * scale_, 224 * scale_),
                                std::max(300 * scale_, availH));
   if (lang == 1) {
@@ -1940,10 +2111,10 @@ void UiRuntime::drawGame() {
   std::string det = st_->eng->detectedGame();
   bool engaged = st_->eng->engaged();
 
-  ImGui::BeginChild("##gamescroll", ImVec2(0, 0));
   if (g_gameScrollDemo > 0) {
     // Screenshot aid: park the Game Mode tab so the overlay settings block is on
     // screen, not at the very bottom past it.
+    // The page owns the scroll now that the tab's own wrapper child is gone.
     static int shown = 0;
     if (shown < 4) {
       const float maxY = ImGui::GetScrollMaxY();
@@ -2182,9 +2353,19 @@ void UiRuntime::drawGame() {
   for (size_t i = 0; i < games.size(); i++) {
     ImGui::PushID((int)i);
     ImGui::AlignTextToFramePadding();
-    Txt(FitName(games[i], ImGui::GetContentRegionAvail().x - 96 * scale_).c_str());
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
-    if (ImGui::SmallButton(Lbl("remove", lang, "rm").c_str())) removeIdx = (int)i;
+    const float nameW = ImGui::GetContentRegionAvail().x - 96 * scale_;
+    // Arabic draws the row from the right, so Remove sits at the far end and
+    // the exe name against the reading edge. The old SameLine(avail - 90) had
+    // no branch for it and put the button on top of the name.
+    if (gRtl) {
+      if (ImGui::SmallButton(Lbl("remove", lang, "rm").c_str())) removeIdx = (int)i;
+      ImGui::SameLine();
+      TxtEnd(FitName(games[i], nameW).c_str());
+    } else {
+      Txt(FitName(games[i], nameW).c_str());
+      ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
+      if (ImGui::SmallButton(Lbl("remove", lang, "rm").c_str())) removeIdx = (int)i;
+    }
     ImGui::PopID();
   }
   ImGui::EndChild();
@@ -2208,7 +2389,6 @@ void UiRuntime::drawGame() {
   }
   if (removeIdx >= 0) { games.erase(games.begin() + removeIdx); changed = true; }
   CardEnd();
-  ImGui::EndChild();
 
   if (changed) {
     lk.lock();
@@ -2428,9 +2608,9 @@ void UiRuntime::drawDoctor() {
   ImGui::BeginChild("##verdict", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
   std::string tk = std::string(vk) + "_t", dk = std::string(vk) + "_d";
   ImGui::PushStyleColor(ImGuiCol_Text, vc);
-  ImGui::SetWindowFontScale(20.f / 15.f);
+  SetSize(20.f / 15.f);
   TxtWrap(Tr(tk.c_str(), lang));
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   ImGui::PopStyleColor();
   TxtWrap(Tr(dk.c_str(), lang));
   if (s.done) {
@@ -2474,10 +2654,10 @@ void UiRuntime::drawDoctor() {
         bool bad = x.sent >= 20 && x.lossPct() >= 1.5;
         ImGui::PushStyleColor(ImGuiCol_Text, bad ? t.danger : t.text);
         std::snprintf(b, sizeof b, "%.1f%%  (%d/%d)", x.lossPct(), x.lost, x.sent);
-        Txt(b);
+        TxtCell(b);
         ImGui::PopStyleColor();
-        ImGui::TableSetColumnIndex(2); std::snprintf(b, sizeof b, "%.0f ms", x.avg); Txt(b);
-        ImGui::TableSetColumnIndex(3); std::snprintf(b, sizeof b, "%.0f ms", x.jitter); Txt(b);
+        ImGui::TableSetColumnIndex(2); std::snprintf(b, sizeof b, "%.0f ms", x.avg); TxtCell(b);
+        ImGui::TableSetColumnIndex(3); std::snprintf(b, sizeof b, "%.0f ms", x.jitter); TxtCell(b);
       }
       ImGui::EndTable();
     }
@@ -2501,7 +2681,6 @@ void UiRuntime::drawSettings() {
   const Theme& t = GetTheme(theme);
   bool changed = false;
   // The three cards are taller than a short window, so the whole page scrolls.
-  ImGui::BeginChild("##setscroll", ImVec2(0, 0));
   const float cardW = ImGui::GetContentRegionAvail().x;
   const float gap = 12 * scale_;
   CardBeginAuto("##setlook", cardW, t, scale_);
@@ -2516,15 +2695,13 @@ void UiRuntime::drawSettings() {
   Txt(Tr("language", lang));
   const std::string arDisp = ShapeArabicUtf8("العربية");
   std::string arName = arDisp + "###arbtn2";
-  if (gRtl) {
-    // The pair starts at the reading edge, so both buttons move right together.
-    const float pad2 = ImGui::GetStyle().FramePadding.x * 2;
-    ItemRight(ImGui::CalcTextSize("English").x + pad2 + ImGui::GetStyle().ItemSpacing.x +
-              ImGui::CalcTextSize(arDisp.c_str()).x + pad2);
-  }
-  if (ImGui::Button("English")) { lang = 0; changed = true; }
-  ImGui::SameLine();
-  if (ImGui::Button(arName.c_str())) { lang = 1; changed = true; }
+  // Reading order, starting at the reading edge: English then العربية, which
+  // in Arabic puts English at the right. SameLine after a right-aligned button
+  // used to put the second one past the card's right edge.
+  const char* langLabels[2] = {"English###enbtn2", arName.c_str()};
+  const int langHit = ButtonRow(langLabels, 2, ImGui::GetStyle().ItemSpacing.x);
+  if (langHit == 0) { lang = 0; changed = true; }
+  else if (langHit == 1) { lang = 1; changed = true; }
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##setstart", cardW, t, scale_);
@@ -2563,7 +2740,7 @@ void UiRuntime::drawSettings() {
   }
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(Tr("vpn_https", lang));
+  TxtEnd(Tr("vpn_https", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("vpn_https_hint", lang));
   ImGui::PopStyleColor();
@@ -2575,14 +2752,13 @@ void UiRuntime::drawSettings() {
   if (Toggle("##panic", &panic, t)) st_->eng->setPanic(panic);
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  Txt(Tr("panic_btn", lang));
+  TxtEnd(Tr("panic_btn", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  Txt(Tr("hotkey", lang));
+  TxtEnd(Tr("hotkey", lang));
   ImGui::Dummy(ImVec2(0, 6));
   TxtWrap(Tr("tray_hint", lang));
   ImGui::PopStyleColor();
   CardEnd();
-  ImGui::EndChild();
   if (changed) {
     lk.lock();
     cfg.theme = theme;
@@ -2607,7 +2783,6 @@ void UiRuntime::drawFeatures() {
   const Theme& t = GetTheme(theme);
   // One card holds the whole page, so a short window scrolls instead of
   // squeezing the last feature out of view.
-  ImGui::BeginChild("##featscroll", ImVec2(0, 0));
   const float cardW = ImGui::GetContentRegionAvail().x;
   CardBeginAuto("##feat", cardW, t, scale_);
   CardTitle(Tr("feat_head", lang), nullptr, t, scale_);
@@ -2626,7 +2801,6 @@ void UiRuntime::drawFeatures() {
     TxtWrap(Tr(dk, lang));
   }
   CardEnd();
-  ImGui::EndChild();
 }
 
 // ---------------------------------------------------------------- Limits tab
@@ -2838,9 +3012,9 @@ void UiRuntime::drawLimits() {
       // The controls mirror with the reading direction, and the amount carries
       // its unit: a bare "0" beside a "Top up" button is a field he has to guess.
       const char* unit = Tr("q_mb", lang);
-      ImGui::SetWindowFontScale(12.f / 15.f);
+      SetSize(12.f / 15.f);
       const float wUnit = ImGui::CalcTextSize(unit).x;
-      ImGui::SetWindowFontScale(1.0f);
+      SetSize(1.0f);
       const float qw[5] = {140 * scale_, 90 * scale_, wUnit, BtnW(Tr("q_topup", lang)),
                            BtnW(Tr("q_reset", lang))};
       const float qg[5] = {8 * scale_, 4 * scale_, 6 * scale_, 6 * scale_, 0.f};
@@ -2886,9 +3060,9 @@ void UiRuntime::drawLimits() {
           case 2:
             ImGui::AlignTextToFramePadding();
             ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-            ImGui::SetWindowFontScale(12.f / 15.f);
+            SetSize(12.f / 15.f);
             ImGui::TextUnformatted(unit);
-            ImGui::SetWindowFontScale(1.0f);
+            SetSize(1.0f);
             ImGui::PopStyleColor();
             break;
           case 3:
@@ -2909,9 +3083,9 @@ void UiRuntime::drawLimits() {
     RowSep(scale_);
     // Same mirroring as the row above, and the amount says its unit.
     const char* aunit = Tr("q_mb", lang);
-    ImGui::SetWindowFontScale(12.f / 15.f);
+    SetSize(12.f / 15.f);
     const float awUnit = ImGui::CalcTextSize(aunit).x;
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     const float aw[5] = {220 * scale_, 110 * scale_, awUnit, 140 * scale_, BtnW(Tr("q_add", lang))};
     const float ag[5] = {8 * scale_, 8 * scale_, 4 * scale_, 8 * scale_, 0.f};
     const float amaxX = ImGui::GetWindowContentRegionMax().x;
@@ -2936,9 +3110,9 @@ void UiRuntime::drawLimits() {
         case 2:
           ImGui::AlignTextToFramePadding();
           ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-          ImGui::SetWindowFontScale(12.f / 15.f);
+          SetSize(12.f / 15.f);
           ImGui::TextUnformatted(aunit);
-          ImGui::SetWindowFontScale(1.0f);
+          SetSize(1.0f);
           ImGui::PopStyleColor();
           break;
         case 3:
@@ -2998,10 +3172,10 @@ void UiRuntime::drawLimits() {
       }
       const float tw = ImGui::GetFrameHeight() * 0.78f * 1.85f;
       const float wName = ImGui::CalcTextSize(nameTxt).x;
-      ImGui::SetWindowFontScale(12.f / 15.f);
+      SetSize(12.f / 15.f);
       const float wSpec = ImGui::CalcTextSize(spec).x;
       const float wKB = ImGui::CalcTextSize("KB/s").x;
-      ImGui::SetWindowFontScale(1.0f);
+      SetSize(1.0f);
       const float rw[9] = {28 * scale_, wName, wSpec, 70 * scale_, wKB, 70 * scale_, tw, tw, 24 * scale_};
       const float rg[9] = {8 * scale_, 10 * scale_, 10 * scale_, 4 * scale_, 4 * scale_, 6 * scale_,
                            6 * scale_, 6 * scale_, 0.f};
@@ -3042,9 +3216,9 @@ void UiRuntime::drawLimits() {
           case 2:
             ImGui::AlignTextToFramePadding();
             ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-            ImGui::SetWindowFontScale(12.f / 15.f);
+            SetSize(12.f / 15.f);
             ImGui::TextUnformatted(spec);
-            ImGui::SetWindowFontScale(1.0f);
+            SetSize(1.0f);
             ImGui::PopStyleColor();
             break;
           case 3:
@@ -3054,9 +3228,9 @@ void UiRuntime::drawLimits() {
           case 4:
             ImGui::AlignTextToFramePadding();
             ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-            ImGui::SetWindowFontScale(12.f / 15.f);
+            SetSize(12.f / 15.f);
             ImGui::TextUnformatted("KB/s");
-            ImGui::SetWindowFontScale(1.0f);
+            SetSize(1.0f);
             ImGui::PopStyleColor();
             break;
           case 5:
@@ -3098,9 +3272,9 @@ void UiRuntime::drawLimits() {
     }
     RowSep(scale_);
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::SetWindowFontScale(12.f / 15.f);
+    SetSize(12.f / 15.f);
     TxtWrap(Tr("f_fields", lang));
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     ImGui::PopStyleColor();
     // One row, one reading order, and a caption over every field: a bare 0 in a
     // box says nothing about which of the five numbers it is. The row mirrors
@@ -3119,7 +3293,7 @@ void UiRuntime::drawLimits() {
     const bool frtl = gRtl && ffit;
     const float fstart = frtl ? fmaxX - ftotal : ImGui::GetCursorPosX();
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::SetWindowFontScale(12.f / 15.f);
+    SetSize(12.f / 15.f);
     for (int k = 0; k < 8; k++) {
       const int idx = frtl ? 7 - k : k;
       const char* cap = Tr(kCap[idx], lang);
@@ -3129,7 +3303,7 @@ void UiRuntime::drawLimits() {
       if (k == 0) ImGui::SetCursorPosX(x); else ImGui::SameLine(x);
       ImGui::TextUnformatted(cap);
     }
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     ImGui::PopStyleColor();
     for (int k = 0; k < 9; k++) {
       const int idx = frtl ? 8 - k : k;
@@ -3338,11 +3512,11 @@ void UiRuntime::drawHistory() {
       }
       ImGui::Dummy(ImVec2(availW, h));
       ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      ImGui::SetWindowFontScale(12.f / 15.f);
-      ImGui::TextUnformatted(histDays_.size() > 1
+      SetSize(12.f / 15.f);
+      Txt(histDays_.size() > 1
                                  ? (stats::DayText(histDays_.front().day) + "  ..  " + stats::DayText(histDays_.back().day)).c_str()
                                  : stats::DayText(histDays_.back().day).c_str());
-      ImGui::SetWindowFontScale(1.0f);
+      SetSize(1.0f);
       ImGui::PopStyleColor();
     }
     RowSep(scale_);
@@ -3360,11 +3534,11 @@ void UiRuntime::drawHistory() {
       ImGui::TextUnformatted(txt);
     };
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::SetWindowFontScale(12.f / 15.f);
+    SetSize(12.f / 15.f);
     cellAt(Tr("h_date", lang), colDay, true);
     cellAt(Tr("h_down", lang), colDown, false);
     cellAt(Tr("h_up", lang), colUp, false);
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     ImGui::PopStyleColor();
     for (size_t i = histDays_.size(); i > 0; i--) {
       const stats::Day& d = histDays_[i - 1];
@@ -3443,10 +3617,10 @@ void UiRuntime::drawHistory() {
     if (e.remotePort) rem += ":" + std::to_string(e.remotePort);
     const std::string verdictTxt = VerdictText(e.verdict, lang);
     const char* ruleTxt = e.rule.empty() ? "-" : e.rule.c_str();
-    ImGui::SetWindowFontScale(12.f / 15.f);
+    SetSize(12.f / 15.f);
     float lw[5] = {ImGui::CalcTextSize(when).x, 0.f, ImGui::CalcTextSize(rem.c_str()).x,
                    ImGui::CalcTextSize(verdictTxt.c_str()).x, ImGui::CalcTextSize(ruleTxt).x};
-    ImGui::SetWindowFontScale(1.0f);
+    SetSize(1.0f);
     lw[1] = ImGui::CalcTextSize(appTxt).x;
     const float lg[5] = {8 * scale_, 8 * scale_, 8 * scale_, 8 * scale_, 0.f};
     const float lmaxX = ImGui::GetWindowContentRegionMax().x;
@@ -3462,9 +3636,9 @@ void UiRuntime::drawHistory() {
       switch (idx) {
         case 0:
           ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-          ImGui::SetWindowFontScale(12.f / 15.f);
+          SetSize(12.f / 15.f);
           ImGui::TextUnformatted(when);
-          ImGui::SetWindowFontScale(1.0f);
+          SetSize(1.0f);
           ImGui::PopStyleColor();
           break;
         case 1:
@@ -3472,23 +3646,23 @@ void UiRuntime::drawHistory() {
           break;
         case 2:
           ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-          ImGui::SetWindowFontScale(12.f / 15.f);
+          SetSize(12.f / 15.f);
           ImGui::TextUnformatted(rem.c_str());
-          ImGui::SetWindowFontScale(1.0f);
+          SetSize(1.0f);
           ImGui::PopStyleColor();
           break;
         case 3:
           ImGui::PushStyleColor(ImGuiCol_Text, VerdictColor(e.verdict, t));
-          ImGui::SetWindowFontScale(12.f / 15.f);
+          SetSize(12.f / 15.f);
           ImGui::TextUnformatted(verdictTxt.c_str());
-          ImGui::SetWindowFontScale(1.0f);
+          SetSize(1.0f);
           ImGui::PopStyleColor();
           break;
         default:
           ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-          ImGui::SetWindowFontScale(12.f / 15.f);
+          SetSize(12.f / 15.f);
           ImGui::TextUnformatted(ruleTxt);
-          ImGui::SetWindowFontScale(1.0f);
+          SetSize(1.0f);
           ImGui::PopStyleColor();
           break;
       }
@@ -3506,7 +3680,6 @@ void UiRuntime::drawAbout() {
     theme = cfg.theme;
   }
   const Theme& t = GetTheme(theme);
-  ImGui::BeginChild("##aboutscroll", ImVec2(0, 0));
   const float cardW = ImGui::GetContentRegionAvail().x;
   const float gap = 12 * scale_;
   CardBeginAuto("##aboutbrand", cardW, t, scale_);
@@ -3528,11 +3701,11 @@ void UiRuntime::drawAbout() {
   ImGui::Dummy(ImVec2(s, s));
   ImGui::SameLine(0, 24 * scale_);
   ImGui::BeginGroup();
-  ImGui::SetWindowFontScale(20.f / 15.f);
+  SetSize(20.f / 15.f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
   Txt("FlowLock");
   ImGui::PopStyleColor();
-  ImGui::SetWindowFontScale(1.0f);
+  SetSize(1.0f);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   Txt(Tr("about_by", lang));
   Txt(Tr("about_tag", lang));
@@ -3575,7 +3748,6 @@ void UiRuntime::drawAbout() {
   if (ImGui::Button(Lbl("support_email", lang, "em").c_str()))
     ShellExecuteW(hwnd_, L"open", L"mailto:vyron.tvn@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
   CardEnd();
-  ImGui::EndChild();
 }
 
 void UiRuntime::drawVpn() {
@@ -3589,7 +3761,6 @@ void UiRuntime::drawVpn() {
   const Theme& t = GetTheme(theme);
   // The page scrolls inside the shell like every other tab, so the buttons at
   // the bottom are reachable in a short window.
-  ImGui::BeginChild("##vpnscroll", ImVec2(0, 0));
   const float cardW = ImGui::GetContentRegionAvail().x;
   relays::Tick();  // the 30-minute refresh of the country list
   vpn::State state = vpn::GetState();
@@ -3837,7 +4008,6 @@ void UiRuntime::drawVpn() {
     ImGui::PopStyleColor();
   }
   ImGui::PopStyleColor();
-  ImGui::EndChild();
 }
 
 // ---- Voice Fix tab: consented download of TalkU's official installer ------
@@ -3923,7 +4093,6 @@ void UiRuntime::drawVoiceFix() {
 
   // The page is a stack of two cards, so a short window scrolls instead of
   // clipping the buttons at the bottom.
-  ImGui::BeginChild("##vfscroll", ImVec2(0, 0));
   const float cardW = ImGui::GetContentRegionAvail().x;
   const float gap = 12 * scale_;
   CardBeginAuto("##vfhead", cardW, t, scale_);
@@ -3960,17 +4129,15 @@ void UiRuntime::drawVoiceFix() {
     // press is informed consent (no extra confirmation screen).
     TxtWrap(Tr("vf_consent", lang));
     ImGui::Dummy(ImVec2(0, 6));
-    if (gRtl) {
-      // Mirrored: the quiet link sits at the far end, the button at the right.
-      if (ImGui::SmallButton(Lbl("vf_or_page", lang, "vfpage").c_str()))
-        ShellExecuteW(hwnd_, L"open", L"https://github.com/xmope/TalkU/releases", nullptr, nullptr,
-                      SW_SHOWNORMAL);
-      ImGui::SameLine();
-      if (ButtonStart(Lbl("vf_install", lang, "vfinst").c_str())) VfStartDownload();
-    } else {
-      if (ImGui::Button(Lbl("vf_install", lang, "vfinst").c_str())) VfStartDownload();
-      ImGui::SameLine();
-      if (ImGui::SmallButton(Lbl("vf_or_page", lang, "vfpage").c_str()))
+    {
+      // One measured row: the install button at the reading start, the quiet
+      // link to the official page beside it, in either language.
+      const std::string vfInst = Lbl("vf_install", lang, "vfinst");
+      const std::string vfPage = Lbl("vf_or_page", lang, "vfpage");
+      const char* vfLabels[2] = {vfInst.c_str(), vfPage.c_str()};
+      const int vfHit = ButtonRow(vfLabels, 2, 10 * scale_, true);
+      if (vfHit == 0) VfStartDownload();
+      else if (vfHit == 1)
         ShellExecuteW(hwnd_, L"open", L"https://github.com/xmope/TalkU/releases", nullptr, nullptr,
                       SW_SHOWNORMAL);
     }
@@ -4016,15 +4183,13 @@ void UiRuntime::drawVoiceFix() {
       if (!f.empty()) DeleteFileW(f.c_str());
       g_vfState = VfDl::Idle;
     };
-    if (gRtl) {
-      // Mirrored: the quiet discard sits at the far end, the button at the right.
-      if (ImGui::SmallButton(Lbl("vf_cancel", lang, "vfdel").c_str())) doDiscard();
-      ImGui::SameLine();
-      if (ButtonStart(Lbl("vf_run", lang, "vfrun").c_str())) doRun();
-    } else {
-      if (ButtonStart(Lbl("vf_run", lang, "vfrun").c_str())) doRun();
-      ImGui::SameLine();
-      if (ImGui::SmallButton(Lbl("vf_cancel", lang, "vfdel").c_str())) doDiscard();
+    {
+      const std::string vfRun = Lbl("vf_run", lang, "vfrun");
+      const std::string vfDel = Lbl("vf_cancel", lang, "vfdel");
+      const char* vfLabels[2] = {vfRun.c_str(), vfDel.c_str()};
+      const int vfHit = ButtonRow(vfLabels, 2, 10 * scale_, true);
+      if (vfHit == 0) doRun();
+      else if (vfHit == 1) doDiscard();
     }
   } else {
     ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
@@ -4041,17 +4206,15 @@ void UiRuntime::drawVoiceFix() {
       ImGui::PopStyleColor();
     }
     ImGui::Dummy(ImVec2(0, 4));
-    if (gRtl) {
-      if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel2").c_str())) g_vfState = VfDl::Idle;
-      ImGui::SameLine();
-      if (ButtonStart(Lbl("vf_retry", lang, "vfretry").c_str())) VfStartDownload();
-    } else {
-      if (ButtonStart(Lbl("vf_retry", lang, "vfretry").c_str())) VfStartDownload();
-      ImGui::SameLine();
-      if (ImGui::Button(Lbl("vf_cancel", lang, "vfcancel2").c_str())) g_vfState = VfDl::Idle;
+    {
+      const std::string vfRetry = Lbl("vf_retry", lang, "vfretry");
+      const std::string vfCancel = Lbl("vf_cancel", lang, "vfcancel2");
+      const char* vfLabels[2] = {vfRetry.c_str(), vfCancel.c_str()};
+      const int vfHit = ButtonRow(vfLabels, 2, 10 * scale_);
+      if (vfHit == 0) VfStartDownload();
+      else if (vfHit == 1) g_vfState = VfDl::Idle;
     }
     }
   }
   CardEnd();
-  ImGui::EndChild();
 }
