@@ -35,30 +35,81 @@ jobs:
           Copy-Item build/FlowLock.map dist/ -ErrorAction SilentlyContinue
           Copy-Item LICENSE, README.md dist/FlowLock/
           Get-ChildItem dist/FlowLock
+      - name: Stage the bundled VPN client
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          # The OpenVPN mode needs a client and an adapter driver on the machine.
+          # Both ship inside this setup, so nothing is downloaded and nothing is
+          # installed by the user. Both packages are pinned by hash: the bytes
+          # that go into the installer are the ones this build checked.
+          $ErrorActionPreference = 'Stop'
+          $msi = "$env:TEMP\openvpn.msi"
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-amd64.msi' -OutFile $msi -TimeoutSec 240
+          $want = '31809e97debe44c12be06ed892c2a43e55b67b31cb852827b7ec8f2d6c0b8dc6'
+          $got = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+          Write-Host "TEST client msi sha256=$got"
+          if ($got -ne $want) { throw "openvpn package hash mismatch: $got" }
+          $ext = "$env:TEMP\ovpnext"
+          Start-Process msiexec.exe -ArgumentList '/a',"`"$msi`"",'/qn',"TARGETDIR=`"$ext`"" -Wait | Out-Null
+          $src = (Get-ChildItem $ext -Recurse -Filter openvpn.exe | Select-Object -First 1).Directory.FullName
+          $dst = 'dist/FlowLock/openvpn'
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          foreach ($f in @('openvpn.exe','tapctl.exe','libcrypto-3-x64.dll','libssl-3-x64.dll','libpkcs11-helper-1.dll','vcruntime140.dll')) {
+            Copy-Item (Join-Path $src $f) (Join-Path $dst $f) -Force
+          }
+          $lic = Get-ChildItem $ext -Recurse -Filter license.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName (Join-Path $dst 'LICENSE-OpenVPN.txt') -Force }
+          Copy-Item 'installer/openvpn-source-offer.txt' (Join-Path $dst 'SOURCE-OFFER.txt') -Force
+
+          # The adapter driver: the official tap-windows6 package, unpacked, so
+          # the signed .inf/.sys/.cat ship as files and the setup registers them
+          # itself. No installer of theirs runs.
+          $dz = "$env:TEMP\tapdist.zip"
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip' -OutFile $dz -TimeoutSec 180
+          $dw = '36e2609b7ceefedcb978ce5c48caf9e0e5af83423717c4e2e3c1d7ebca8f62a5'
+          $dg = (Get-FileHash $dz -Algorithm SHA256).Hash.ToLower()
+          Write-Host "TEST driver zip sha256=$dg"
+          if ($dg -ne $dw) { throw "driver package hash mismatch: $dg" }
+          Expand-Archive -Path $dz -DestinationPath "$env:TEMP\tapdist" -Force
+          $drv = Join-Path $dst 'driver'
+          New-Item -ItemType Directory -Force -Path $drv | Out-Null
+          $amd = (Get-ChildItem "$env:TEMP\tapdist" -Recurse -Filter OemVista.inf | Where-Object { $_.FullName -match 'amd64' } | Select-Object -First 1).Directory.FullName
+          foreach ($f in @('OemVista.inf','tap0901.sys','tap0901.cat','devcon.exe')) {
+            Copy-Item (Join-Path $amd $f) (Join-Path $drv $f) -Force
+          }
+          Get-ChildItem $dst -Recurse -File | ForEach-Object { Write-Host "TEST client $($_.Name) $($_.Length)" }
+          foreach ($need in @('openvpn.exe','tapctl.exe','driver\OemVista.inf','driver\tap0901.sys','driver\tap0901.cat')) {
+            if (-not (Test-Path (Join-Path $dst $need))) { throw "bundled client incomplete: $need" }
+          }
+
       - name: OpenVPN over TCP 443 connect test (the bundled client, the app's own path)
         shell: pwsh
         timeout-minutes: 14
         continue-on-error: true
         run: |
-          # The same test as the L2TP one above, but through the bundled client:
-          # the app writes the relay's config with proto tcp and port 443, starts
-          # the client it ships with, and proves traffic leaves from the relay.
-          # The adapter, from the files the installer ships and the same way it
-          # installs them. Doing it here also proves the bundled driver package
-          # is usable on a machine where nothing else was installed.
+          # The same test as the L2TP one, but through the bundled client: the app
+          # writes the relay's config with proto tcp and port 443, starts the
+          # client it ships with, and proves traffic leaves from the relay.
+          $ErrorActionPreference = 'Stop'
+          foreach ($f in @('dist/FlowLock/openvpn/openvpn.exe','dist/FlowLock/openvpn/tapctl.exe',
+                           'dist/FlowLock/openvpn/driver/OemVista.inf')) {
+            if (-not (Test-Path $f)) { Write-Host "TEST ovpn-connect MISSING $f"; exit 1 }
+          }
           $pp = Start-Process pnputil.exe -ArgumentList '/add-driver',"`"$PWD\dist\FlowLock\openvpn\driver\OemVista.inf`"",'/install' -Wait -PassThru -NoNewWindow
           Write-Host "TEST ovpn-driver pnputil exit=$($pp.ExitCode)"
-          & "$PWD\dist\FlowLock\openvpn\tapctl.exe" create --name "FlowLock VPN" 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter $_" }
-          & "$PWD\dist\FlowLock\openvpn\tapctl.exe" list 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter-list $_" }
+          $tapctl = "$PWD\dist\FlowLock\openvpn\tapctl.exe"
+          & $tapctl create --name "FlowLock VPN" 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter $_" }
+          & $tapctl list 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter-list $_" }
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP","--vpn-mode=ovpn" -PassThru -Wait
           Write-Host "TEST ovpn-connect exit=$($p.ExitCode) (0 = connected over TCP 443 through the bundled client, watchdog caught a hangup, internet back)"
-          Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-connect.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST ovpn-connect $_" }
-          # A failed run must be visible as a failed step, not a green tick: this
-          # step is the gate on the OpenVPN mode.
-          if ($p.ExitCode -ne 0) { Write-Host "TEST ovpn-connect GATE-FAILED"; exit 1 }
-          # Leave nothing behind on the runner.
+          $txt = Join-Path $env:APPDATA "FlowLock\vpn-connect.txt"
+          if (Test-Path $txt) { Get-Content $txt | ForEach-Object { Write-Host "TEST ovpn-connect $_" } }
+          else { Write-Host "TEST ovpn-connect NO-TRANSCRIPT" }
           Get-Process openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          & "$env:ProgramFiles\FlowLock\openvpn\tapctl.exe" delete "FlowLock VPN" 2>&1 | Out-Null
+          & $tapctl delete "FlowLock VPN" 2>&1 | Out-Null
+          # A failed run must be a failed step, not a green tick.
+          if ($p.ExitCode -ne 0) { Write-Host "TEST ovpn-connect GATE-FAILED"; exit 1 }
 
       - name: Wording guard (no banned safety claims)
         shell: pwsh
@@ -589,54 +640,6 @@ jobs:
           if (-not $got) { Write-Host "TEST seed none"; exit 0 }
           Set-Content -Path "dist/FlowLock/relays-seed.txt" -Value $got -Encoding utf8
           Write-Host "TEST seed written bytes=$((Get-Item 'dist/FlowLock/relays-seed.txt').Length)"
-
-      - name: Stage the bundled VPN client
-        shell: pwsh
-        timeout-minutes: 10
-        run: |
-          # The OpenVPN mode needs a client and an adapter driver on the machine.
-          # Both ship inside this setup, so nothing is downloaded and nothing is
-          # installed by the user. Both packages are pinned by hash: the bytes
-          # that go into the installer are the ones this build checked.
-          $ErrorActionPreference = 'Stop'
-          $msi = "$env:TEMP\openvpn.msi"
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-amd64.msi' -OutFile $msi -TimeoutSec 240
-          $want = '31809e97debe44c12be06ed892c2a43e55b67b31cb852827b7ec8f2d6c0b8dc6'
-          $got = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
-          Write-Host "TEST client msi sha256=$got"
-          if ($got -ne $want) { throw "openvpn package hash mismatch: $got" }
-          $ext = "$env:TEMP\ovpnext"
-          Start-Process msiexec.exe -ArgumentList '/a',"`"$msi`"",'/qn',"TARGETDIR=`"$ext`"" -Wait | Out-Null
-          $src = (Get-ChildItem $ext -Recurse -Filter openvpn.exe | Select-Object -First 1).Directory.FullName
-          $dst = 'dist/FlowLock/openvpn'
-          New-Item -ItemType Directory -Force -Path $dst | Out-Null
-          foreach ($f in @('openvpn.exe','tapctl.exe','libcrypto-3-x64.dll','libssl-3-x64.dll','libpkcs11-helper-1.dll','vcruntime140.dll')) {
-            Copy-Item (Join-Path $src $f) (Join-Path $dst $f) -Force
-          }
-          $lic = Get-ChildItem $ext -Recurse -Filter license.txt | Select-Object -First 1
-          if ($lic) { Copy-Item $lic.FullName (Join-Path $dst 'LICENSE-OpenVPN.txt') -Force }
-          Copy-Item 'installer/openvpn-source-offer.txt' (Join-Path $dst 'SOURCE-OFFER.txt') -Force
-
-          # The adapter driver: the official tap-windows6 package, unpacked, so
-          # the signed .inf/.sys/.cat ship as files and the setup registers them
-          # itself. No installer of theirs runs.
-          $dz = "$env:TEMP\tapdist.zip"
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip' -OutFile $dz -TimeoutSec 180
-          $dw = '36e2609b7ceefedcb978ce5c48caf9e0e5af83423717c4e2e3c1d7ebca8f62a5'
-          $dg = (Get-FileHash $dz -Algorithm SHA256).Hash.ToLower()
-          Write-Host "TEST driver zip sha256=$dg"
-          if ($dg -ne $dw) { throw "driver package hash mismatch: $dg" }
-          Expand-Archive -Path $dz -DestinationPath "$env:TEMP\tapdist" -Force
-          $drv = Join-Path $dst 'driver'
-          New-Item -ItemType Directory -Force -Path $drv | Out-Null
-          $amd = (Get-ChildItem "$env:TEMP\tapdist" -Recurse -Filter OemVista.inf | Where-Object { $_.FullName -match 'amd64' } | Select-Object -First 1).Directory.FullName
-          foreach ($f in @('OemVista.inf','tap0901.sys','tap0901.cat','devcon.exe')) {
-            Copy-Item (Join-Path $amd $f) (Join-Path $drv $f) -Force
-          }
-          Get-ChildItem $dst -Recurse -File | ForEach-Object { Write-Host "TEST client $($_.Name) $($_.Length)" }
-          foreach ($need in @('openvpn.exe','tapctl.exe','driver\OemVista.inf','driver\tap0901.sys','driver\tap0901.cat')) {
-            if (-not (Test-Path (Join-Path $dst $need))) { throw "bundled client incomplete: $need" }
-          }
 
       - name: Build installer (Inno Setup)
         shell: pwsh
