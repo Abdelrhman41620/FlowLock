@@ -48,6 +48,23 @@ jobs:
           $raw = (Invoke-WebRequest -UseBasicParsing -Uri 'https://www.vpngate.net/api/iphone/' -TimeoutSec 60).Content
           $lines = $raw -split "`n" | Where-Object { $_ -notmatch '^\*' -and $_ -notmatch '^#' -and $_.Trim() -ne '' }
           Write-Host "PROBE rows=$($lines.Count)"
+          # The adapter. The package's own installer creates one from a driver
+          # bundle it carries internally, so the extracted tree has no .inf to
+          # point at. Find whatever driver files the MSI carries, and see what
+          # the extracted tools can create on their own.
+          $sevenz = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $sevenz) { $sevenz = "C:\Program Files\7-Zip\7z.exe" }
+          if (Test-Path $sevenz) {
+            & $sevenz x $msi "-o$env:TEMP\msicab" -y | Out-Null
+            Get-ChildItem "$env:TEMP\msicab" -Recurse -Include *.cab,*.inf,*.sys,*.cat | ForEach-Object { Write-Host "PROBE cab $($_.Name) $($_.Length)" }
+          } else { Write-Host "PROBE no-7zip" }
+          $tapctl = Get-ChildItem $ext -Recurse -Filter tapctl.exe | Select-Object -First 1
+          if ($tapctl) {
+            & $tapctl.FullName create 2>&1 | ForEach-Object { Write-Host "PROBE tapctl $_" }
+            & $tapctl.FullName list 2>&1 | ForEach-Object { Write-Host "PROBE tapctl-list $_" }
+          }
+          Get-NetAdapter | ForEach-Object { Write-Host "PROBE adapter-before $($_.Name) | $($_.InterfaceDescription) | $($_.Status)" }
+
           $tried = 0
           foreach ($row in $lines) {
             if ($tried -ge 6) { break }
