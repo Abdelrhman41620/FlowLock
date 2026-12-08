@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(FlowLock VERSION 1.5.4 LANGUAGES CXX RC)
+project(FlowLock VERSION 1.6.0 LANGUAGES CXX RC)
 
 # Short commit hash, shown on the About screen so bug reports name the build.
 # Passed as a generated header: command-line quoting of string defines is

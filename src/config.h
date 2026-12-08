@@ -9,7 +9,7 @@
 #include "core/quota.h"
 #include "core/connlimit.h"
 
-#define FLOWLOCK_VERSION "1.5.4"
+#define FLOWLOCK_VERSION "1.6.0"
 #if __has_include("flowlock_build.h")
 #include "flowlock_build.h"
 #endif

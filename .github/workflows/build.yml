@@ -565,6 +565,53 @@ jobs:
           Set-Content -Path "dist/FlowLock/relays-seed.txt" -Value $got -Encoding utf8
           Write-Host "TEST seed written bytes=$((Get-Item 'dist/FlowLock/relays-seed.txt').Length)"
 
+      - name: Stage the bundled VPN client
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          # The OpenVPN mode needs a client and an adapter driver on the machine.
+          # Both ship inside this setup, so nothing is downloaded and nothing is
+          # installed by the user. The package is pinned by hash: the bytes that
+          # go into the installer are the ones this build checked.
+          $ErrorActionPreference = 'Stop'
+          $msi = "$env:TEMP\openvpn.msi"
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-amd64.msi' -OutFile $msi -TimeoutSec 240
+          $want = '31809e97debe44c12be06ed892c2a43e55b67b31cb852827b7ec8f2d6c0b8dc6'
+          $got = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+          Write-Host "TEST client msi sha256=$got"
+          if ($got -ne $want) { throw "openvpn package hash mismatch: $got" }
+          $ext = "$env:TEMP\ovpnext"
+          Start-Process msiexec.exe -ArgumentList '/a',"`"$msi`"",'/qn',"TARGETDIR=`"$ext`"" -Wait | Out-Null
+          $src = (Get-ChildItem $ext -Recurse -Filter openvpn.exe | Select-Object -First 1).Directory.FullName
+          $dst = 'dist/FlowLock/openvpn'
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          foreach ($f in @('openvpn.exe','libcrypto-3-x64.dll','libssl-3-x64.dll','libpkcs11-helper-1.dll','vcruntime140.dll')) {
+            Copy-Item (Join-Path $src $f) (Join-Path $dst $f) -Force
+          }
+          $lic = Get-ChildItem $ext -Recurse -Filter license.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName (Join-Path $dst 'LICENSE-OpenVPN.txt') -Force }
+          Copy-Item 'installer/openvpn-source-offer.txt' (Join-Path $dst 'SOURCE-OFFER.txt') -Force
+
+          # The adapter driver, unpacked from the official driver package with
+          # 7-Zip so none of that package's own installer runs.
+          $sevenz = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $sevenz) { $sevenz = 'C:\Program Files\7-Zip\7z.exe' }
+          if (-not (Test-Path $sevenz)) { choco install 7zip -y --no-progress | Out-Null; $sevenz = 'C:\Program Files\7-Zip\7z.exe' }
+          $tw = "$env:TEMP\tapw6.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/OpenVPN/tap-windows6/releases/download/9.24.7/tap-windows-9.24.7-I601-Win10.exe' -OutFile $tw -TimeoutSec 180
+          Write-Host "TEST driver package sha256=$((Get-FileHash $tw -Algorithm SHA256).Hash.ToLower())"
+          & $sevenz x $tw "-o$env:TEMP\tapw6" -y | Out-Null
+          $drv = Join-Path $dst 'driver'
+          New-Item -ItemType Directory -Force -Path $drv | Out-Null
+          foreach ($pat in @('*.inf','*.sys','*.cat')) {
+            Get-ChildItem "$env:TEMP\tapw6" -Recurse -Filter $pat | ForEach-Object { Copy-Item $_.FullName (Join-Path $drv $_.Name) -Force }
+          }
+          $ti = Get-ChildItem "$env:TEMP\tapw6" -Recurse -Filter tapinstall.exe | Select-Object -First 1
+          if ($ti) { Copy-Item $ti.FullName (Join-Path $drv 'tapinstall.exe') -Force }
+          Get-ChildItem $dst -Recurse -File | ForEach-Object { Write-Host "TEST client $($_.FullName.Replace((Resolve-Path $dst).Path,'')) $($_.Length)" }
+          if (-not (Test-Path (Join-Path $drv 'tapinstall.exe'))) { throw 'driver package did not yield tapinstall.exe' }
+          if (-not (Get-ChildItem $drv -Filter *.inf)) { throw 'driver package did not yield an .inf' }
+
       - name: Build installer (Inno Setup)
         shell: pwsh
         timeout-minutes: 10
@@ -1443,7 +1490,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/release/downloads | Out-Null
           $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
           if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
-          $version = "1.5.4"
+          $version = "1.6.0"
           # Spark rejects .exe uploads, so the file ships as .bin. The .exe name is
           # what the page offers; the publisher's 302 plus Content-Disposition names it.
           $bin = "FlowLock-$version-setup.bin"

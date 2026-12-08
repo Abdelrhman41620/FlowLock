@@ -1,0 +1,20 @@
+FlowLock bundles the OpenVPN client, version 2.6.23 (OpenVPN Technologies, Inc.
+and the OpenVPN community), together with the tap-windows6 adapter driver.
+
+OpenVPN is free software under the GNU General Public License, version 2. The
+licence text ships beside this file as LICENSE-OpenVPN.txt, and the exact source
+code this build was made from is available from the project:
+
+    https://openvpn.net/community-downloads/
+    https://github.com/OpenVPN/openvpn/releases/tag/v2.6.23
+    https://github.com/OpenVPN/tap-windows6/releases/tag/9.24.7
+
+Written offer: VYRON will supply the complete corresponding source code for the
+bundled OpenVPN client and tap-windows6 driver, on physical media, for no more
+than the cost of the media and postage, to anyone who asks, for three years from
+the date this version of FlowLock was published. Ask at the support address
+published with FlowLock.
+
+FlowLock does not modify the bundled client. It writes a configuration file at
+connect time from the relay's own published settings and starts the client as a
+child process of its own service.
