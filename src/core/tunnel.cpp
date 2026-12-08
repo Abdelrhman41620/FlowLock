@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/ovpn.h"
 #include "util.h"
 
 #pragma comment(lib, "rasapi32.lib")
@@ -256,9 +257,15 @@ Phase CurrentPhase() {
   }
 }
 
-const char* TransportName() { return g_transport.load() == 1 ? "sstp" : "l2tp"; }
+const char* TransportName() {
+  if (ovpn::Alive()) return "openvpn";
+  return g_transport.load() == 1 ? "sstp" : "l2tp";
+}
 
 void Down() {
+  // The bundled client, when this attempt used it. It removes its own routes on
+  // the way out; nothing is left for the repair path to guess at.
+  ovpn::Down();
   if (g_conn) {
     RasHangUpW(g_conn);
     g_conn = nullptr;
@@ -273,6 +280,7 @@ void Down() {
 }
 
 bool Alive() {
+  if (ovpn::Alive()) return true;
   // The handle we dialled with is the direct answer; the enumeration is only a
   // fallback for a connection this process did not make.
   if (g_conn) {

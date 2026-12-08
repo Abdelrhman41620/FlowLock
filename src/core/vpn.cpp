@@ -12,6 +12,7 @@
 
 #include "core/netguard.h"
 #include "core/relays.h"
+#include "core/ovpn.h"
 #include "core/tunnel.h"
 
 namespace vpn {
@@ -28,6 +29,7 @@ std::atomic<bool> g_watchStop{false};
 std::string g_relayHost;  // guarded by g_m
 Stage g_stage = Stage::Idle;  // guarded by g_m
 std::string g_stageRelay;     // guarded by g_m
+std::string g_mode = "l2tp";  // guarded by g_m: the transport a connect uses
 netguard::Snapshot g_snap;
 
 // The whole attempt has to fit inside this. Two relays, one dial each, live in
@@ -111,7 +113,9 @@ void ConnectWorker(std::string code) {
     if (g_cancel || GetTickCount64() >= deadline) break;
     SetStage(Stage::SettingUp, r.ip);
     tunnelmask::Set(r.ip);
-    if (tunnel::Up(r, errKey, deadline)) {
+    const bool useOvpn = Mode() == "ovpn";
+    const bool ok = useOvpn ? ovpn::Up(r, errKey, deadline) : tunnel::Up(r, errKey, deadline);
+    if (ok) {
       up = true;
       usedHost = r.ip;
       break;
@@ -184,6 +188,19 @@ void DisconnectWorker() {
 }
 
 }  // namespace
+
+std::string Mode() {
+  std::lock_guard<std::mutex> lk(g_m);
+  return g_mode;
+}
+
+void SetMode(const std::string& mode) {
+  const std::string want = (mode == "ovpn") ? "ovpn" : "l2tp";
+  std::lock_guard<std::mutex> lk(g_m);
+  g_mode = want;
+}
+
+bool OvpnAvailable() { return ovpn::Available(); }
 
 std::string LocationId() { return relays::SelectedCode(); }
 

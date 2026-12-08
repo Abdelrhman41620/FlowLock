@@ -27,6 +27,13 @@ std::string StageTransport();
 // nothing has failed.
 std::string Detail();
 
+// Which transport a connect uses. "l2tp" is Windows' own dialler, which is
+// what every earlier build used; "ovpn" is the bundled OpenVPN client over TCP
+// 443, for lines that block L2TP. The choice is the user's and is remembered.
+std::string Mode();
+void SetMode(const std::string& mode);
+bool OvpnAvailable();
+
 std::string LocationId();  // the chosen country code
 void SelectLocation(const std::string& code);
 

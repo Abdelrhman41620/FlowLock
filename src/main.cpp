@@ -1550,6 +1550,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_state.firstRun = !std::filesystem::exists(FlowLockDataDir() / L"config.json");
   g_cfg.load();
   relays::SetHttpsOnly(g_cfg.vpnHttpsOnly);
+  vpn::SetMode(g_cfg.vpnMode);
   std::string engageArg;  // --engage=<exe>: tests force game mode on for a name
   {
     // optional preview switches used by the CI screenshot tour

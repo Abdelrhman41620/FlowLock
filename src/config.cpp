@@ -65,6 +65,7 @@ void Config::loadText(const std::string& text) {
     autostart = j.value("autostart", autostart);
     noDriver = j.value("noDriver", noDriver);
     lightMode = j.value("lightMode", lightMode);
+    vpnMode = j.value("vpnMode", vpnMode);
     vpnHttpsOnly = j.value("vpnHttpsOnly", vpnHttpsOnly);
     prioOn = j.value("prioOn", prioOn);
     lineDownKB = j.value("lineDownKB", lineDownKB);
@@ -165,6 +166,7 @@ std::string Config::saveText() {
     j["autostart"] = autostart;
     j["noDriver"] = noDriver;
     j["lightMode"] = lightMode;
+    j["vpnMode"] = vpnMode;
     j["vpnHttpsOnly"] = vpnHttpsOnly;
     j["prioOn"] = prioOn;
     j["lineDownKB"] = lineDownKB;

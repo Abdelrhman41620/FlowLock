@@ -51,6 +51,7 @@ struct Config {
   bool autostart = false;
   bool noDriver = false;                   // start without the WinDivert driver (Connection Doctor only)
   bool lightMode = false;                  // no driver: Windows Firewall blocks + QoS upload limits
+  std::string vpnMode = "l2tp";           // VPN transport: "l2tp" (Windows dial) or "ovpn" (bundled client, TCP 443)
   bool vpnHttpsOnly = false;               // VPN list: only fetch over HTTPS, never a plain-HTTP mirror
   // Priorities (0 Critical, 1 High, 2 Normal, 3 Low). An app not listed is Normal.
   bool prioOn = false;

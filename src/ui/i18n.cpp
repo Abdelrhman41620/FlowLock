@@ -251,6 +251,7 @@ const Entry kEntries[] = {
     {"vpn_e_tunnel", "The tunnel did not pass any traffic, so FlowLock closed it again and your normal connection is back. Nothing is left switched on.", "التونل ممرّاش أي ترافيك، فـFlowLock قفله تاني ونتك العادي رجع. مفيش حاجة شغالة دلوقتي."},
     {"vpn_e_route", "The tunnel is closed but the connection has not answered yet. Check your Wi-Fi or cable.", "التونل مقفول بس النت لسه مردّش. بص على الواي فاي أو الكابل."},
     {"vpn_e_install", "The VPN entry could not be created on this PC, so nothing was left behind. Try again.", "مدخل الـVPN ماتعملش على الجهاز، فمفيش حاجة اتسابت ورا. جرّب تاني."},
+    {"vpn_e_noclient", "The bundled VPN client is missing from this install, so nothing was attempted. Reinstall FlowLock to get it back.", "برنامج الـVPN المدمج مش موجود في التسطيبة دي، فمفيش حاجة اتحاولت. سطّب FlowLock تاني عشان يرجع."},
     {"vpn_e_dial_timeout", "The relay did not answer in time, so FlowLock stopped waiting and put everything back. Your normal connection was never touched.", "السيرفر مردّش في الوقت المسموح، فـFlowLock بطل يستنى ورجّع كل حاجة زي ما كانت. نتك العادي مامسّوش حاجة."},
     {"vf_failed", "The download failed. Nothing was installed.", "التحميل فشل. مفيش حاجة اتسطبّت."},
     {"vf_retry", "Try again", "حاول تاني"},
