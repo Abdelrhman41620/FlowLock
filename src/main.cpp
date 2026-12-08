@@ -849,6 +849,10 @@ static int SelfTestVpnConnect(std::string code) {
     << " public-during=" << during << " error=" << vpn::ErrorKey() << "\n";
   if (!tunnel::LastDetail().empty())
     f << "INFO tunnel-setup " << tunnel::LastDetail() << "\n";
+  f << "INFO transport " << vpn::StageTransport() << " mode=" << vpn::Mode() << "\n";
+  check("transport-mode", vpn::Mode() == "ovpn" ? std::string(vpn::StageTransport()) == "openvpn"
+                                                : std::string(vpn::StageTransport()) != "openvpn",
+        std::string(vpn::StageTransport()));
   check("connected", connected == vpn::State::Connected, std::string(vpn::ErrorKey()));
   check("leaves-from-relay", !during.empty() && during != before,
         during.empty() ? "no HTTPS through the tunnel" : during);
@@ -1525,6 +1529,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       if (at != std::wstring::npos) {
         std::wstring cc;
         if (at + 18 < c0.size() && c0[at + 18] == L'=') cc = c0.substr(at + 19);
+        // --vpn-mode=ovpn runs the same test through the bundled client over
+        // TCP 443 instead of Windows' own dialler.
+        if (c0.find(L"--vpn-mode=ovpn") != std::wstring::npos) vpn::SetMode("ovpn");
+        else vpn::SetMode("l2tp");
         return SelfTestVpnConnect(Narrow(cc));
       }
     }
