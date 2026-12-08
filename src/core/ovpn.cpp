@@ -105,7 +105,7 @@ bool WriteConfig(const vpngate::Relay& relay, const std::filesystem::path& cfg,
   out += "dev tun\n";
   out += "proto tcp\n";
   out += "remote " + relay.ip + " 443\n";
-  out += "auth-user-pass \"" + Narrow(auth.wstring()) + "\"\n";
+
   out += "nobind\n";
   out += "verb 4\n";
   size_t pos = 0;
@@ -197,20 +197,38 @@ bool Up(const vpngate::Relay& relay, std::string& errKey, unsigned long long dea
     std::ofstream p(pw, std::ios::binary | std::ios::trunc);
     p << kMgmtPw << "\n";
   }
+  const std::filesystem::path errf = dir / L"client-err.txt";
+  std::error_code ec2;
+  std::filesystem::remove(errf, ec2);
   const std::wstring exe = (ExeDir() / L"openvpn" / L"openvpn.exe").wstring();
   std::wstring cmd = L"\"" + exe + L"\" --config \"" + cfg.wstring() + L"\" --auth-user-pass \"" +
                      auth.wstring() + L"\" --log \"" + log.wstring() + L"\" --management 127.0.0.1 " +
                      std::to_wstring(kMgmtPort) + L" \"" + pw.wstring() +
                      L"\" --connect-timeout 12 --connect-retry-max 1 --ping 10 --ping-restart 60";
+  // The client's own output, captured rather than dropped: when it refuses its
+  // options it says so on stderr and never opens the log file, and then the
+  // exit code is all a hidden process leaves behind.
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  HANDLE hErr = CreateFileW(errf.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   STARTUPINFOW si{};
   si.cb = sizeof(si);
-  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.dwFlags = STARTF_USESHOWWINDOW | (hErr == INVALID_HANDLE_VALUE ? 0 : STARTF_USESTDHANDLES);
   si.wShowWindow = SW_HIDE;
+  if (hErr != INVALID_HANDLE_VALUE) {
+    si.hStdOutput = hErr;
+    si.hStdError = hErr;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  }
   PROCESS_INFORMATION pi{};
   std::vector<wchar_t> buf(cmd.begin(), cmd.end());
   buf.push_back(L'\0');
-  if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                      (ExeDir() / L"openvpn").c_str(), &si, &pi)) {
+  const BOOL started = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, hErr != INVALID_HANDLE_VALUE,
+                                      CREATE_NO_WINDOW, nullptr, (ExeDir() / L"openvpn").c_str(), &si, &pi);
+  if (hErr != INVALID_HANDLE_VALUE) CloseHandle(hErr);
+  if (!started) {
     SetTail("client start failed, error " + std::to_string(GetLastError()));
     errKey = "vpn_e_tunnel";
     return false;
@@ -250,7 +268,9 @@ bool Up(const vpngate::Relay& relay, std::string& errKey, unsigned long long dea
     // before writing one, the exit code is the only thing that says why.
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
-    last = "client-exit=" + std::to_string(code) + " log=" + (last.empty() ? "(empty)" : last);
+    std::string err = ReadTail(errf, 1200);
+    last = "client-exit=" + std::to_string(code) + " log=" + (last.empty() ? "(empty)" : last) +
+           " stderr=" + (err.empty() ? "(empty)" : err);
   }
   SetTail(last);
   if (!up) {

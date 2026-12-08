@@ -117,6 +117,9 @@ jobs:
             Get-ChildItem $ovpnd -File | ForEach-Object { Write-Host "TEST ovpn-file $($_.Name) $($_.Length)" }
             $cf = Join-Path $ovpnd "relay.ovpn"
             if (Test-Path $cf) { Get-Content $cf -TotalCount 30 | ForEach-Object { Write-Host "TEST ovpn-config $_" } }
+            $ce = Join-Path $ovpnd "client-err.txt"
+            if (Test-Path $ce) { Get-Content $ce -Tail 25 | ForEach-Object { Write-Host "TEST ovpn-stderr $_" } }
+            else { Write-Host "TEST ovpn-stderr NONE" }
             $cl = Join-Path $ovpnd "client.log"
             if (Test-Path $cl) { Get-Content $cl -Tail 25 | ForEach-Object { Write-Host "TEST ovpn-clientlog $_" } }
             else { Write-Host "TEST ovpn-clientlog NONE" }
