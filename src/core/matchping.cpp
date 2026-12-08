@@ -37,6 +37,13 @@ uint64_t Key(const Flow& f) {
 uint32_t Pick(const Flow* flows, int n, uint32_t gamePid, int* pps) {
   uint32_t best = 0;
   int bestRate = 0;
+  // No game, no claim. Without this a busy flow from any program would be
+  // reported as "the server", which is a number under a game's name that has
+  // nothing to do with the game.
+  if (gamePid == 0) {
+    if (pps) *pps = 0;
+    return 0;
+  }
   for (int i = 0; i < n; ++i) {
     const Flow& f = flows[i];
     if (f.remoteIp == 0) continue;

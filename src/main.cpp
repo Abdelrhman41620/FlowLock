@@ -833,6 +833,33 @@ static int SelfTestVpnConnect(std::string code) {
   f << "INFO list-host " << (relays::LastHost().empty() ? "none" : relays::LastHost())
     << " last-error=" << (relays::LastError().empty() ? "none" : relays::LastError()) << "\n";
   check("list", list.have && !list.countries.empty(), "live list loaded");
+  {
+    std::string codes;
+    for (const auto& c : list.countries) codes += c.code + ":" + std::to_string(c.relays) + " ";
+    f << "INFO countries " << codes << "\n";
+  }
+  // The published list changes: a country that was there a minute ago can be
+  // gone, and then the test would fail on the list rather than on the tunnel.
+  // The country named on the command line is used when it is there, otherwise
+  // the one with the most relays.
+  {
+    bool found = false;
+    for (const auto& c : list.countries)
+      if (c.code == code) found = true;
+    if (!found) {
+      int bestRelays = -1;
+      std::string pick;
+      for (const auto& c : list.countries)
+        if (c.relays > bestRelays) {
+          bestRelays = c.relays;
+          pick = c.code;
+        }
+      if (!pick.empty()) {
+        f << "INFO country " << code << " is not in this list, using " << pick << "\n";
+        code = pick;
+      }
+    }
+  }
   relays::Select(code);
   check("configured", vpn::Configured(), std::string(vpn::ProblemKey()));
   const bool started = vpn::Start(code);
