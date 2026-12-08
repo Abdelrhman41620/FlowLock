@@ -3862,6 +3862,40 @@ void UiRuntime::drawVpn() {
 
   ImGui::Dummy(ImVec2(0, 10));
 
+  // Transport. Two ways to the same relay: L2TP, which is Windows' own dialler
+  // and needs the line to allow IPsec and UDP 500/4500, and OpenVPN over TCP 443,
+  // which looks like an ordinary HTTPS session to the network and gets through
+  // lines that block L2TP. The choice takes effect on the next Start, never in
+  // the middle of a connect.
+  {
+    bool modeOvpn = false;
+    {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      modeOvpn = cfg.vpnMode == "ovpn";
+    }
+    CardBeginAuto("##vpnmode", cardW, t, scale_);
+    Txt(Tr("vpn_mode", lang));
+    ImGui::Dummy(ImVec2(0, 2));
+    const char* modeLabels[2] = {Tr("vpn_mode_l2tp", lang), Tr("vpn_mode_ovpn", lang)};
+    const int modeHit = ButtonRow(modeLabels, 2, ImGui::GetStyle().ItemSpacing.x);
+    if (modeHit == 0 || modeHit == 1) {
+      const bool wantOvpn = (modeHit == 1);
+      if (wantOvpn != modeOvpn) {
+        modeOvpn = wantOvpn;
+        std::lock_guard<std::mutex> lk(cfg.m);
+        cfg.vpnMode = modeOvpn ? "ovpn" : "l2tp";
+        cfg.dirty = true;
+        vpn::SetMode(cfg.vpnMode);
+      }
+    }
+    ImGui::Dummy(ImVec2(0, 2));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr(modeOvpn ? "vpn_mode_ovpn_note" : "vpn_mode_l2tp_note", lang));
+    ImGui::PopStyleColor();
+    CardEnd();
+    ImGui::Dummy(ImVec2(0, 10));
+  }
+
   // Exit picker: one row per country that has a relay right now, each with its
   // flag and its relay count. Flags are drawn, not emoji: Windows shows the two
   // letters for a flag emoji and ImGui's font has no flag glyphs at all.

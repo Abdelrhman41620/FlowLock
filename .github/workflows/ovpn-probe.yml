@@ -28,6 +28,22 @@ jobs:
           $root = $bin.Directory.FullName
           Write-Host "PROBE root=$root"
 
+          # The extracted package carries no adapter driver (the official installer
+          # installs it from inside and leaves nothing behind), so the shipped
+          # layout needs one. Wintun is a single signed DLL that creates its
+          # adapter on demand - no .inf, no driver install step.
+          $wz = "$env:TEMP\wintun.zip"
+          $got = $false
+          foreach ($u in @('https://www.wintun.net/builds/wintun-0.14.1.zip','https://www.wintun.net/builds/wintun-0.14.zip','https://www.wintun.net/builds/wintun-0.13.zip')) {
+            try { Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $wz -TimeoutSec 90; $got = $true; Write-Host "PROBE wintun url=$u"; break } catch { Write-Host "PROBE wintun miss $u" }
+          }
+          if ($got) {
+            Expand-Archive -Path $wz -DestinationPath "$env:TEMP\wintun" -Force
+            $dll = Get-ChildItem "$env:TEMP\wintun" -Recurse -Filter wintun.dll | Where-Object { $_.FullName -match 'amd64' } | Select-Object -First 1
+            if (-not $dll) { $dll = Get-ChildItem "$env:TEMP\wintun" -Recurse -Filter wintun.dll | Select-Object -First 1 }
+            if ($dll) { Copy-Item $dll.FullName "$root\wintun.dll" -Force; Write-Host "PROBE wintun dll=$($dll.FullName) $($dll.Length)" }
+          } else { Write-Host "PROBE wintun none" }
+
           $lines = @()
           $raw = (Invoke-WebRequest -UseBasicParsing -Uri 'https://www.vpngate.net/api/iphone/' -TimeoutSec 60).Content
           $lines = $raw -split "`n" | Where-Object { $_ -notmatch '^\*' -and $_ -notmatch '^#' -and $_.Trim() -ne '' }
@@ -49,7 +65,7 @@ jobs:
             Set-Content -Path "$dir\relay.ovpn" -Value $cfg -Encoding ascii
             Set-Content -Path "$dir\auth.txt" -Value "vpn`nvpn" -Encoding ascii
             $log = "$dir\log.txt"
-            $proc = Start-Process -FilePath "$root\openvpn.exe" -WorkingDirectory $root -ArgumentList '--config',"`"$dir\relay.ovpn`"",'--auth-user-pass',"`"$dir\auth.txt`"",'--log',"`"$log`"",'--connect-retry-max','2','--connect-timeout','12','--verb','4' -PassThru -WindowStyle Hidden
+            $proc = Start-Process -FilePath "$root\openvpn.exe" -WorkingDirectory $root -ArgumentList '--config',"`"$dir\relay.ovpn`"",'--auth-user-pass',"`"$dir\auth.txt`"",'--log',"`"$log`"",'--connect-retry-max','2','--connect-timeout','12','--verb','4','--windows-driver','wintun' -PassThru -WindowStyle Hidden
             $ok = $false
             for ($i = 0; $i -lt 45; $i++) {
               Start-Sleep -Seconds 2
