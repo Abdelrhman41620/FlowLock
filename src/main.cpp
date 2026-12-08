@@ -22,6 +22,7 @@
 #include "core/update.h"
 #include "core/doctor.h"
 #include "core/light.h"
+#include "core/ovpn.h"
 #include "core/vpn.h"
 #include "core/relays.h"
 #include "core/vpngate.h"
@@ -876,6 +877,7 @@ static int SelfTestVpnConnect(std::string code) {
     << " public-during=" << during << " error=" << vpn::ErrorKey() << "\n";
   if (!tunnel::LastDetail().empty())
     f << "INFO tunnel-setup " << tunnel::LastDetail() << "\n";
+  if (vpn::Mode() == "ovpn") f << "INFO ovpn-log " << ovpn::LastLog() << "\n";
   f << "INFO transport " << vpn::StageTransport() << " mode=" << vpn::Mode() << "\n";
   check("transport-mode", vpn::Mode() == "ovpn" ? std::string(vpn::StageTransport()) == "openvpn"
                                                 : std::string(vpn::StageTransport()) != "openvpn",
@@ -1555,7 +1557,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       const size_t at = c0.find(L"--vpn-connect-test");
       if (at != std::wstring::npos) {
         std::wstring cc;
-        if (at + 18 < c0.size() && c0[at + 18] == L'=') cc = c0.substr(at + 19);
+        if (at + 18 < c0.size() && c0[at + 18] == L'=') {
+          cc = c0.substr(at + 19);
+          // The command line can carry more flags after this one; the country is
+          // the token up to the next space.
+          const size_t sp = cc.find(L' ');
+          if (sp != std::wstring::npos) cc = cc.substr(0, sp);
+        }
         // --vpn-mode=ovpn runs the same test through the bundled client over
         // TCP 443 instead of Windows' own dialler.
         if (c0.find(L"--vpn-mode=ovpn") != std::wstring::npos) vpn::SetMode("ovpn");

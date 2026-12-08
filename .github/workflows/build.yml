@@ -35,6 +35,31 @@ jobs:
           Copy-Item build/FlowLock.map dist/ -ErrorAction SilentlyContinue
           Copy-Item LICENSE, README.md dist/FlowLock/
           Get-ChildItem dist/FlowLock
+      - name: OpenVPN over TCP 443 connect test (the bundled client, the app's own path)
+        shell: pwsh
+        timeout-minutes: 14
+        continue-on-error: true
+        run: |
+          # The same test as the L2TP one above, but through the bundled client:
+          # the app writes the relay's config with proto tcp and port 443, starts
+          # the client it ships with, and proves traffic leaves from the relay.
+          # The adapter, from the files the installer ships and the same way it
+          # installs them. Doing it here also proves the bundled driver package
+          # is usable on a machine where nothing else was installed.
+          $pp = Start-Process pnputil.exe -ArgumentList '/add-driver',"`"$PWD\dist\FlowLock\openvpn\driver\OemVista.inf`"",'/install' -Wait -PassThru -NoNewWindow
+          Write-Host "TEST ovpn-driver pnputil exit=$($pp.ExitCode)"
+          & "$PWD\dist\FlowLock\openvpn\tapctl.exe" create --name "FlowLock VPN" 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter $_" }
+          & "$PWD\dist\FlowLock\openvpn\tapctl.exe" list 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter-list $_" }
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP","--vpn-mode=ovpn" -PassThru -Wait
+          Write-Host "TEST ovpn-connect exit=$($p.ExitCode) (0 = connected over TCP 443 through the bundled client, watchdog caught a hangup, internet back)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-connect.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST ovpn-connect $_" }
+          # A failed run must be visible as a failed step, not a green tick: this
+          # step is the gate on the OpenVPN mode.
+          if ($p.ExitCode -ne 0) { Write-Host "TEST ovpn-connect GATE-FAILED"; exit 1 }
+          # Leave nothing behind on the runner.
+          Get-Process openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          & "$env:ProgramFiles\FlowLock\openvpn\tapctl.exe" delete "FlowLock VPN" 2>&1 | Out-Null
+
       - name: Wording guard (no banned safety claims)
         shell: pwsh
         run: ./scripts/claims_check.ps1
@@ -728,28 +753,6 @@ jobs:
           Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-connect.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST vpn-connect $_" }
           # Leave nothing behind on the runner.
           Start-Process rasdial.exe -ArgumentList '"FlowLock VPN"','/disconnect' -Wait -NoNewWindow -ErrorAction SilentlyContinue
-      - name: OpenVPN over TCP 443 connect test (the bundled client, the app's own path)
-        shell: pwsh
-        timeout-minutes: 14
-        continue-on-error: true
-        run: |
-          # The same test as the L2TP one above, but through the bundled client:
-          # the app writes the relay's config with proto tcp and port 443, starts
-          # the client it ships with, and proves traffic leaves from the relay.
-          # The adapter, from the files the installer ships and the same way it
-          # installs them. Doing it here also proves the bundled driver package
-          # is usable on a machine where nothing else was installed.
-          $pp = Start-Process pnputil.exe -ArgumentList '/add-driver',"`"$PWD\dist\FlowLock\openvpn\driver\OemVista.inf`"",'/install' -Wait -PassThru -NoNewWindow
-          Write-Host "TEST ovpn-driver pnputil exit=$($pp.ExitCode)"
-          & "$PWD\dist\FlowLock\openvpn\tapctl.exe" create --name "FlowLock VPN" 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter $_" }
-          & "$PWD\dist\FlowLock\openvpn\tapctl.exe" list 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter-list $_" }
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP","--vpn-mode=ovpn" -PassThru -Wait
-          Write-Host "TEST ovpn-connect exit=$($p.ExitCode) (0 = connected over TCP 443 through the bundled client, watchdog caught a hangup, internet back)"
-          Get-Content (Join-Path $env:APPDATA "FlowLock\vpn-connect.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST ovpn-connect $_" }
-          # Leave nothing behind on the runner.
-          Get-Process openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          & "$env:ProgramFiles\FlowLock\openvpn\tapctl.exe" delete "FlowLock VPN" 2>&1 | Out-Null
-
       - name: Wizard tour (screenshot the setup pages)
         shell: pwsh
         timeout-minutes: 4
