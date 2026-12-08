@@ -11,53 +11,43 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - name: Bundled OpenVPN (extracted, no MSI install) over TCP 443
+      - name: Bundled OpenVPN with the TAP driver, over TCP 443
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          $msi = "$env:TEMP\openvpn.msi"
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-amd64.msi' -OutFile $msi -TimeoutSec 180
-          $h = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
-          Write-Host "PROBE msi sha256=$h"
-          $ext = "$env:TEMP\ovpnext"
-          $p = Start-Process msiexec.exe -ArgumentList '/a',"`"$msi`"",'/qn',"TARGETDIR=`"$ext`"" -Wait -PassThru
-          Write-Host "PROBE extract exit=$($p.ExitCode)"
-          Get-ChildItem $ext -Recurse -File | Where-Object { $_.Extension -match '^\.(exe|dll|inf|sys|cat|txt)$' } | ForEach-Object { Write-Host "PROBE x $($_.FullName.Replace($ext,'')) $($_.Length)" }
-          $bin = Get-ChildItem $ext -Recurse -Filter openvpn.exe | Select-Object -First 1
-          if (-not $bin) { Write-Host "PROBE no-openvpn-exe"; exit 0 }
-          $root = $bin.Directory.FullName
-          Write-Host "PROBE root=$root"
-
-          # The extracted package carries no adapter driver (the official installer
-          # installs it from inside and leaves nothing behind), so the shipped
-          # layout needs one. Wintun is a single signed DLL that creates its
-          # adapter on demand - no .inf, no driver install step.
-          $wz = "$env:TEMP\wintun.zip"
-          $got = $false
-          foreach ($u in @('https://www.wintun.net/builds/wintun-0.14.1.zip','https://www.wintun.net/builds/wintun-0.14.zip','https://www.wintun.net/builds/wintun-0.13.zip')) {
-            try { Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $wz -TimeoutSec 90; $got = $true; Write-Host "PROBE wintun url=$u"; break } catch { Write-Host "PROBE wintun miss $u" }
-          }
-          if ($got) {
-            Expand-Archive -Path $wz -DestinationPath "$env:TEMP\wintun" -Force
-            $dll = Get-ChildItem "$env:TEMP\wintun" -Recurse -Filter wintun.dll | Where-Object { $_.FullName -match 'amd64' } | Select-Object -First 1
-            if (-not $dll) { $dll = Get-ChildItem "$env:TEMP\wintun" -Recurse -Filter wintun.dll | Select-Object -First 1 }
-            if ($dll) { Copy-Item $dll.FullName "$root\wintun.dll" -Force; Write-Host "PROBE wintun dll=$($dll.FullName) $($dll.Length)" }
-          } else { Write-Host "PROBE wintun none" }
-
-          $lines = @()
-          $raw = (Invoke-WebRequest -UseBasicParsing -Uri 'https://www.vpngate.net/api/iphone/' -TimeoutSec 60).Content
-          $lines = $raw -split "`n" | Where-Object { $_ -notmatch '^\*' -and $_ -notmatch '^#' -and $_.Trim() -ne '' }
-          Write-Host "PROBE rows=$($lines.Count)"
-          # The adapter. The package's own installer creates one from a driver
-          # bundle it carries internally, so the extracted tree has no .inf to
-          # point at. Find whatever driver files the MSI carries, and see what
-          # the extracted tools can create on their own.
           $sevenz = (Get-Command 7z -ErrorAction SilentlyContinue).Source
           if (-not $sevenz) { $sevenz = "C:\Program Files\7-Zip\7z.exe" }
-          if (Test-Path $sevenz) {
-            & $sevenz x $msi "-o$env:TEMP\msicab" -y | Out-Null
-            Get-ChildItem "$env:TEMP\msicab" -Recurse -Include *.cab,*.inf,*.sys,*.cat | ForEach-Object { Write-Host "PROBE cab $($_.Name) $($_.Length)" }
-          } else { Write-Host "PROBE no-7zip" }
+          Write-Host "PROBE 7z=$sevenz exists=$(Test-Path $sevenz)"
+
+          # The client package. Only the client files are taken from it: the
+          # adapter driver is a separate package, which is what this probe is
+          # about.
+          $msi = "$env:TEMP\openvpn.msi"
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-amd64.msi' -OutFile $msi -TimeoutSec 180
+          Write-Host "PROBE msi sha256=$((Get-FileHash $msi -Algorithm SHA256).Hash.ToLower())"
+          $ext = "$env:TEMP\ovpnext"
+          Start-Process msiexec.exe -ArgumentList '/a',"`"$msi`"",'/qn',"TARGETDIR=`"$ext`"" -Wait | Out-Null
+          $bin = (Get-ChildItem $ext -Recurse -Filter openvpn.exe | Select-Object -First 1).Directory.FullName
+          Write-Host "PROBE bin=$bin"
+
+          # The driver package: the official tap-windows6 installer, unpacked
+          # with 7-Zip so nothing of its own is installed, only the driver files.
+          $tw = "$env:TEMP\tapw6.exe"
+          $twOk = $false
+          foreach ($u in @('https://github.com/OpenVPN/tap-windows6/releases/download/9.24.7/tap-windows-9.24.7-I601-Win10.exe',
+                           'https://swupdate.openvpn.org/community/releases/tap-windows-9.24.7-I601-Win10.exe')) {
+            try { Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $tw -TimeoutSec 120; $twOk = $true; Write-Host "PROBE tap url=$u bytes=$((Get-Item $tw).Length)"; break } catch { Write-Host "PROBE tap miss $u" }
+          }
+          if ($twOk -and (Test-Path $sevenz)) {
+            & $sevenz x $tw "-o$env:TEMP\tapw6" -y | Out-Null
+            Get-ChildItem "$env:TEMP\tapw6" -Recurse -Include *.inf,*.sys,*.cat,*.exe | ForEach-Object { Write-Host "PROBE drv $($_.Name) $($_.Length)" }
+            $inf = Get-ChildItem "$env:TEMP\tapw6" -Recurse -Filter *.inf | Select-Object -First 1
+            $ti = Get-ChildItem "$env:TEMP\tapw6" -Recurse -Filter tapinstall.exe | Select-Object -First 1
+            if ($inf -and $ti) {
+              & $ti.FullName install $inf.FullName tap0901 2>&1 | ForEach-Object { Write-Host "PROBE tapinstall $_" }
+              Write-Host "PROBE tapinstall exit=$LASTEXITCODE"
+            } else { Write-Host "PROBE tapinstall missing inf=$($inf.Name) exe=$($ti.Name)" }
+          }
           $tapctl = Get-ChildItem $ext -Recurse -Filter tapctl.exe | Select-Object -First 1
           if ($tapctl) {
             & $tapctl.FullName create 2>&1 | ForEach-Object { Write-Host "PROBE tapctl $_" }
@@ -65,6 +55,10 @@ jobs:
           }
           Get-NetAdapter | ForEach-Object { Write-Host "PROBE adapter-before $($_.Name) | $($_.InterfaceDescription) | $($_.Status)" }
 
+          $lines = @()
+          $raw = (Invoke-WebRequest -UseBasicParsing -Uri 'https://www.vpngate.net/api/iphone/' -TimeoutSec 60).Content
+          $lines = $raw -split "`n" | Where-Object { $_ -notmatch '^\*' -and $_ -notmatch '^#' -and $_.Trim() -ne '' }
+          Write-Host "PROBE rows=$($lines.Count)"
           $tried = 0
           foreach ($row in $lines) {
             if ($tried -ge 6) { break }
@@ -74,7 +68,6 @@ jobs:
             if (-not $b64) { continue }
             $tried++
             $cfg = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
-            if ($tried -eq 1) { ($cfg -split "`n" | Select-Object -First 16) | ForEach-Object { Write-Host "PROBE cfg| $_" } }
             $cfg = $cfg -replace 'proto\s+udp', 'proto tcp' -replace 'remote\s+(\S+)\s+\d+', "remote $ip 443"
             if ($cfg -notmatch 'auth-user-pass') { $cfg = "auth-user-pass auth.txt`n" + $cfg }
             $dir = "$env:TEMP\ovpn$tried"
@@ -82,7 +75,7 @@ jobs:
             Set-Content -Path "$dir\relay.ovpn" -Value $cfg -Encoding ascii
             Set-Content -Path "$dir\auth.txt" -Value "vpn`nvpn" -Encoding ascii
             $log = "$dir\log.txt"
-            $proc = Start-Process -FilePath "$root\openvpn.exe" -WorkingDirectory $root -ArgumentList '--config',"`"$dir\relay.ovpn`"",'--auth-user-pass',"`"$dir\auth.txt`"",'--log',"`"$log`"",'--connect-retry-max','2','--connect-timeout','12','--verb','4','--windows-driver','wintun' -PassThru -WindowStyle Hidden
+            $proc = Start-Process -FilePath "$bin\openvpn.exe" -WorkingDirectory $bin -ArgumentList '--config',"`"$dir\relay.ovpn`"",'--auth-user-pass',"`"$dir\auth.txt`"",'--log',"`"$log`"",'--connect-retry-max','2','--connect-timeout','12','--verb','4' -PassThru -WindowStyle Hidden
             $ok = $false
             for ($i = 0; $i -lt 45; $i++) {
               Start-Sleep -Seconds 2
@@ -96,13 +89,12 @@ jobs:
             if ($ok) {
               $pub = try { (Invoke-WebRequest -UseBasicParsing -Uri 'https://api.ipify.org' -TimeoutSec 20).Content } catch { 'unknown' }
               Write-Host "PROBE ovpn connected relay=$ip public-ip=$pub"
-              Get-Content $log | Select-String 'TAP-WIN32|wintun|Data Channel|driver' | ForEach-Object { Write-Host "PROBE   $_" }
               Get-NetAdapter | ForEach-Object { Write-Host "PROBE adapter $($_.Name) | $($_.InterfaceDescription) | $($_.Status)" }
               Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
               exit 0
             } else {
               Write-Host "PROBE ovpn failed relay=$ip"
-              if (Test-Path $log) { Get-Content $log -Tail 10 | ForEach-Object { Write-Host "PROBE   $_" } }
+              if (Test-Path $log) { Get-Content $log -Tail 6 | ForEach-Object { Write-Host "PROBE   $_" } }
               Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             }
           }
