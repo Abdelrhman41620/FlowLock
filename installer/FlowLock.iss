@@ -69,10 +69,12 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-; The adapter driver, installed the same way the client's own package does it:
-; the signed driver is registered and one adapter is created, so the mode has
-; something to bind to on the first connect.
-Filename: "{app}\openvpn\driver\tapinstall.exe"; Parameters: "install ""{app}\openvpn\driver\OemVista.inf"" tap0901"; Flags: runhidden waituntilterminated; StatusMsg: "Installing the VPN adapter driver..."; Check: FileExists(ExpandConstant('{app}\openvpn\driver\tapinstall.exe'))
+; The adapter driver and one adapter, set up the way the driver package itself
+; expects: the signed package is registered with the driver store, then one
+; adapter is created for FlowLock to bind to. Both steps are silent, and the
+; uninstall removes the adapter again.
+Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\openvpn\driver\OemVista.inf"" /install"; Flags: runhidden waituntilterminated; StatusMsg: "Installing the VPN adapter driver..."; Check: FileExists(ExpandConstant('{app}\openvpn\driver\OemVista.inf'))
+Filename: "{app}\openvpn\tapctl.exe"; Parameters: "create --name ""FlowLock VPN"""; Flags: runhidden waituntilterminated; Check: FileExists(ExpandConstant('{app}\openvpn\tapctl.exe'))
 Filename: "{sys}\schtasks.exe"; Parameters: "/Create /TN ""FlowLock"" /TR ""\""{app}\{#AppExe}\"" --tray"" /SC ONLOGON /RL HIGHEST /F"; Flags: runhidden; Tasks: autostart
 ; FlowLock.exe carries requireAdministrator in its manifest. Post-install entries
 ; default to the original (non-elevated) user token, and CreateProcess from there
@@ -81,9 +83,10 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Create /TN ""FlowLock"" /TR ""\""{
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
-; The adapter driver goes with the app. Removing it also removes the adapter it
-; created, so nothing is left in Device Manager after an uninstall.
-Filename: "{app}\openvpn\driver\tapinstall.exe"; Parameters: "remove tap0901"; Flags: runhidden waituntilterminated; RunOnceId: "FlowLockTap"; Check: FileExists(ExpandConstant('{app}\openvpn\driver\tapinstall.exe'))
+; The adapter goes with the app. The driver package itself stays in the driver
+; store, which is what Windows expects of a signed driver, but no adapter is
+; left behind for the user to wonder about.
+Filename: "{app}\openvpn\tapctl.exe"; Parameters: "delete ""FlowLock VPN"""; Flags: runhidden waituntilterminated; RunOnceId: "FlowLockTap"; Check: FileExists(ExpandConstant('{app}\openvpn\tapctl.exe'))
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""FlowLock"" /F"; Flags: runhidden; RunOnceId: "FlowLockTask"
 ; Light mode leaves Windows Firewall rules and QoS policies behind if FlowLock
 ; was killed instead of closed. The uninstaller removes them the same way the

@@ -571,8 +571,8 @@ jobs:
         run: |
           # The OpenVPN mode needs a client and an adapter driver on the machine.
           # Both ship inside this setup, so nothing is downloaded and nothing is
-          # installed by the user. The package is pinned by hash: the bytes that
-          # go into the installer are the ones this build checked.
+          # installed by the user. Both packages are pinned by hash: the bytes
+          # that go into the installer are the ones this build checked.
           $ErrorActionPreference = 'Stop'
           $msi = "$env:TEMP\openvpn.msi"
           Invoke-WebRequest -UseBasicParsing -Uri 'https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-amd64.msi' -OutFile $msi -TimeoutSec 240
@@ -585,32 +585,33 @@ jobs:
           $src = (Get-ChildItem $ext -Recurse -Filter openvpn.exe | Select-Object -First 1).Directory.FullName
           $dst = 'dist/FlowLock/openvpn'
           New-Item -ItemType Directory -Force -Path $dst | Out-Null
-          foreach ($f in @('openvpn.exe','libcrypto-3-x64.dll','libssl-3-x64.dll','libpkcs11-helper-1.dll','vcruntime140.dll')) {
+          foreach ($f in @('openvpn.exe','tapctl.exe','libcrypto-3-x64.dll','libssl-3-x64.dll','libpkcs11-helper-1.dll','vcruntime140.dll')) {
             Copy-Item (Join-Path $src $f) (Join-Path $dst $f) -Force
           }
           $lic = Get-ChildItem $ext -Recurse -Filter license.txt | Select-Object -First 1
           if ($lic) { Copy-Item $lic.FullName (Join-Path $dst 'LICENSE-OpenVPN.txt') -Force }
           Copy-Item 'installer/openvpn-source-offer.txt' (Join-Path $dst 'SOURCE-OFFER.txt') -Force
 
-          # The adapter driver, unpacked from the official driver package with
-          # 7-Zip so none of that package's own installer runs.
-          $sevenz = (Get-Command 7z -ErrorAction SilentlyContinue).Source
-          if (-not $sevenz) { $sevenz = 'C:\Program Files\7-Zip\7z.exe' }
-          if (-not (Test-Path $sevenz)) { choco install 7zip -y --no-progress | Out-Null; $sevenz = 'C:\Program Files\7-Zip\7z.exe' }
-          $tw = "$env:TEMP\tapw6.exe"
-          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/OpenVPN/tap-windows6/releases/download/9.24.7/tap-windows-9.24.7-I601-Win10.exe' -OutFile $tw -TimeoutSec 180
-          Write-Host "TEST driver package sha256=$((Get-FileHash $tw -Algorithm SHA256).Hash.ToLower())"
-          & $sevenz x $tw "-o$env:TEMP\tapw6" -y | Out-Null
+          # The adapter driver: the official tap-windows6 package, unpacked, so
+          # the signed .inf/.sys/.cat ship as files and the setup registers them
+          # itself. No installer of theirs runs.
+          $dz = "$env:TEMP\tapdist.zip"
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip' -OutFile $dz -TimeoutSec 180
+          $dw = '36e2609b7ceefedcb978ce5c48caf9e0e5af83423717c4e2e3c1d7ebca8f62a5'
+          $dg = (Get-FileHash $dz -Algorithm SHA256).Hash.ToLower()
+          Write-Host "TEST driver zip sha256=$dg"
+          if ($dg -ne $dw) { throw "driver package hash mismatch: $dg" }
+          Expand-Archive -Path $dz -DestinationPath "$env:TEMP\tapdist" -Force
           $drv = Join-Path $dst 'driver'
           New-Item -ItemType Directory -Force -Path $drv | Out-Null
-          foreach ($pat in @('*.inf','*.sys','*.cat')) {
-            Get-ChildItem "$env:TEMP\tapw6" -Recurse -Filter $pat | ForEach-Object { Copy-Item $_.FullName (Join-Path $drv $_.Name) -Force }
+          $amd = (Get-ChildItem "$env:TEMP\tapdist" -Recurse -Filter OemVista.inf | Where-Object { $_.FullName -match 'amd64' } | Select-Object -First 1).Directory.FullName
+          foreach ($f in @('OemVista.inf','tap0901.sys','tap0901.cat','devcon.exe')) {
+            Copy-Item (Join-Path $amd $f) (Join-Path $drv $f) -Force
           }
-          $ti = Get-ChildItem "$env:TEMP\tapw6" -Recurse -Filter tapinstall.exe | Select-Object -First 1
-          if ($ti) { Copy-Item $ti.FullName (Join-Path $drv 'tapinstall.exe') -Force }
-          Get-ChildItem $dst -Recurse -File | ForEach-Object { Write-Host "TEST client $($_.FullName.Replace((Resolve-Path $dst).Path,'')) $($_.Length)" }
-          if (-not (Test-Path (Join-Path $drv 'tapinstall.exe'))) { throw 'driver package did not yield tapinstall.exe' }
-          if (-not (Get-ChildItem $drv -Filter *.inf)) { throw 'driver package did not yield an .inf' }
+          Get-ChildItem $dst -Recurse -File | ForEach-Object { Write-Host "TEST client $($_.Name) $($_.Length)" }
+          foreach ($need in @('openvpn.exe','tapctl.exe','driver\OemVista.inf','driver\tap0901.sys','driver\tap0901.cat')) {
+            if (-not (Test-Path (Join-Path $dst $need))) { throw "bundled client incomplete: $need" }
+          }
 
       - name: Build installer (Inno Setup)
         shell: pwsh
