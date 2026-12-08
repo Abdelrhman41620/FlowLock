@@ -244,7 +244,14 @@ bool Up(const vpngate::Relay& relay, std::string& errKey, unsigned long long dea
       break;
     Sleep(500);
   }
-  if (!up) last = ReadTail(log, 4000);
+  if (!up) {
+    last = ReadTail(log, 4000);
+    // The client is started hidden with its output in a log file; when it dies
+    // before writing one, the exit code is the only thing that says why.
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    last = "client-exit=" + std::to_string(code) + " log=" + (last.empty() ? "(empty)" : last);
+  }
   SetTail(last);
   if (!up) {
     Down();

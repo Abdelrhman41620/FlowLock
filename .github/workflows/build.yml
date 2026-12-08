@@ -101,6 +101,10 @@ jobs:
           $tapctl = "$PWD\dist\FlowLock\openvpn\tapctl.exe"
           & $tapctl create --name "FlowLock VPN" 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter $_" }
           & $tapctl list 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter-list $_" }
+          # The bundled client on its own: if it cannot print its version, it never
+          # had a chance to connect and the app's failure is a packaging problem.
+          & "$PWD\dist\FlowLock\openvpn\openvpn.exe" --version 2>&1 | Select-Object -First 2 | ForEach-Object { Write-Host "TEST ovpn-version $_" }
+          Write-Host "TEST ovpn-version exit=$LASTEXITCODE"
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP","--vpn-mode=ovpn" -PassThru -Wait
           Write-Host "TEST ovpn-connect exit=$($p.ExitCode) (0 = connected over TCP 443 through the bundled client, watchdog caught a hangup, internet back)"
           $txt = Join-Path $env:APPDATA "FlowLock\vpn-connect.txt"
@@ -111,6 +115,8 @@ jobs:
           $ovpnd = Join-Path $env:ProgramData "FlowLock\openvpn"
           if (Test-Path $ovpnd) {
             Get-ChildItem $ovpnd -File | ForEach-Object { Write-Host "TEST ovpn-file $($_.Name) $($_.Length)" }
+            $cf = Join-Path $ovpnd "relay.ovpn"
+            if (Test-Path $cf) { Get-Content $cf -TotalCount 30 | ForEach-Object { Write-Host "TEST ovpn-config $_" } }
             $cl = Join-Path $ovpnd "client.log"
             if (Test-Path $cl) { Get-Content $cl -Tail 25 | ForEach-Object { Write-Host "TEST ovpn-clientlog $_" } }
             else { Write-Host "TEST ovpn-clientlog NONE" }
