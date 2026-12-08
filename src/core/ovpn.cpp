@@ -170,6 +170,7 @@ bool Available() { return GetFileAttributesW((ExeDir() / L"openvpn" / L"openvpn.
 
 bool Up(const vpngate::Relay& relay, std::string& errKey, unsigned long long deadlineMs) {
   errKey.clear();
+  SetTail("entered " + relay.ip);
   if (!Available()) {
     SetTail("client missing: " + ExePath());
     errKey = "vpn_e_noclient";

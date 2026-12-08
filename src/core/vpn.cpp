@@ -31,6 +31,8 @@ Stage g_stage = Stage::Idle;  // guarded by g_m
 std::string g_stageRelay;     // guarded by g_m
 std::string g_mode = "l2tp";  // guarded by g_m: the transport a connect uses
 netguard::Snapshot g_snap;
+std::string g_trace;  // guarded by g_m: what the last attempt decided and got
+std::string g_used;   // guarded by g_m: the transport the last attempt used
 
 // The whole attempt has to fit inside this. Two relays, one dial each, live in
 // it: a line that blocks the transport fails inside a minute and says so,
@@ -40,6 +42,12 @@ netguard::Snapshot g_snap;
 // name because the published name does not resolve (both seen on the runner),
 // so an attempt here is one transport and a short wait, honestly ended.
 constexpr unsigned long long kAttemptMs = 60000;
+
+void Trace(const std::string& s) {
+  std::lock_guard<std::mutex> lk(g_m);
+  if (!g_trace.empty()) g_trace += " | ";
+  g_trace += s;
+}
 
 void SetState(State s, const std::string& errKey) {
   std::lock_guard<std::mutex> lk(g_m);
@@ -82,6 +90,7 @@ void Watchdog() {
 
 void ConnectWorker(std::string code) {
   const unsigned long long deadline = GetTickCount64() + kAttemptMs;
+  Trace("worker mode=" + Mode() + " ovpn-available=" + (ovpn::Available() ? "1" : "0"));
   vpngate::Relay relay;
   SetStage(Stage::Picking, "");
   if (!relays::PickRelay(code, relay)) {
@@ -114,7 +123,14 @@ void ConnectWorker(std::string code) {
     SetStage(Stage::SettingUp, r.ip);
     tunnelmask::Set(r.ip);
     const bool useOvpn = Mode() == "ovpn";
+    {
+      std::lock_guard<std::mutex> lk(g_m);
+      g_used = useOvpn ? "openvpn" : "l2tp";
+    }
+    Trace(std::string("try ") + r.ip + (useOvpn ? " ovpn" : " l2tp"));
     const bool ok = useOvpn ? ovpn::Up(r, errKey, deadline) : tunnel::Up(r, errKey, deadline);
+    Trace(std::string(ok ? " up " : " failed ") + r.ip + " err=" + errKey +
+          " tail=" + (useOvpn ? ovpn::LastLog() : std::string("-")));
     if (ok) {
       up = true;
       usedHost = r.ip;
@@ -286,6 +302,16 @@ std::string StageRelay() {
 }
 
 std::string StageTransport() { return tunnel::TransportName(); }
+
+std::string LastTransport() {
+  std::lock_guard<std::mutex> lk(g_m);
+  return g_used;
+}
+
+std::string DispatchTrace() {
+  std::lock_guard<std::mutex> lk(g_m);
+  return g_trace;
+}
 
 std::string Detail() { return tunnel::LastAttempt(); }
 

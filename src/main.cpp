@@ -877,11 +877,15 @@ static int SelfTestVpnConnect(std::string code) {
     << " public-during=" << during << " error=" << vpn::ErrorKey() << "\n";
   if (!tunnel::LastDetail().empty())
     f << "INFO tunnel-setup " << tunnel::LastDetail() << "\n";
+  if (vpn::Mode() == "ovpn")
+    f << "INFO ovpn-available=" << (ovpn::Available() ? 1 : 0) << " exe=" << ovpn::ExePath() << "\n";
+  f << "INFO dispatch " << vpn::DispatchTrace() << "\n";
   if (vpn::Mode() == "ovpn") f << "INFO ovpn-log " << ovpn::LastLog() << "\n";
-  f << "INFO transport " << vpn::StageTransport() << " mode=" << vpn::Mode() << "\n";
-  check("transport-mode", vpn::Mode() == "ovpn" ? std::string(vpn::StageTransport()) == "openvpn"
-                                                : std::string(vpn::StageTransport()) != "openvpn",
-        std::string(vpn::StageTransport()));
+  f << "INFO transport " << vpn::LastTransport() << " live=" << vpn::StageTransport()
+    << " mode=" << vpn::Mode() << "\n";
+  check("transport-mode", vpn::Mode() == "ovpn" ? vpn::LastTransport() == "openvpn"
+                                                : vpn::LastTransport() != "openvpn",
+        vpn::LastTransport());
   check("connected", connected == vpn::State::Connected, std::string(vpn::ErrorKey()));
   check("leaves-from-relay", !during.empty() && during != before,
         during.empty() ? "no HTTPS through the tunnel" : during);

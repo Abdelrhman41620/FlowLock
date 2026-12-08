@@ -22,6 +22,10 @@ Stage GetStage();
 std::string StageRelay();
 // "l2tp" or "sstp": the transport the current attempt is using.
 std::string StageTransport();
+// The transport the last attempt actually used ("l2tp" or "openvpn"), or "" when
+// nothing has been attempted. Unlike StageTransport this does not go blank when
+// the attempt ends, so a test can assert on it after the fact.
+std::string LastTransport();
 // The technical reason for the last failure, straight from the tunnel: relay,
 // transport, the setup output, the RAS code and Windows' text for it. Empty when
 // nothing has failed.
@@ -33,6 +37,9 @@ std::string Detail();
 std::string Mode();
 void SetMode(const std::string& mode);
 bool OvpnAvailable();
+// What the engine decided and what each attempt returned, as plain text: the
+// connect test prints it so a failure can never be silent again.
+std::string DispatchTrace();
 
 std::string LocationId();  // the chosen country code
 void SelectLocation(const std::string& code);

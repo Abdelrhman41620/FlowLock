@@ -106,6 +106,15 @@ jobs:
           $txt = Join-Path $env:APPDATA "FlowLock\vpn-connect.txt"
           if (Test-Path $txt) { Get-Content $txt | ForEach-Object { Write-Host "TEST ovpn-connect $_" } }
           else { Write-Host "TEST ovpn-connect NO-TRANSCRIPT" }
+          # What the app left behind on disk: the client's own log is the ground
+          # truth about whether the bundled client ever started.
+          $ovpnd = Join-Path $env:ProgramData "FlowLock\openvpn"
+          if (Test-Path $ovpnd) {
+            Get-ChildItem $ovpnd -File | ForEach-Object { Write-Host "TEST ovpn-file $($_.Name) $($_.Length)" }
+            $cl = Join-Path $ovpnd "client.log"
+            if (Test-Path $cl) { Get-Content $cl -Tail 25 | ForEach-Object { Write-Host "TEST ovpn-clientlog $_" } }
+            else { Write-Host "TEST ovpn-clientlog NONE" }
+          } else { Write-Host "TEST ovpn-file NONE" }
           Get-Process openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           & $tapctl delete "FlowLock VPN" 2>&1 | Out-Null
           # A failed run must be a failed step, not a green tick.
