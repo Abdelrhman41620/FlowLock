@@ -1508,6 +1508,10 @@ jobs:
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $exe = "dist/FlowLock/FlowLock.exe"
           $status = Join-Path $env:APPDATA "FlowLock\status.json"
+          # A window left open by an earlier step holds the single-instance mutex,
+          # and then the window this step starts exits by design. Start clean.
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
           try {
             $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
             if ($i.ExitCode -ne 0) { throw "service install failed" }
@@ -1521,7 +1525,11 @@ jobs:
             $w = Start-Process -FilePath $exe -PassThru
             Start-Sleep -Seconds 12
             Write-Host "TEST client window-alive=$(-not $w.HasExited)"
-            if ($w.HasExited) { throw "the window exited instead of connecting to the service" }
+            if ($w.HasExited) {
+              Write-Host "TEST client window-exit=$($w.ExitCode)"
+              Get-Process FlowLock -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST client other-instance pid=$($_.Id)" }
+              throw "the window exited instead of connecting to the service"
+            }
             $st = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
             if (-not $st) { throw "the window did not write a status file" }
             Write-Host "TEST client serviceMode=$($st.serviceMode) connected=$($st.serviceConnected) engineOk=$($st.engineOk) down=$($st.downBps) up=$($st.upBps) apps=$(@($st.apps).Count) quotas=$(@($st.quotas).Count)"
