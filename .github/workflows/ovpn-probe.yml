@@ -11,51 +11,36 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - name: Bundled OpenVPN with the TAP driver, over TCP 443
+      - name: Bundled OpenVPN with the tap-windows6 driver, over TCP 443
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          $sevenz = (Get-Command 7z -ErrorAction SilentlyContinue).Source
-          if (-not $sevenz) { $sevenz = "C:\Program Files\7-Zip\7z.exe" }
-          Write-Host "PROBE 7z=$sevenz exists=$(Test-Path $sevenz)"
-
-          # The client package. Only the client files are taken from it: the
-          # adapter driver is a separate package, which is what this probe is
-          # about.
           $msi = "$env:TEMP\openvpn.msi"
           Invoke-WebRequest -UseBasicParsing -Uri 'https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.23-I002-amd64.msi' -OutFile $msi -TimeoutSec 180
-          Write-Host "PROBE msi sha256=$((Get-FileHash $msi -Algorithm SHA256).Hash.ToLower())"
           $ext = "$env:TEMP\ovpnext"
           Start-Process msiexec.exe -ArgumentList '/a',"`"$msi`"",'/qn',"TARGETDIR=`"$ext`"" -Wait | Out-Null
           $bin = (Get-ChildItem $ext -Recurse -Filter openvpn.exe | Select-Object -First 1).Directory.FullName
           Write-Host "PROBE bin=$bin"
 
-          # The driver package: the official tap-windows6 installer, unpacked
-          # with 7-Zip so nothing of its own is installed, only the driver files.
-          $tw = "$env:TEMP\tapw6.exe"
-          $twOk = $false
-          foreach ($u in @('https://github.com/OpenVPN/tap-windows6/releases/download/9.24.7/tap-windows-9.24.7-I601-Win10.exe',
-                           'https://swupdate.openvpn.org/community/releases/tap-windows-9.24.7-I601-Win10.exe')) {
-            try { Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $tw -TimeoutSec 120; $twOk = $true; Write-Host "PROBE tap url=$u bytes=$((Get-Item $tw).Length)"; break } catch { Write-Host "PROBE tap miss $u" }
-          }
-          if ($twOk -and (Test-Path $sevenz)) {
-            & $sevenz x $tw "-o$env:TEMP\tapw6" -y | Out-Null
-            Get-ChildItem "$env:TEMP\tapw6" -Recurse -Include *.inf,*.sys,*.cat,*.exe | ForEach-Object { Write-Host "PROBE drv $($_.Name) $($_.Length)" }
-            $inf = Get-ChildItem "$env:TEMP\tapw6" -Recurse -Filter *.inf | Select-Object -First 1
-            $ti = Get-ChildItem "$env:TEMP\tapw6" -Recurse -Filter tapinstall.exe | Select-Object -First 1
-            if ($inf -and $ti) {
-              & $ti.FullName install $inf.FullName tap0901 2>&1 | ForEach-Object { Write-Host "PROBE tapinstall $_" }
-              Write-Host "PROBE tapinstall exit=$LASTEXITCODE"
-            } else { Write-Host "PROBE tapinstall missing inf=$($inf.Name) exe=$($ti.Name)" }
-          }
+          $dz = "$env:TEMP\tapdist.zip"
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/OpenVPN/tap-windows6/releases/download/9.27.0/dist.win10.zip' -OutFile $dz -TimeoutSec 120
+          Write-Host "PROBE driver zip sha256=$((Get-FileHash $dz -Algorithm SHA256).Hash.ToLower())"
+          Expand-Archive -Path $dz -DestinationPath "$env:TEMP\tapdist" -Force
+          Get-ChildItem "$env:TEMP\tapdist" -Recurse -File | ForEach-Object { Write-Host "PROBE drv $($_.FullName.Replace("$env:TEMP\tapdist",'')) $($_.Length)" }
+          $inf = Get-ChildItem "$env:TEMP\tapdist" -Recurse -Filter OemVista.inf | Select-Object -First 1
+          if ($inf) {
+            $p = Start-Process pnputil.exe -ArgumentList '/add-driver',"`"$($inf.FullName)`"",'/install' -Wait -PassThru -NoNewWindow
+            Write-Host "PROBE pnputil exit=$($p.ExitCode)"
+          } else { Write-Host "PROBE no-inf" }
+
           $tapctl = Get-ChildItem $ext -Recurse -Filter tapctl.exe | Select-Object -First 1
           if ($tapctl) {
-            & $tapctl.FullName create 2>&1 | ForEach-Object { Write-Host "PROBE tapctl $_" }
+            & $tapctl.FullName 2>&1 | Select-Object -First 15 | ForEach-Object { Write-Host "PROBE tapctl-help $_" }
+            & $tapctl.FullName create --name "FlowLock VPN" 2>&1 | ForEach-Object { Write-Host "PROBE tapctl $_" }
             & $tapctl.FullName list 2>&1 | ForEach-Object { Write-Host "PROBE tapctl-list $_" }
           }
           Get-NetAdapter | ForEach-Object { Write-Host "PROBE adapter-before $($_.Name) | $($_.InterfaceDescription) | $($_.Status)" }
 
-          $lines = @()
           $raw = (Invoke-WebRequest -UseBasicParsing -Uri 'https://www.vpngate.net/api/iphone/' -TimeoutSec 60).Content
           $lines = $raw -split "`n" | Where-Object { $_ -notmatch '^\*' -and $_ -notmatch '^#' -and $_.Trim() -ne '' }
           Write-Host "PROBE rows=$($lines.Count)"
