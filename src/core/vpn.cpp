@@ -110,8 +110,14 @@ void ConnectWorker(std::string code) {
   // line that blocks L2TP they fail the same way, and the fallback below is what
   // can still get through.
   std::vector<vpngate::Relay> tries;
+  // In the OpenVPN mode a relay can refuse the login outright: VPNGate servers
+  // answer AUTH_FAILED when they are full, and the same relay answers L2TP a
+  // minute later. That refusal costs two or three seconds, so this mode can
+  // afford to ask four relays inside the same minute. The dialler's own path
+  // keeps two: there a refusal means a full dial that has to time out.
+  const size_t kMaxTries = Mode() == "ovpn" ? 4 : 2;
   for (const auto& r : cands) {
-    if (tries.size() >= 2) break;
+    if (tries.size() >= kMaxTries) break;
     tries.push_back(r);
   }
   if (tries.empty()) tries.push_back(relay);

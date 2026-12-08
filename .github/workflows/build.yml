@@ -105,11 +105,23 @@ jobs:
           # had a chance to connect and the app's failure is a packaging problem.
           & "$PWD\dist\FlowLock\openvpn\openvpn.exe" --version 2>&1 | Select-Object -First 2 | ForEach-Object { Write-Host "TEST ovpn-version $_" }
           Write-Host "TEST ovpn-version exit=$LASTEXITCODE"
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP","--vpn-mode=ovpn" -PassThru -Wait
-          Write-Host "TEST ovpn-connect exit=$($p.ExitCode) (0 = connected over TCP 443 through the bundled client, watchdog caught a hangup, internet back)"
+          # A relay that refuses the login is not this build failing: VPNGate
+          # servers answer AUTH_FAILED when they are full. The app already walks
+          # four relays inside its minute; this is the second round for a list
+          # that went bad while the suite ran. Both transcripts are printed.
           $txt = Join-Path $env:APPDATA "FlowLock\vpn-connect.txt"
-          if (Test-Path $txt) { Get-Content $txt | ForEach-Object { Write-Host "TEST ovpn-connect $_" } }
-          else { Write-Host "TEST ovpn-connect NO-TRANSCRIPT" }
+          $attempt = 0
+          do {
+            $attempt++
+            if (Test-Path $txt) { Remove-Item $txt -Force }
+            Write-Host "TEST ovpn-connect attempt=$attempt"
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP","--vpn-mode=ovpn" -PassThru -Wait
+            Write-Host "TEST ovpn-connect exit=$($p.ExitCode) (0 = connected over TCP 443 through the bundled client, watchdog caught a hangup, internet back)"
+            if (Test-Path $txt) { Get-Content $txt | ForEach-Object { Write-Host "TEST ovpn-connect $_" } }
+            else { Write-Host "TEST ovpn-connect NO-TRANSCRIPT" }
+            if ($p.ExitCode -eq 0) { break }
+            if ($attempt -lt 2) { Write-Host "TEST ovpn-connect retry"; Start-Sleep -Seconds 5 }
+          } while ($attempt -lt 2)
           # What the app left behind on disk: the client's own log is the ground
           # truth about whether the bundled client ever started.
           $ovpnd = Join-Path $env:ProgramData "FlowLock\openvpn"
