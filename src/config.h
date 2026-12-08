@@ -9,7 +9,7 @@
 #include "core/quota.h"
 #include "core/connlimit.h"
 
-#define FLOWLOCK_VERSION "1.6.0"
+#define FLOWLOCK_VERSION "1.6.1"
 #if __has_include("flowlock_build.h")
 #include "flowlock_build.h"
 #endif
@@ -52,7 +52,11 @@ struct Config {
   bool noDriver = false;                   // start without the WinDivert driver (Connection Doctor only)
   bool lightMode = false;                  // no driver: Windows Firewall blocks + QoS upload limits
   std::string vpnMode = "l2tp";           // VPN transport: "l2tp" (Windows dial) or "ovpn" (bundled client, TCP 443)
-  bool vpnHttpsOnly = false;               // VPN list: only fetch over HTTPS, never a plain-HTTP mirror
+  // VPN list: VPNGate publishes plain-HTTP mirrors next to the HTTPS host. The
+  // list decides which relay carries the traffic, so the mirrors are off unless
+  // the user turns them on; the cached list that ships with the installer is the
+  // fallback, and it is unauthenticated either way once it is off the wire.
+  bool vpnAllowHttpMirrors = false;
   // Priorities (0 Critical, 1 High, 2 Normal, 3 Low). An app not listed is Normal.
   bool prioOn = false;
   std::map<std::string, int> prio;         // key: lowercase exe name

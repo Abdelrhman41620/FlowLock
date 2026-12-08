@@ -2755,7 +2755,7 @@ void UiRuntime::drawSettings() {
   bool osd = cfg.osd;
   bool noDrv = cfg.noDriver;
   bool lightOn = cfg.lightMode;
-  bool httpsOnly = cfg.vpnHttpsOnly;
+  bool allowHttp = cfg.vpnAllowHttpMirrors;
   lk.unlock();
   const Theme& t = GetTheme(theme);
   bool changed = false;
@@ -2813,15 +2813,15 @@ void UiRuntime::drawSettings() {
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("nodrv_hint", lang));
   ImGui::PopStyleColor();
-  if (Toggle("##vpnhttps", &httpsOnly, t)) {
+  if (Toggle("##vpnhttps", &allowHttp, t)) {
     changed = true;
-    relays::SetHttpsOnly(httpsOnly);
+    relays::SetHttpsOnly(!allowHttp);
   }
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("vpn_https", lang));
+  TxtEnd(Tr("vpn_http_mirrors", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("vpn_https_hint", lang));
+  TxtWrap(Tr("vpn_http_mirrors_hint", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 10));
   CardEnd();
@@ -2846,7 +2846,7 @@ void UiRuntime::drawSettings() {
     cfg.osd = osd;
     cfg.noDriver = noDrv;
     cfg.lightMode = lightOn;
-    cfg.vpnHttpsOnly = httpsOnly;
+    cfg.vpnAllowHttpMirrors = allowHttp;
     cfg.dirty = true;
   }
 }

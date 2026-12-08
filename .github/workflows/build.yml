@@ -141,6 +141,18 @@ jobs:
           # A failed run must be a failed step, not a green tick.
           if ($p.ExitCode -ne 0) { Write-Host "TEST ovpn-connect GATE-FAILED"; exit 1 }
 
+      - name: Relay config guard self-test (hostile relay configs are refused)
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          # The relay's own config comes off the network and the client that reads
+          # it runs elevated, so this is a gate, not a report: every directive that
+          # could run a program has to be refused by name.
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--ovpn-config-selftest" -PassThru -Wait
+          Write-Host "TEST ovpncfg exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\ovpn-config-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST ovpncfg $_" }
+          if ($p.ExitCode -ne 0) { Write-Host "TEST ovpncfg GATE-FAILED"; exit 1 }
+
       - name: Wording guard (no banned safety claims)
         shell: pwsh
         run: ./scripts/claims_check.ps1
@@ -1549,7 +1561,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/release/downloads | Out-Null
           $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
           if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
-          $version = "1.6.0"
+          $version = "1.6.1"
           # Spark rejects .exe uploads, so the file ships as .bin. The .exe name is
           # what the page offers; the publisher's 302 plus Content-Disposition names it.
           $bin = "FlowLock-$version-setup.bin"

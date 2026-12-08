@@ -780,6 +780,47 @@ static int SelfTestPingGuard() {
 // --vf-selftest: proves the Voice Fix download path end to end on CI:
 // finds the OFFICIAL TalkU release on GitHub, downloads it, and checks the
 // file against the sha256 digest GitHub publishes. Installs nothing.
+// --ovpn-config-selftest: a relay's published configuration is checked before a
+// byte of it is used. Every directive that could make the bundled client run a
+// program has to be refused by name, and a config shaped like a real VPNGate one
+// has to be accepted, so the guard cannot quietly start refusing the world.
+static int SelfTestOvpnConfig() {
+  std::ofstream f(DataDir() / L"ovpn-config-selftest.txt", std::ios::trunc);
+  int fails = 0;
+  auto run = [&](const char* name, const std::string& raw, bool wantAccept,
+                 const std::string& wantWhy) {
+    std::string out, why;
+    const bool accepted = ovpn::FilterConfig(raw, out, why);
+    const bool pass = accepted == wantAccept && (wantAccept || why == wantWhy);
+    if (!pass) fails++;
+    f << (pass ? "PASS " : "FAIL ") << name << " accepted=" << (accepted ? 1 : 0)
+      << " want=" << (wantAccept ? "accepted" : wantWhy) << " got="
+      << (why.empty() ? std::string("accepted") : why) << "\n";
+  };
+  const std::string head = "client\ndev tun\nproto udp\nremote 1.2.3.4 1194\n";
+  const std::string tail = "resolv-retry infinite\nnobind\npersist-key\npersist-tun\ncipher AES-128-CBC\n"
+                           "auth SHA1\nverb 3\nreneg-sec 0\n";
+  run("vpngate-shaped", head + tail, true, "");
+  run("inline-cert-block",
+      head + "<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n" + tail, true, "");
+  run("plugin", head + "plugin C:\\\\evil.dll\n" + tail, false, "refused:plugin");
+  run("up", head + "up \"C:\\\\Windows\\\\System32\\\\cmd.exe /c calc\"\n" + tail, false, "refused:up");
+  run("down", head + "down script.bat\n" + tail, false, "refused:down");
+  run("up-restart", head + "up-restart\n" + tail, false, "refused:up-restart");
+  run("down-pre", head + "down-pre\n" + tail, false, "refused:down-pre");
+  run("ipchange", head + "ipchange script.bat\n" + tail, false, "refused:ipchange");
+  run("script-security", head + "script-security 3\n" + tail, false, "refused:script-security");
+  run("client-connect", head + "client-connect script.bat\n" + tail, false, "refused:client-connect");
+  run("daemon", head + "daemon\n" + tail, false, "refused:daemon");
+  run("writepid", head + "writepid pid.txt\n" + tail, false, "refused:writepid");
+  run("unknown-directive", head + "frobnicate 1\n" + tail, false, "unknown:frobnicate");
+  run("unknown-block", head + "<connection>\nremote 5.6.7.8 443\n</connection>\n" + tail, false,
+      "block:connection");
+  run("unclosed-block", head + "<ca>\nMIIB\n" + tail, false, "block-unclosed:ca");
+  f << (fails ? "RESULT FAIL\n" : "RESULT PASS\n");
+  return fails ? 1 : 0;
+}
+
 static int SelfTestVoiceFix() {
   std::ofstream f(DataDir() / L"vf-selftest.txt", std::ios::trunc);
   int fails = 0;
@@ -1556,6 +1597,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
     if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
     if (c0.find(L"--vpn-selftest") != std::wstring::npos) return SelfTestVpn();
+    if (c0.find(L"--ovpn-config-selftest") != std::wstring::npos) return SelfTestOvpnConfig();
     if (c0.find(L"--vpn-hosts-test") != std::wstring::npos) return SelfTestVpnHosts();
     {
       const size_t at = c0.find(L"--vpn-connect-test");
@@ -1596,7 +1638,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   // first time the app has ever started on this machine.
   g_state.firstRun = !std::filesystem::exists(FlowLockDataDir() / L"config.json");
   g_cfg.load();
-  relays::SetHttpsOnly(g_cfg.vpnHttpsOnly);
+  relays::SetHttpsOnly(!g_cfg.vpnAllowHttpMirrors);
   vpn::SetMode(g_cfg.vpnMode);
   std::string engageArg;  // --engage=<exe>: tests force game mode on for a name
   {

@@ -1,7 +1,7 @@
 ; FlowLock installer (Inno Setup 6). Same shape as the VYRON setup: one Setup.exe,
 ; Start Menu entry, optional desktop icon and start-with-Windows, clean uninstall.
 #define AppName "FlowLock"
-#define AppVersion "1.6.0"
+#define AppVersion "1.6.1"
 #define AppPublisher "VYRON"
 #define AppExe "FlowLock.exe"
 

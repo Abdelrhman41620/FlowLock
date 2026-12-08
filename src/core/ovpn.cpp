@@ -100,19 +100,22 @@ bool WriteConfig(const vpngate::Relay& relay, const std::filesystem::path& cfg,
     why = "config-decode";
     return false;
   }
+  // This text came off the network, and the client that reads it runs with this
+  // app's Administrator token. It is checked line by line before it is written.
+  std::string body;
+  if (!FilterConfig(raw, body, why)) return false;
   std::string out;
   out += "client\n";
   out += "dev tun\n";
   out += "proto tcp\n";
   out += "remote " + relay.ip + " 443\n";
-
   out += "nobind\n";
   out += "verb 4\n";
   size_t pos = 0;
-  while (pos < raw.size()) {
-    size_t eol = raw.find('\n', pos);
-    if (eol == std::string::npos) eol = raw.size();
-    std::string line = raw.substr(pos, eol - pos);
+  while (pos < body.size()) {
+    size_t eol = body.find('\n', pos);
+    if (eol == std::string::npos) eol = body.size();
+    std::string line = body.substr(pos, eol - pos);
     pos = eol + 1;
     while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
     const std::string low = Lower(line);
@@ -164,6 +167,110 @@ bool Mgmt(const std::string& command, std::string& reply) {
 
 }  // namespace
 
+namespace {
+
+bool AllowedKey(const std::string& k) {
+  // Everything a VPNGate client config needs and nothing that can act on the
+  // machine. Deliberately generous on the crypto and routing side, because a
+  // relay we have never seen must still connect.
+  static const char* kAllowed[] = {
+      "client", "dev", "dev-type", "proto", "remote", "remote-random", "remote-random-hostname",
+      "nobind", "auth-user-pass", "auth-nocache", "auth", "cipher", "data-ciphers",
+      "data-ciphers-fallback", "ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2",
+      "tls-client", "tls-version-min", "remote-cert-tls", "remote-cert-ku", "remote-cert-eku",
+      "verify-x509-name", "key-direction", "persist-key", "persist-tun", "resolv-retry", "verb",
+      "mute", "mute-replay-warnings", "reneg-sec", "ping", "ping-restart", "ping-timer-rem",
+      "keepalive", "connect-timeout", "connect-retry", "connect-retry-max", "pull", "pull-filter",
+      "redirect-gateway", "route", "route-metric", "route-nopull", "route-delay", "dhcp-option",
+      "tun-mtu", "tun-mtu-extra", "fragment", "mssfix", "sndbuf", "rcvbuf", "comp-lzo",
+      "comp-noadapt", "allow-compression", "float", "topology", "single-session", "inactive",
+      "block-outside-dns", "register-dns", "explicit-exit-notify"};
+  for (const char* a : kAllowed)
+    if (k == a) return true;
+  return false;
+}
+
+bool RefusedKey(const std::string& k) {
+  // The directives that turn a config file into a way to run a program, or that
+  // hand the client a hook it could be made to use later.
+  static const char* kRefused[] = {
+      "plugin", "up", "down", "up-restart", "down-pre", "ipchange", "script-security",
+      "client-connect", "client-disconnect", "learn-address", "tls-verify",
+      "auth-user-pass-verify", "route-up", "daemon", "writepid", "chroot", "user", "group"};
+  for (const char* a : kRefused)
+    if (k == a) return true;
+  return false;
+}
+
+bool BlockAllowed(const std::string& tag) {
+  static const char* kOk[] = {"ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2",
+                              "extra-certs"};
+  for (const char* a : kOk)
+    if (tag == a) return true;
+  return false;
+}
+
+}  // namespace
+
+bool FilterConfig(const std::string& raw, std::string& out, std::string& why) {
+  out.clear();
+  why.clear();
+  bool inBlock = false;
+  std::string blockTag;
+  size_t pos = 0;
+  while (pos < raw.size()) {
+    size_t eol = raw.find('\n', pos);
+    if (eol == std::string::npos) eol = raw.size();
+    std::string line = raw.substr(pos, eol - pos);
+    pos = eol + 1;
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+      line.pop_back();
+    if (inBlock) {
+      // Inside a certificate block the text is data, not directives.
+      out += line + "\n";
+      if (line.find("</" + blockTag + ">") != std::string::npos) {
+        inBlock = false;
+        blockTag.clear();
+      }
+      continue;
+    }
+    if (line.empty() || line[0] == '#' || line[0] == ';') {
+      out += line + "\n";
+      continue;
+    }
+    if (line[0] == '<') {
+      const size_t close = line.find('>');
+      const std::string tag = close == std::string::npos ? std::string("?") : line.substr(1, close - 1);
+      if (!BlockAllowed(tag)) {
+        why = "block:" + tag;
+        return false;
+      }
+      out += line + "\n";
+      if (line.find("</" + tag + ">") == std::string::npos) {
+        inBlock = true;
+        blockTag = tag;
+      }
+      continue;
+    }
+    const size_t sp = line.find_first_of(" \t");
+    const std::string key = Lower(sp == std::string::npos ? line : line.substr(0, sp));
+    if (RefusedKey(key)) {
+      why = "refused:" + key;
+      return false;
+    }
+    if (!AllowedKey(key)) {
+      why = "unknown:" + key;
+      return false;
+    }
+    out += line + "\n";
+  }
+  if (inBlock) {
+    why = "block-unclosed:" + blockTag;
+    return false;
+  }
+  return true;
+}
+
 std::string ExePath() { return Narrow((ExeDir() / L"openvpn" / L"openvpn.exe").wstring()); }
 
 bool Available() { return GetFileAttributesW((ExeDir() / L"openvpn" / L"openvpn.exe").c_str()) != INVALID_FILE_ATTRIBUTES; }
@@ -186,7 +293,10 @@ bool Up(const vpngate::Relay& relay, std::string& errKey, unsigned long long dea
   std::string why;
   if (!WriteConfig(relay, cfg, auth, why)) {
     SetTail("config: " + why);
-    errKey = "vpn_e_tunnel";
+    errKey = (why.rfind("refused:", 0) == 0 || why.rfind("unknown:", 0) == 0 ||
+              why.rfind("block", 0) == 0)
+                 ? "vpn_e_badconfig"
+                 : "vpn_e_tunnel";
     return false;
   }
   {

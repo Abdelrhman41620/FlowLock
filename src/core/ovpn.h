@@ -17,6 +17,11 @@ namespace ovpn {
 
 // True when the bundled client is where the installer puts it.
 bool Available();
+// Checks a relay's published configuration before any of it is used. Only
+// directives this mode can safely carry are accepted, and the ones that can make
+// the client run a program are refused by name. False means "do not connect",
+// and why names what was refused.
+bool FilterConfig(const std::string& raw, std::string& out, std::string& why);
 
 // The same relay over TCP 443. errKey is an i18n key when it fails ("" when it
 // worked). Everything has to fit inside deadlineMs, including the handshake.
