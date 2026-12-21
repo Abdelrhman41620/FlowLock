@@ -2,6 +2,8 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <algorithm>
+#include <cwchar>
+#include <cwctype>
 using std::min;
 using std::max;
 #include <objidl.h>
@@ -341,9 +343,103 @@ void EnsureWindow(HINSTANCE inst) {
 }
 }  // namespace
 
-bool OsdGateShow(const std::string& det, bool inGame, bool inFront, bool forced) {
+// ---- Is a game the window in front? -------------------------------------
+// The strip must not depend on traffic to know a game is running. An offline
+// game sends nothing, so a detector fed by packets says "no game" a few seconds
+// in and the strip disappears, then flickers back whenever the game's own
+// telemetry or a save sync wakes the network. That is the five seconds on, then
+// gone for twenty minutes, that he reported outside Valorant.
+//
+// The window is the evidence that does not blink: a process that owns a window
+// covering its monitor, and is not one of the desktop's own applications, is a
+// game in front of him.
+bool DesktopAppExe(const std::wstring& exe) {
+  static const wchar_t* kNotGames[] = {
+      L"explorer.exe", L"dwm.exe", L"searchhost.exe", L"startmenuexperiencehost.exe",
+      L"shellexperiencehost.exe", L"textinputhost.exe", L"applicationframehost.exe",
+      L"lockapp.exe", L"flowlock.exe", L"chrome.exe", L"msedge.exe", L"firefox.exe",
+      L"opera.exe", L"brave.exe", L"vivaldi.exe", L"devenv.exe", L"code.exe",
+      L"notepad.exe", L"mspaint.exe", L"wordpad.exe", L"winword.exe", L"excel.exe",
+      L"powerpnt.exe", L"acrobat.exe", L"acrord32.exe", L"vlc.exe", L"mpv.exe",
+      L"potplayermini64.exe", L"wmplayer.exe", L"teams.exe", L"zoom.exe",
+      L"discord.exe", L"spotify.exe", L"steam.exe", L"steamwebhelper.exe",
+      L"taskmgr.exe", L"mmc.exe", L"regedit.exe", L"cmd.exe", L"powershell.exe",
+      L"windowsterminal.exe", L"settingsexperiencehost.exe", L"systemsettings.exe"};
+  for (const wchar_t* n : kNotGames)
+    if (exe == n) return true;
+  return false;
+}
+
+std::wstring ForegroundExe(DWORD* pidOut) {
+  HWND fg = GetForegroundWindow();
+  if (!fg) return std::wstring();
+  DWORD pid = 0;
+  GetWindowThreadProcessId(fg, &pid);
+  if (!pid || pid == GetCurrentProcessId()) return std::wstring();
+  // A game owns its screen: the window has to cover most of its monitor, which
+  // is what separates a game from a window that happens to be maximised.
+  bool covers = false;
+  {
+    RECT wr{};
+    HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (mon && GetWindowRect(fg, &wr) && GetMonitorInfoW(mon, &mi)) {
+      const double wa = (double)(wr.right - wr.left) * (double)(wr.bottom - wr.top);
+      const double ma = (double)(mi.rcMonitor.right - mi.rcMonitor.left) *
+                        (double)(mi.rcMonitor.bottom - mi.rcMonitor.top);
+      covers = ma > 0 && wa >= 0.9 * ma;
+    }
+  }
+  if (!covers) return std::wstring();
+  std::wstring exe;
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (h) {
+    wchar_t path[512];
+    DWORD n = 512;
+    if (QueryFullProcessImageNameW(h, 0, path, &n) && n) {
+      const wchar_t* slash = wcsrchr(path, L'\\');
+      exe = slash ? slash + 1 : path;
+      for (auto& ch : exe) ch = (wchar_t)towlower(ch);
+    }
+    CloseHandle(h);
+  }
+  if (exe.empty() || DesktopAppExe(exe)) return std::wstring();
+  if (pidOut) *pidOut = pid;
+  return exe;
+}
+
+// The pid in front and how long it has been there. A game that briefly loses the
+// foreground (an anti-cheat prompt, a splash) must not blink the strip away.
+DWORD g_fgPid = 0;
+std::wstring g_fgExe;
+ULONGLONG g_fgSince = 0;
+
+bool ForegroundGame(DWORD* pid, std::wstring* exe) {
+  DWORD p = 0;
+  const std::wstring e = ForegroundExe(&p);
+  const ULONGLONG now = GetTickCount64();
+  if (e.empty()) {
+    // Hold the last game for a moment so a one-tick foreground change does not
+    // hide the strip; after that it is genuinely gone.
+    if (g_fgPid && now - g_fgSince < 4000) { if (pid) *pid = g_fgPid; if (exe) *exe = g_fgExe; return true; }
+    g_fgPid = 0;
+    g_fgExe.clear();
+    g_fgSince = 0;
+    return false;
+  }
+  if (p != g_fgPid) { g_fgPid = p; g_fgExe = e; g_fgSince = now; }
+  if (pid) *pid = g_fgPid;
+  if (exe) *exe = g_fgExe;
+  return true;
+}
+
+bool OsdGateShow(const std::string& det, bool inGame, bool inFront, bool forced, bool fgGame) {
   if (forced) return true;
-  return !det.empty() && inGame && inFront;
+  if (!inGame) return false;
+  // A game we know by name shows while it is in front; a game we only know by
+  // its window shows for as long as that window is the one on screen.
+  return fgGame || (!det.empty() && inFront);
 }
 
 void OsdShutdown() {
@@ -384,7 +480,19 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
     if (fg) GetWindowThreadProcessId(fg, &fpid);
     if (fpid == gpid) inFront = true;
   }
-  if (!OsdGateShow(det, inGame, inFront, forced)) {
+  DWORD fgPid = 0;
+  std::wstring fgExe;
+  const bool fgGame = ForegroundGame(&fgPid, &fgExe);
+  if (det.empty() && fgGame && !fgExe.empty()) {
+    // The engine knows no name for this one; the window does. Show the program
+    // name rather than nothing, so the strip reads as belonging to something.
+    std::wstring n = fgExe;
+    const size_t dot = n.rfind(L'.');
+    if (dot != std::wstring::npos && dot > 0) n = n.substr(0, dot);
+    std::string a(n.begin(), n.end());
+    det = a;
+  }
+  if (!OsdGateShow(det, inGame, inFront, forced, fgGame)) {
     if (g_osd) ShowWindow(g_osd, SW_HIDE);
     // The engine owns the frame-event session and stops it when no game is on
     // screen, so there is nothing to stop from here.
@@ -392,6 +500,10 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   }
   EnsureWindow(inst);
   if (!g_osd) return;
+  // Hiding the strip is what a gate failure does, so a gate that passes again has
+  // to bring it back. Before this the window was only shown when it was created,
+  // which meant one hide was permanent until the window was destroyed.
+  if (!IsWindowVisible(g_osd)) ShowWindow(g_osd, SW_SHOWNOACTIVATE);
   g_engaged = engaged;
   g_game = det;
   // The numbers come from the engine, which lives in the service: the overlay

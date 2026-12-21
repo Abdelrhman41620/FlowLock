@@ -11,5 +11,5 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng);
 // The strip's one decision: it belongs to the game that owns the window in front.
 // Nothing detected, or a game that is running while something else is in front,
 // keeps it off the screen. "forced" is the test switch that pins it up.
-bool OsdGateShow(const std::string& det, bool inGame, bool inFront, bool forced);
+bool OsdGateShow(const std::string& det, bool inGame, bool inFront, bool forced, bool fgGame = false);
 void OsdShutdown();

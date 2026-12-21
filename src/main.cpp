@@ -35,6 +35,7 @@
 #include "core/connlimit_selftest.h"
 #include "core/stats_selftest.h"
 #include "core/matchping_selftest.h"
+#include "core/sensors_selftest.h"
 #include "core/ipc.h"
 #include "core/ipc_selftest.h"
 #include "service.h"
@@ -462,6 +463,13 @@ static int SelfTestTunnelMask() {
   tunnelmask::Clear();
   check("cleared-after-stop", !tunnelmask::IsOuter(lan, relay), "relay cleared");
   return fails ? 1 : 0;
+}
+
+// --sensors-selftest: which thermal zone, if any, is the CPU's temperature.
+// Synthetic zone histories, no WMI and no hardware.
+static int SelfTestSensors() {
+  std::ofstream f(DataDir() / L"sensors-selftest.txt", std::ios::trunc);
+  return RunSensorsTests(f);
 }
 
 static int SelfTestPriority() {
@@ -1476,20 +1484,25 @@ int RunOsdGate() {
   struct Case {
     const char* name;
     const char* det;
-    bool inGame, inFront, forced, want;
+    bool inGame, inFront, forced, fgGame, want;
   } cases[] = {
-      {"desktop, nothing detected", "", true, false, false, false},
-      {"desktop, game running behind it", "VALORANT", true, false, false, false},
-      {"game in front", "VALORANT", true, true, false, true},
-      {"game in front, overlay switched off", "VALORANT", false, true, false, false},
-      {"forced up for testing", "", true, false, true, true},
+      {"desktop, nothing detected", "", true, false, false, false, false},
+      {"desktop, game running behind it", "VALORANT", true, false, false, false, false},
+      {"game in front", "VALORANT", true, true, false, false, true},
+      {"game in front, overlay switched off", "VALORANT", false, true, false, false, false},
+      {"forced up for testing", "", true, false, true, false, true},
+      // The reported bug: an offline game sends no packets, so the traffic
+      // detector reports nothing. The window is what keeps the strip up.
+      {"offline game in front, no traffic", "", true, false, false, true, true},
+      {"offline game, window not in front", "", true, false, false, false, false},
+      {"known game, window check missed it", "VALORANT", true, true, false, false, true},
   };
   int bad = 0;
   for (const Case& c : cases) {
-    const bool got = OsdGateShow(c.det, c.inGame, c.inFront, c.forced);
-    printf("OSDGATE case=\"%s\" det=%d inGame=%d inFront=%d forced=%d show=%d want=%d %s\n", c.name,
-           c.det[0] ? 1 : 0, c.inGame ? 1 : 0, c.inFront ? 1 : 0, c.forced ? 1 : 0, got ? 1 : 0, c.want ? 1 : 0,
-           got == c.want ? "ok" : "WRONG");
+    const bool got = OsdGateShow(c.det, c.inGame, c.inFront, c.forced, c.fgGame);
+    printf("OSDGATE case=\"%s\" det=%d inGame=%d inFront=%d forced=%d fgGame=%d show=%d want=%d %s\n", c.name,
+           c.det[0] ? 1 : 0, c.inGame ? 1 : 0, c.inFront ? 1 : 0, c.forced ? 1 : 0, c.fgGame ? 1 : 0,
+           got ? 1 : 0, c.want ? 1 : 0, got == c.want ? "ok" : "WRONG");
     if (got != c.want) bad++;
   }
   FramePresenter p;
@@ -1584,6 +1597,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       size_t ep = c0.find(L"--export-stats=");
       if (ep != std::wstring::npos) return ExportStats(c0.substr(ep + 15));
     }
+    if (c0.find(L"--sensors-selftest") != std::wstring::npos) return SelfTestSensors();
     if (c0.find(L"--prio-selftest") != std::wstring::npos) return SelfTestPriority();
     if (c0.find(L"--linemeasure-test") != std::wstring::npos) return SelfTestLineMeasure();
     if (c0.find(L"--ping-selftest") != std::wstring::npos) return SelfTestPingGuard();

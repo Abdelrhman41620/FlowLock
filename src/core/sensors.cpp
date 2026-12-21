@@ -1,4 +1,5 @@
 #include "core/sensors.h"
+#include "core/temp_pick.h"
 #include <windows.h>
 #include <pdh.h>
 #include <pdhmsg.h>
@@ -56,60 +57,156 @@ double CpuLoad() {
   return busy;
 }
 
-// ---- CPU temperature: ACPI thermal zone through WMI ----------------------
-// The only temperature source that needs no kernel driver of our own. It is the
-// zone the firmware publishes; when a board does not publish one the reading is
-// -1 and the overlay shows "--" rather than a made-up number. Bundling a
-// hardware-access driver (the Afterburner route) is exactly what anti-cheat
-// treats as a threat, so it is not an option here.
-double ReadThermalZone() {
-  static double cached = -1;
-  static ULONGLONG lastTry = 0;
-  ULONGLONG now = GetTickCount64();
-  if (lastTry && now - lastTry < 3000) return cached;
-  lastTry = now;
-  HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  bool didInit = SUCCEEDED(hr);
-  if (hr == RPC_E_CHANGED_MODE) didInit = false;
+// ---- CPU temperature -----------------------------------------------------
+// Windows publishes no CPU temperature API, so this reads the two sources a
+// machine can actually offer, closest to the silicon first:
+//
+//  1. LibreHardwareMonitor or OpenHardwareMonitor, when the machine already runs
+//     one. Its CPU package sensor is the die itself; that program brings its own
+//     signed driver, so nothing is added here and no anti-cheat surface changes.
+//  2. The ACPI thermal zones the firmware publishes. There can be several and
+//     they are not all the CPU: a board may publish a skin sensor, a battery
+//     zone, or a value that simply repeats a trip point forever. That last case
+//     is the "stuck at 96" reading: the old code took the first zone that
+//     answered and showed it as the CPU.
+//
+// Which zone is the CPU is decided by behaviour, not by its name, in TempPick:
+// the zone that moves when the load moves is the one reading something real. If
+// none of them move while the load does, this returns -1 and the overlay shows a
+// dash rather than a confident wrong number.
+template <typename F>
+void WmiEach(const wchar_t* ns, const wchar_t* wql, F&& fn) {
   IWbemLocator* loc = nullptr;
   IWbemServices* svc = nullptr;
   IEnumWbemClassObject* en = nullptr;
-  double out = -1;
-  if (SUCCEEDED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
-                                 (void**)&loc))) {
-    BSTR ns = SysAllocString(L"ROOT\\WMI");
-    if (SUCCEEDED(loc->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc))) {
-      CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
-                        RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
-      BSTR lang = SysAllocString(L"WQL");
-      BSTR q = SysAllocString(L"SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
-      if (SUCCEEDED(svc->ExecQuery(lang, q, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &en))) {
-        IWbemClassObject* obj = nullptr;
-        ULONG got = 0;
-        while (en && S_OK == en->Next(WBEM_INFINITE, 1, &obj, &got) && got) {
-          VARIANT v;
-          VariantInit(&v);
-          if (SUCCEEDED(obj->Get(L"CurrentTemperature", 0, &v, nullptr, nullptr)) && v.vt == VT_I4) {
-            // tenths of a kelvin
-            double c = (double)v.lVal / 10.0 - 273.15;
-            if (c > -20 && c < 150) { out = c; VariantClear(&v); obj->Release(); break; }
-          }
-          VariantClear(&v);
-          obj->Release();
-          obj = nullptr;
-        }
+  if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
+                              (void**)&loc)))
+    return;
+  BSTR bns = SysAllocString(ns);
+  if (SUCCEEDED(loc->ConnectServer(bns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc))) {
+    CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
+                      RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+    BSTR lang = SysAllocString(L"WQL");
+    BSTR q = SysAllocString(wql);
+    if (SUCCEEDED(svc->ExecQuery(lang, q, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &en))) {
+      IWbemClassObject* obj = nullptr;
+      ULONG got = 0;
+      while (en && S_OK == en->Next(WBEM_INFINITE, 1, &obj, &got) && got) {
+        fn(obj);
+        obj->Release();
+        obj = nullptr;
       }
-      SysFreeString(lang);
-      SysFreeString(q);
-      SysFreeString(ns);
     }
-    if (en) en->Release();
-    if (svc) svc->Release();
-    loc->Release();
+    SysFreeString(lang);
+    SysFreeString(q);
+  }
+  SysFreeString(bns);
+  if (en) en->Release();
+  if (svc) svc->Release();
+  loc->Release();
+}
+
+std::wstring WmiStr(IWbemClassObject* o, const wchar_t* field) {
+  VARIANT v;
+  VariantInit(&v);
+  std::wstring out;
+  if (SUCCEEDED(o->Get(field, 0, &v, nullptr, nullptr)) && v.vt == VT_BSTR && v.bstrVal) out = v.bstrVal;
+  VariantClear(&v);
+  return out;
+}
+
+bool WmiInt(IWbemClassObject* o, const wchar_t* field, long* out) {
+  VARIANT v;
+  VariantInit(&v);
+  bool ok = false;
+  if (SUCCEEDED(o->Get(field, 0, &v, nullptr, nullptr))) {
+    if (v.vt == VT_I4) { *out = v.lVal; ok = true; }
+    else if (v.vt == VT_UI4) { *out = (long)v.ulVal; ok = true; }
+  }
+  VariantClear(&v);
+  return ok;
+}
+
+bool WmiDouble(IWbemClassObject* o, const wchar_t* field, double* out) {
+  VARIANT v;
+  VariantInit(&v);
+  bool ok = false;
+  if (SUCCEEDED(o->Get(field, 0, &v, nullptr, nullptr))) {
+    if (v.vt == VT_R8) { *out = v.dblVal; ok = true; }
+    else if (v.vt == VT_R4) { *out = (double)v.fltVal; ok = true; }
+    else if (v.vt == VT_I4) { *out = (double)v.lVal; ok = true; }
+  }
+  VariantClear(&v);
+  return ok;
+}
+
+// A monitor program's own CPU sensor, when one is running. -1 when absent.
+double ReadMonitorTemp() {
+  static double cached = -1;
+  static ULONGLONG lastTry = 0;
+  const ULONGLONG now = GetTickCount64();
+  if (lastTry && now - lastTry < 2000) return cached;
+  lastTry = now;
+  cached = -1;
+  HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  const bool didInit = SUCCEEDED(hr) || hr == S_FALSE;
+  if (hr == RPC_E_CHANGED_MODE) return cached;
+  const wchar_t* kNamespaces[2] = {L"ROOT\\LibreHardwareMonitor", L"ROOT\\OpenHardwareMonitor"};
+  for (int i = 0; i < 2 && cached < 0; i++) {
+    double best = -1;
+    int bestRank = 0;
+    WmiEach(kNamespaces[i], L"SELECT Name, SensorType, Value FROM Sensor", [&](IWbemClassObject* o) {
+      if (WmiStr(o, L"SensorType") != L"Temperature") return;
+      const std::wstring n = WmiStr(o, L"Name");
+      double v = 0;
+      if (!WmiDouble(o, L"Value", &v) || !(v > -20.0 && v < 125.0)) return;
+      // The package is the CPU; cores are a close second; anything naming the
+      // GPU, a drive or the board is not the number we want.
+      int rank = 0;
+      if (n.find(L"CPU Package") != std::wstring::npos) rank = 4;
+      else if (n.find(L"Core Average") != std::wstring::npos) rank = 3;
+      else if (n.find(L"CPU Cores") != std::wstring::npos) rank = 3;
+      else if (n.find(L"Core Max") != std::wstring::npos) rank = 2;
+      else if (n.find(L"CPU") != std::wstring::npos || n.find(L"Tctl") != std::wstring::npos) rank = 1;
+      if (rank == 0) return;
+      if (rank > bestRank || (rank == bestRank && v > best)) { bestRank = rank; best = v; }
+    });
+    if (best > 0) cached = best;
   }
   if (didInit) CoUninitialize();
-  cached = out;
   return cached;
+}
+
+// Every thermal zone the firmware publishes, minus the ones that are not
+// readings: a zone reporting its own trip point is the firmware telling us where
+// it would throttle, not how warm the chip is.
+std::vector<ZoneSample> ReadAcpiZones() {
+  std::vector<ZoneSample> out;
+  HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  const bool didInit = SUCCEEDED(hr) || hr == S_FALSE;
+  if (hr == RPC_E_CHANGED_MODE) return out;
+  WmiEach(L"ROOT\\WMI",
+          L"SELECT InstanceName, CurrentTemperature, PassiveTripPoint, CriticalTripPoint "
+          L"FROM MSAcpi_ThermalZoneTemperature",
+          [&](IWbemClassObject* o) {
+            long t = 0;
+            if (!WmiInt(o, L"CurrentTemperature", &t)) return;
+            const double c = (double)t / 10.0 - 273.15;
+            long trip = 0;
+            if (WmiInt(o, L"PassiveTripPoint", &trip) && trip > 0) {
+              const double pc = (double)trip / 10.0 - 273.15;
+              if (std::fabs(pc - c) < 0.3) return;
+            }
+            if (WmiInt(o, L"CriticalTripPoint", &trip) && trip > 0) {
+              const double cc = (double)trip / 10.0 - 273.15;
+              if (std::fabs(cc - c) < 0.3) return;
+            }
+            std::wstring name = WmiStr(o, L"InstanceName");
+            if (name.empty()) name = L"zone";
+            out.push_back({name, c});
+          });
+  if (didInit) CoUninitialize();
+  return out;
 }
 
 // Deliberately does not open the game process at all. Reading its memory would need
@@ -174,11 +271,21 @@ double ReadGpuPct() {
 // Temperature (WMI) and GPU (PDH) take milliseconds and can stall, so they run on
 // their own thread once a second; Read() only picks up the latest numbers.
 std::atomic<double> g_temp{-1}, g_gpu{-1};
+std::atomic<double> g_load{-1};   // the last CPU load Read() saw, for the picker
 std::atomic<bool> g_slowRun{false};
 std::thread g_slow;
 void SlowLoop() {
+  TempPick pick;
   while (g_slowRun.load()) {
-    g_temp = ReadThermalZone();
+    // A monitor program's package sensor first; the firmware's zones only when
+    // there is no better source, and then only if one of them behaves like a
+    // reading.
+    double t = ReadMonitorTemp();
+    if (t < 0) {
+      pick.Observe(ReadAcpiZones(), g_load.load());
+      t = pick.Value();
+    }
+    g_temp = t;
     g_gpu = ReadGpuPct();
     for (int i = 0; i < 10 && g_slowRun.load(); i++) Sleep(100);
   }
@@ -376,6 +483,7 @@ void StopSensors() {
 Snapshot Read(uint32_t gamePid) {
   Snapshot s;
   s.cpuPct = CpuLoad();
+  g_load = s.cpuPct;
   MEMORYSTATUSEX ms{};
   ms.dwLength = sizeof(ms);
   if (GlobalMemoryStatusEx(&ms)) {

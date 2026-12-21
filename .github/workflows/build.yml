@@ -373,6 +373,14 @@ jobs:
           Write-Host "TEST prio-selftest exit=$($p.ExitCode)"
           Get-Content (Join-Path $env:APPDATA "FlowLock\prio-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST prio $_" }
           if ($p.ExitCode -ne 0) { throw "priority self-test failed" }
+      - name: Sensor source self-test (a zone that never moves is not a reading)
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--sensors-selftest" -PassThru -Wait
+          Write-Host "TEST sensors-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $env:APPDATA "FlowLock\sensors-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST sensors $_" }
+          if ($p.ExitCode -ne 0) { throw "sensor source self-test failed" }
       - name: Line measurement (real HTTPS run against the speed endpoints)
         shell: pwsh
         timeout-minutes: 3
@@ -1569,7 +1577,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/release/downloads | Out-Null
           $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
           if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
-          $version = "1.6.1"
+          $version = "1.7.0"
           # Spark rejects .exe uploads, so the file ships as .bin. The .exe name is
           # what the page offers; the publisher's 302 plus Content-Disposition names it.
           $bin = "FlowLock-$version-setup.bin"
