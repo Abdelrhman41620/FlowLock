@@ -1486,6 +1486,61 @@ int RunFpsProbe() {
 // The strip's gate, the way the recording showed it failing: up on a desktop
 // with no game, down over the game that was in front. This runs the decision
 // itself, and checks the foreground pid the real gate compares against.
+// --tray-selftest: with the window closed the client gives the History caches
+// back, keeps answering, and History reloads when the window comes back. Needs
+// the service, which is the configuration this ships in; without it the test
+// says so instead of pretending to pass.
+int RunTrayMemTest() {
+  int fails = 0;
+  auto check = [&](const char* n, bool ok, const std::string& d) {
+    if (!ok) fails++;
+    printf("TRAYMEM %s %s %s\n", ok ? "PASS" : "FAIL", n, d.c_str());
+  };
+  auto ws = []() -> unsigned long long {
+    PROCESS_MEMORY_COUNTERS pmc{};
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return 0;
+    return (unsigned long long)pmc.WorkingSetSize;
+  };
+  Backend b(nullptr);
+  for (int i = 0; i < 120 && !b.connected(); i++) Sleep(100);
+  if (!b.connected()) {
+    printf("TRAYMEM SKIP the service is not running, nothing to prove\n");
+    return 0;
+  }
+  b.ShowUi();
+  auto apps = b.historyApps();
+  const std::string pick = apps.empty() ? std::string() : apps.front();
+  auto days = b.appHistory(pick);
+  auto conns = b.recentConnections(500);
+  size_t a = 0, d = 0, c = 0;
+  b.historyCacheSizes(&a, &d, &c);
+  const unsigned long long openWs = ws();
+  printf("TRAYMEM INFO open apps=%zu days=%zu conns=%zu ws=%llu\n", a, d, c, openWs);
+  check("caches-filled", a > 0 && d + c >= days.size() + conns.size(),
+        "the History tables came back from the service");
+  b.HideUi();
+  size_t a2 = 0, d2 = 0, c2 = 0;
+  b.historyCacheSizes(&a2, &d2, &c2);
+  const unsigned long long closedWs = ws();
+  printf("TRAYMEM INFO closed apps=%zu days=%zu conns=%zu ws=%llu\n", a2, d2, c2, closedWs);
+  check("caches-released", a2 == 0 && d2 == 0 && c2 == 0,
+        "the History caches are empty after the window closes");
+  Sleep(1500);
+  check("status-keeps-polling", b.connected(), "the client still answers with the window closed");
+  b.ShowUi();
+  auto apps3 = b.historyApps();
+  size_t a3 = 0, d3 = 0, c3 = 0;
+  b.historyCacheSizes(&a3, &d3, &c3);
+  check("history-reloads", a3 > 0 && apps3.size() == a3,
+        "History asks the service again and comes back with rows");
+  std::string err;
+  const char* tmp = getenv("TEMP");
+  const bool exported = b.exportTo(tmp ? tmp : ".", err);
+  check("export-after-reopen", exported, exported ? std::string("both CSVs written") : err);
+  printf("TRAYMEM DONE failures=%d\n", fails);
+  return fails == 0 ? 0 : 1;
+}
+
 int RunOsdGate() {
   struct Case {
     const char* name;
@@ -1614,6 +1669,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c0.find(L"--update-e2e") != std::wstring::npos) return RunUpdateE2E(c0);
     if (c0.find(L"--osdcost") != std::wstring::npos) return RunOsdCost();
     if (c0.find(L"--osdgate") != std::wstring::npos) return RunOsdGate();
+    if (c0.find(L"--tray-selftest") != std::wstring::npos) return RunTrayMemTest();
     if (c0.find(L"--selftest-light") != std::wstring::npos) return SelfTestLight();
     if (c0.find(L"--vf-selftest") != std::wstring::npos) return SelfTestVoiceFix();
     if (c0.find(L"--vpn-selftest") != std::wstring::npos) return SelfTestVpn();

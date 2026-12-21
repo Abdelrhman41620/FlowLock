@@ -130,6 +130,13 @@ void Backend::pollLoop() {
 
 void Backend::ShowUi() { uiActive_.store(true); }
 
+void Backend::historyCacheSizes(size_t* apps, size_t* days, size_t* conns) const {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (apps) *apps = histApps_.size();
+  if (days) *days = hist_.size();
+  if (conns) *conns = conns_.size();
+}
+
 void Backend::HideUi() {
   uiActive_.store(false);
   // Give the History tables back: a day table, a connection log and an app list

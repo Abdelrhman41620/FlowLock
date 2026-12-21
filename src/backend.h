@@ -111,6 +111,9 @@ class Backend {
   // enforcement never depends on this process at all.
   void ShowUi();
   void HideUi();
+  // Test hook: how many rows each History cache holds, so the release can be
+  // proven rather than assumed.
+  void historyCacheSizes(size_t* apps, size_t* days, size_t* conns) const;
 
  private:
   struct Remote {

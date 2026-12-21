@@ -1579,6 +1579,31 @@ jobs:
           } finally {
             Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
           }
+      - name: Tray-only memory (History caches released, History reloads)
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          # The window closing is the state FlowLock lives in. The History caches
+          # must go back, the client must keep answering, and History must reload
+          # when the window comes back.
+          $exe = "dist/FlowLock/FlowLock.exe"
+          try {
+            $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
+            Write-Host "TEST tray install-exit=$($i.ExitCode)"
+            if ($i.ExitCode -ne 0) { throw "service install failed" }
+            Start-Service FlowLockSvc
+            $s = Get-Service FlowLockSvc
+            $deadline = (Get-Date).AddSeconds(45)
+            do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
+            if ($s.Status -ne "Running") { throw "the service did not reach Running" }
+            $out = Join-Path $env:TEMP "tray-selftest.txt"
+            $p = Start-Process -FilePath $exe -ArgumentList "--tray-selftest" -PassThru -Wait -RedirectStandardOutput $out
+            Get-Content $out -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST $_" }
+            Write-Host "TEST tray-selftest exit=$($p.ExitCode)"
+            if ($p.ExitCode -ne 0) { throw "the tray-only release failed" }
+          } finally {
+            Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
+          }
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
         continue-on-error: true
