@@ -104,6 +104,13 @@ class Backend {
   // Both CSVs into `dir`. When the service owns the data it writes the files
   // itself, because the window cannot read them.
   bool exportTo(const std::string& dir, std::string& err);
+  // The window opening and closing. While it is closed nothing reads the app
+  // list, the History tables or the connection log, so the client stops asking
+  // for them and gives back what it kept. Status keeps being asked for at the
+  // same rate: the tray tooltip and the OSD read it, and the service's own
+  // enforcement never depends on this process at all.
+  void ShowUi();
+  void HideUi();
 
  private:
   struct Remote {
@@ -146,6 +153,7 @@ class Backend {
   double connsAt_ = -1;
   std::vector<quota::Event> events_;
   double eventsAt_ = -1;
+  std::atomic<bool> uiActive_{false};
   std::atomic<bool> connected_{false};
   std::atomic<bool> stop_{false};
   mutable std::mutex errMu_;

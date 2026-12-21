@@ -92,7 +92,12 @@ void Backend::pollLoop() {
     // Status every other pass: two and a half times a second is enough for the
     // gauges and half the pipe traffic.
     const bool gotStatus = tick % 2 == 0 && call(ipc::cmd::kStatus, "", statusReply);
-    const bool gotSnap = call(ipc::cmd::kSnapshot, "", snapReply);
+    // The app list is what the window draws. With the window closed nobody reads
+    // it, so it is asked for once a second instead of four times, and the pipe
+    // carries status only. Nothing about the engine's work changes: it is the
+    // service that shapes, counts and enforces, and this process only asks.
+    const bool wantSnap = uiActive_.load() || (tick % 4 == 0);
+    const bool gotSnap = wantSnap && call(ipc::cmd::kSnapshot, "", snapReply);
     {
       std::lock_guard<std::mutex> lk(mu_);
       if (gotStatus) {
@@ -121,6 +126,27 @@ void Backend::pollLoop() {
     tick++;
     for (int i = 0; i < 5 && !stop_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
+}
+
+void Backend::ShowUi() { uiActive_.store(true); }
+
+void Backend::HideUi() {
+  uiActive_.store(false);
+  // Give the History tables back: a day table, a connection log and an app list
+  // that nothing is looking at. The refresh stamps go to -1 with them so the next
+  // visit asks again rather than showing an empty table under a fresh timestamp.
+  // The app snapshot, the live status and the quota events stay: the tray, the
+  // OSD and the notifications still read those, and status.json is the service's.
+  std::lock_guard<std::mutex> lk(mu_);
+  hist_.clear();
+  hist_.shrink_to_fit();
+  histApps_.clear();
+  histApps_.shrink_to_fit();
+  conns_.clear();
+  conns_.shrink_to_fit();
+  histAppsAt_ = -1;
+  histAppAt_ = -1;
+  connsAt_ = -1;
 }
 
 void Backend::applyStatus(const std::string& text) {

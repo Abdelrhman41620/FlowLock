@@ -897,6 +897,19 @@ void UiRuntime::destroy() {
   g_ui = nullptr;
   rows_.clear();
   rows_.shrink_to_fit();
+  // The History page keeps its own copies: the day table, the connection log and
+  // the list of apps that have history. They are the largest things the window
+  // holds, and the tray-only state is what keeps FlowLock small. The refresh
+  // stamps go back to -1 with them, so the next visit asks the service again
+  // instead of drawing an empty table from a timestamp that still looks fresh.
+  histDays_.clear();
+  histDays_.shrink_to_fit();
+  connRows_.clear();
+  connRows_.shrink_to_fit();
+  histApps_.clear();
+  histApps_.shrink_to_fit();
+  histAt_ = -1;
+  connAt_ = -1;
 }
 
 void UiRuntime::focus() {

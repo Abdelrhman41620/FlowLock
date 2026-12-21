@@ -439,6 +439,36 @@ bool ForegroundGame(DWORD* pid, std::wstring* exe) {
   return true;
 }
 
+// A hidden strip costs a window and four fonts, and it can stay hidden for hours
+// while the game is closed. After half a minute with nothing to show they are
+// given back; the next time the gate passes, EnsureWindow builds them again. The
+// 4 s foreground hysteresis above is untouched, so a game that briefly loses the
+// foreground does not start this timer.
+constexpr ULONGLONG kOsdIdleReleaseMs = 30000;
+ULONGLONG g_hiddenSince = 0;
+
+void ReleaseStrip() {
+  if (!g_osd) return;
+  DestroyWindow(g_osd);
+  g_osd = nullptr;
+  HFONT* fs[4] = {&g_hero, &g_val, &g_lab, &g_name};
+  for (HFONT* f : fs) {
+    if (*f) { DeleteObject(*f); *f = nullptr; }
+  }
+}
+
+// Called on every tick the gate refuses. Never releases while the strip is up for
+// testing (--osd), because that is a person looking at it.
+void NoteHidden(bool forced) {
+  if (forced) { g_hiddenSince = 0; return; }
+  const ULONGLONG now = GetTickCount64();
+  if (!g_hiddenSince) { g_hiddenSince = now; return; }
+  if (now - g_hiddenSince >= kOsdIdleReleaseMs) {
+    ReleaseStrip();
+    g_hiddenSince = 0;
+  }
+}
+
 bool OsdGateShow(const std::string& det, bool inGame, bool inFront, bool forced, bool fgGame) {
   if (forced) return true;
   if (!inGame) return false;
@@ -448,10 +478,8 @@ bool OsdGateShow(const std::string& det, bool inGame, bool inFront, bool forced,
 }
 
 void OsdShutdown() {
-  if (g_osd) { DestroyWindow(g_osd); g_osd = nullptr; }
+  ReleaseStrip();
   g_timingStarted = false;
-  HFONT* fs[4] = {&g_hero, &g_val, &g_lab, &g_name};
-  for (HFONT* f : fs) { if (*f) { DeleteObject(*f); *f = nullptr; } }
 }
 
 void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
@@ -499,10 +527,12 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   }
   if (!OsdGateShow(det, inGame, inFront, forced, fgGame)) {
     if (g_osd) ShowWindow(g_osd, SW_HIDE);
+    NoteHidden(forced);
     // The engine owns the frame-event session and stops it when no game is on
     // screen, so there is nothing to stop from here.
     return;
   }
+  g_hiddenSince = 0;
   EnsureWindow(inst);
   if (!g_osd) return;
   // Hiding the strip is what a gate failure does, so a gate that passes again has

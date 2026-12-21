@@ -11,6 +11,7 @@
 #include <fstream>
 #include <set>
 #include <vector>
+#include <memory>
 #include <string>
 #include <cstdio>
 #include <cstring>
@@ -124,12 +125,17 @@ void AddTrayIcon() {
 }
 
 void ShowUi() {
+  // The client asks for the app list and the History tables again, and keeps
+  // asking for status exactly as before: the tray and the OSD read that.
+  if (g_back) g_back->ShowUi();
   if (g_ui.alive()) { g_ui.focus(); return; }
   g_ui.create(g_inst, &g_state);
 }
 
 void HideUi() {
   g_ui.destroy();
+  // The History caches the window held are given back with it.
+  if (g_back) g_back->HideUi();
   // give the memory back: the tray-only state is what keeps FlowLock tiny
   EmptyWorkingSet(GetCurrentProcess());
 }
@@ -1691,8 +1697,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       engageArg = Lower(Narrow(v));
     }
   }
-  Engine engine(g_cfg);
-  Backend back(remoteMode ? nullptr : &engine);
+  // The local Engine is only built when this process is the one shaping traffic.
+  // With the service installed and running it is the engine, and a second one
+  // here would only be containers nobody reads: the window asks the service.
+  std::unique_ptr<Engine> localEngine;
+  if (!remoteMode) localEngine = std::make_unique<Engine>(g_cfg);
+  Backend back(remoteMode ? nullptr : localEngine.get());
   g_back = &back;
   g_state.cfg = &g_cfg;
   g_state.eng = &back;
@@ -1716,15 +1726,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   } else if (g_state.driverOff) {
     g_state.engineOk = false;
   } else if (g_state.lightMode) {
-    g_state.engineOk = engine.startLight(g_state.engineErr);
+    g_state.engineOk = localEngine->startLight(g_state.engineErr);
   } else {
-    g_state.engineOk = engine.start(g_state.engineErr);
+    g_state.engineOk = localEngine->start(g_state.engineErr);
   }
   if (!engageArg.empty()) back.engage(engageArg);
   // Test hook: pin the guard's decision so a measurement can compare the same
   // traffic with and without the clamp. Not reachable from the interface.
   if (std::wstring(cmdLine ? cmdLine : L"").find(L"--ping-force") != std::wstring::npos)
-    engine.forcePingGuard(true);
+    localEngine->forcePingGuard(true);
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
@@ -1770,7 +1780,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   KillTimer(g_tray, TIMER_TICK);
   KillTimer(g_tray, TIMER_OSD);
   Shell_NotifyIconW(NIM_DELETE, &g_nid);
-  engine.stop();
+  if (localEngine) localEngine->stop();
   g_cfg.save();
   if (mutex) CloseHandle(mutex);
   return 0;

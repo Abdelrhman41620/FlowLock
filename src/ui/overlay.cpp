@@ -168,6 +168,29 @@ void Hide() {
   if (g_w) ShowWindow(g_w, SW_HIDE);
 }
 
+// A hidden button costs a window, two fonts and a region. After half a minute
+// with nothing to show they are given back, and the next Show builds them again.
+constexpr ULONGLONG kIdleReleaseMs = 30000;
+ULONGLONG g_hiddenSince = 0;
+
+void ReleaseAll() {
+  if (g_w) { DestroyWindow(g_w); g_w = nullptr; }
+  if (g_f1) { DeleteObject(g_f1); g_f1 = nullptr; }
+  if (g_f2) { DeleteObject(g_f2); g_f2 = nullptr; }
+  g_lang = -1;
+}
+
+// Called on every tick the button stays hidden. It never releases while the
+// button is on screen: the caller only gets here after Hide().
+void NoteHidden() {
+  const ULONGLONG now = GetTickCount64();
+  if (!g_hiddenSince) { g_hiddenSince = now; return; }
+  if (now - g_hiddenSince >= kIdleReleaseMs) {
+    ReleaseAll();
+    g_hiddenSince = 0;
+  }
+}
+
 void Show(HINSTANCE inst) {
   if (!g_w) {
     WNDCLASSEXW wc{};
@@ -201,12 +224,7 @@ RECT OverlayRect() {
   return r;
 }
 
-void OverlayShutdown() {
-  if (g_w) { DestroyWindow(g_w); g_w = nullptr; }
-  if (g_f1) { DeleteObject(g_f1); g_f1 = nullptr; }
-  if (g_f2) { DeleteObject(g_f2); g_f2 = nullptr; }
-  g_lang = -1;
-}
+void OverlayShutdown() { ReleaseAll(); }
 
 void OverlayTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   g_inst = inst;
@@ -227,12 +245,14 @@ void OverlayTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   if (engaged && eng.engagedGame().size()) det = eng.engagedGame();
   if (!show) {
     Hide();
+    NoteHidden();
     g_engaged = engaged;
     return;
   }
   // the engaged pill steps out of the way after a few seconds; the hotkey still exits
   if (engaged && g_engagedAt && GetTickCount() - g_engagedAt > 9000) {
     Hide();
+    NoteHidden();
     g_engaged = engaged;
     return;
   }
@@ -242,6 +262,7 @@ void OverlayTick(HINSTANCE inst, Config& cfg, Backend& eng) {
   g_engaged = engaged;
   g_theme = theme;
   if (!engaged) g_engagedAt = 0;
+  g_hiddenSince = 0;
   Show(inst);
   InvalidateRect(g_w, nullptr, FALSE);
 }
