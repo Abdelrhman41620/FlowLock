@@ -13,6 +13,10 @@
 // load moves. If no zone moves while the load does, the machine is not telling us
 // the CPU's temperature, and the honest answer is "no reading" so the UI can show
 // a dash instead of a confident wrong number.
+//
+// Both ranges are taken over a sliding window rather than over all time: a swing
+// in load from an hour ago must not make a genuinely steady zone look stuck now,
+// and a zone that has been flat for the last minute is the thing worth judging.
 #include <string>
 #include <vector>
 
@@ -23,24 +27,16 @@ struct ZoneSample {
   double c = -1;
 };
 
-struct ZoneStat {
-  std::wstring name;
-  double last = -1;
-  double lo = 1e9;
-  double hi = -1e9;
-  int n = 0;
-};
-
-// Picks the CPU temperature from the zones a machine publishes.
-//
-// Not thread safe on its own; the sensor thread owns it.
+// One window of samples, oldest overwritten in place.
 class TempPick {
  public:
+  static const int kWindow = 60;  // about a minute at one sample a second
+
   // Feed one poll of every zone the machine answered with, plus the CPU load at
   // that moment (-1 when unknown). Called about once a second.
   void Observe(const std::vector<ZoneSample>& zones, double cpuLoad) {
     // A zone that stops being published is forgotten, so a sensor that comes and
-    // goes cannot keep a stale range alive.
+    // goes cannot keep a stale window alive.
     for (size_t i = 0; i < stats_.size();) {
       bool seen = false;
       for (const auto& z : zones)
@@ -49,17 +45,19 @@ class TempPick {
     }
     for (const auto& z : zones) {
       if (!(z.c > -20.0 && z.c < 125.0)) continue;
-      ZoneStat* s = nullptr;
+      Zone* s = nullptr;
       for (auto& e : stats_) if (e.name == z.name) { s = &e; break; }
-      if (!s) { stats_.push_back({z.name, z.c, z.c, z.c, 1}); continue; }
-      s->last = z.c;
-      if (z.c < s->lo) s->lo = z.c;
-      if (z.c > s->hi) s->hi = z.c;
-      if (s->n < 1000000) s->n++;
+      if (!s) {
+        stats_.push_back(Zone());
+        s = &stats_.back();
+        s->name = z.name;
+      }
+      s->Push(z.c);
     }
     if (cpuLoad >= 0) {
-      if (loadLo_ > 1e8 || cpuLoad < loadLo_) loadLo_ = cpuLoad;
-      if (cpuLoad > loadHi_) loadHi_ = cpuLoad;
+      load_[loadHead_] = cpuLoad;
+      loadHead_ = (loadHead_ + 1) % kWindow;
+      if (loadN_ < kWindow) loadN_++;
     }
     samples_++;
     Decide();
@@ -72,44 +70,85 @@ class TempPick {
 
   void Reset() {
     stats_.clear();
-    loadLo_ = loadHi_ = -1;
+    loadN_ = 0;
+    loadHead_ = 0;
     samples_ = 0;
     value_ = -1;
     stuck_ = false;
   }
 
  private:
+  struct Zone {
+    std::wstring name;
+    double v[kWindow] = {0};
+    int head = 0;
+    int n = 0;
+    void Push(double c) {
+      v[head] = c;
+      head = (head + 1) % kWindow;
+      if (n < kWindow) n++;
+    }
+    double Last() const { return n ? v[(head + kWindow - 1) % kWindow] : -1; }
+    void Range(double* lo, double* hi) const {
+      *lo = 1e9;
+      *hi = -1e9;
+      for (int i = 0; i < n; i++) {
+        const double c = v[i];
+        if (c < *lo) *lo = c;
+        if (c > *hi) *hi = c;
+      }
+      if (!n) { *lo = -1; *hi = -1; }
+    }
+  };
+
+  void LoadRange(double* lo, double* hi) const {
+    *lo = 1e9;
+    *hi = -1e9;
+    for (int i = 0; i < loadN_; i++) {
+      const double c = load_[i];
+      if (c < *lo) *lo = c;
+      if (c > *hi) *hi = c;
+    }
+    if (!loadN_) { *lo = -1; *hi = -1; }
+  }
+
   void Decide() {
     value_ = -1;
     stuck_ = false;
     if (stats_.empty()) return;
-    // A zone that has moved by at least a degree is reading something real. The
-    // busiest one is the package: a skin or battery zone sits below it.
-    const ZoneStat* best = nullptr;
+    // A zone that has moved by at least a degree over the window is reading
+    // something real. The warmest of those is the package: a skin or battery
+    // zone sits below it.
+    const Zone* best = nullptr;
     for (const auto& s : stats_) {
       if (s.n < 3) continue;
-      if (s.hi - s.lo < 1.0) continue;
-      if (!best || s.last > best->last) best = &s;
+      double lo = 0, hi = 0;
+      s.Range(&lo, &hi);
+      if (hi - lo < 1.0) continue;
+      if (!best || s.Last() > best->Last()) best = &s;
     }
-    if (best) { value_ = best->last; return; }
-    // Nothing moved. That is only suspicious when the load moved: a machine at
-    // rest reports a steady temperature honestly. Long enough to be sure, and
-    // with the load having moved at least 15 points, a flat line is a dead or
-    // non-CPU zone, not a reading.
-    const bool loadMoved = (loadLo_ >= 0 && loadHi_ - loadLo_ >= 15.0);
+    if (best) { value_ = best->Last(); return; }
+    // Nothing moved. That is only suspicious when the load moved over the same
+    // window: a machine at rest reports a steady temperature honestly. Long
+    // enough to be sure, and with the load having moved at least 15 points, a
+    // flat line is a dead or non-CPU zone, not a reading.
+    double lo = 0, hi = 0;
+    LoadRange(&lo, &hi);
+    const bool loadMoved = (loadN_ > 0 && hi - lo >= 15.0);
     if (loadMoved && samples_ >= 20) { stuck_ = true; return; }
-    // Still warming up, or a genuinely steady machine: the highest zone is the
+    // Still warming up, or a genuinely steady machine: the warmest zone is the
     // closest thing to the CPU that the firmware published.
-    const ZoneStat* hi = nullptr;
+    const Zone* warm = nullptr;
     for (const auto& s : stats_) {
       if (s.n < 1) continue;
-      if (!hi || s.last > hi->last) hi = &s;
+      if (!warm || s.Last() > warm->Last()) warm = &s;
     }
-    if (hi) value_ = hi->last;
+    if (warm) value_ = warm->Last();
   }
 
-  std::vector<ZoneStat> stats_;
-  double loadLo_ = -1, loadHi_ = -1;
+  std::vector<Zone> stats_;
+  double load_[kWindow] = {0};
+  int loadN_ = 0, loadHead_ = 0;
   int samples_ = 0;
   double value_ = -1;
   bool stuck_ = false;
