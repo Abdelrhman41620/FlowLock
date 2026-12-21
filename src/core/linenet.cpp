@@ -22,7 +22,9 @@ bool VirtualByName(const UCHAR* descr) {
   std::string d(reinterpret_cast<const char*>(descr));
   for (auto& c : d) c = (char)tolower((unsigned char)c);
   static const char* kSkip[] = {"tap-", "tap adapter", "openvpn", "wan miniport",
-                                "vpn", "loopback", "teredo", "isatap", "pseudo"};
+                                "vpn", "loopback", "teredo", "isatap", "pseudo",
+                                "wireguard", "wintun", "wstunnel", "talku",
+                                "l2tp", "sstp", "pptp", "ikev2", "ras ", "tunnel"};
   for (const char* s : kSkip) {
     if (d.find(s) != std::string::npos) return true;
   }

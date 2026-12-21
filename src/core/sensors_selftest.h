@@ -22,7 +22,10 @@ inline int RunSensorsTests(std::ostream& f) {
     for (int i = 0; i < 40; i++) {
       const double load = (i % 20 < 10) ? 8.0 : 85.0;
       const double pkg = (i % 20 < 10) ? 52.0 : 71.0;
-      p.Observe({ZoneSample{L"TZ01", 96.0}, ZoneSample{L"TZ02", pkg}}, load);
+      std::vector<ZoneSample> two;
+      two.push_back(ZoneSample{L"TZ01", 96.0});
+      two.push_back(ZoneSample{L"TZ02", pkg});
+      p.Observe(two, load);
     }
     check("zone-that-moves-wins", !p.Stuck() && p.Value() > 68.0 && p.Value() < 74.0,
           "a zone pinned at 96 next to a package zone moving 52-71 reads the package");
@@ -53,8 +56,17 @@ inline int RunSensorsTests(std::ostream& f) {
   // cannot hold the reading up.
   {
     sensors::TempPick p;
-    for (int i = 0; i < 10; i++) p.Observe({ZoneSample{L"TZ01", 50.0}, ZoneSample{L"TZ02", 90.0 + i}}, 40.0);
-    for (int i = 0; i < 10; i++) p.Observe({ZoneSample{L"TZ01", 50.0 + (i % 2)}, 40.0);
+    for (int i = 0; i < 10; i++) {
+      std::vector<ZoneSample> two;
+      two.push_back(ZoneSample{L"TZ01", 50.0});
+      two.push_back(ZoneSample{L"TZ02", 90.0 + (double)i});
+      p.Observe(two, 40.0);
+    }
+    for (int i = 0; i < 10; i++) {
+      std::vector<ZoneSample> one;
+      one.push_back(ZoneSample{L"TZ01", 50.0 + (double)(i % 2)});
+      p.Observe(one, 40.0);
+    }
     check("gone-zone-forgotten", p.Value() < 60.0, "a zone that disappears stops being read");
   }
   // Nothing published at all: no reading, never a made-up number.
@@ -66,7 +78,12 @@ inline int RunSensorsTests(std::ostream& f) {
   // Implausible values are dropped rather than shown.
   {
     sensors::TempPick p;
-    for (int i = 0; i < 5; i++) p.Observe({ZoneSample{L"TZ01", 273.2}, ZoneSample{L"TZ02", -40.0}}, 30.0);
+    for (int i = 0; i < 5; i++) {
+      std::vector<ZoneSample> two;
+      two.push_back(ZoneSample{L"TZ01", 273.2});
+      two.push_back(ZoneSample{L"TZ02", -40.0});
+      p.Observe(two, 30.0);
+    }
     check("implausible-dropped", p.Value() < 0, "a zone outside -20..125 is ignored");
   }
   return fails;

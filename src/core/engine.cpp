@@ -228,6 +228,28 @@ bool IsEssentialName(const std::string& name) {
   return false;
 }
 
+// Tunnels are infrastructure, not applications. A VPN, the voice fix, a
+// WireGuard client: these carry the connection that everything else uses, so
+// FlowLock never narrows them, never blocks them, and keeps their packets out of
+// its capture filter entirely. That is what lets the voice fix connect while
+// FlowLock runs, and what keeps the VPN out of Game Mode's way.
+bool IsTunnelProcess(const std::string& name) {
+  static const char* kTunnels[] = {
+      "talku.exe", "talku-cli.exe", "wstunnel.exe",
+      "wireguard.exe", "wireguard-go.exe", "wg.exe",
+      "openvpn.exe", "openvpn-gui.exe", "ovpnhelper.exe",
+      "vpngate.exe", "vpngate-client.exe", "softether.exe", "vpnclient.exe", "vpnui.exe",
+  };
+  for (const char* e : kTunnels)
+    if (name == e) return true;
+  // A tunnel that ships under a vendor name: anything calling itself a VPN, a
+  // tunnel or a WireGuard/Wintun client is treated as one. A game is never
+  // narrowed anyway, so a name match here costs nothing and keeps a new client
+  // from being cut the day it appears.
+  return name.find("vpn") != std::string::npos || name.find("tunnel") != std::string::npos ||
+         name.find("wireguard") != std::string::npos || name.find("wintun") != std::string::npos;
+}
+
 bool IsGameCompanion(const std::string& name) {
   // What a game cannot stay online without: its anti-cheat services and its
   // platform session. Cutting one of these kills the game itself — vgc.exe
@@ -421,7 +443,7 @@ void Engine::lightLoop() {
       if (it != pol->rules.end()) r = it->second;
       bool game = pol->games.count(p->name) > 0;
       std::string lp = Lower(p->path);
-      if ((r.block && !IsEssentialName(p->name)) || (panic_ && !game)) {
+      if ((r.block && !IsEssentialName(p->name) && !IsTunnelProcess(p->name)) || (panic_ && !game)) {
         wantBlock.insert(lp);
       } else if (r.upKB > 0) {
         wantUp[lp] = (long long)r.upKB * 1024 * 8;
@@ -450,6 +472,7 @@ void Engine::lightLoop() {
         if (!pol->engagedGame.empty() && name == pol->engagedGame) continue;
         if (IsEssentialName(name)) continue;                                     // system and security
         if (IsGameCompanion(name)) continue;                                     // anti-cheat, platform session
+        if (IsTunnelProcess(name)) continue;                                     // a VPN or the voice fix: its tunnel is not an app to cut
         if (lp.find("\\windows\\") != std::string::npos) continue;             // system components
         if (lp.find("\\programdata\\microsoft\\") != std::string::npos) continue;  // Defender and friends
         if (pol->strictCut || panic_) wantBlock.insert(lp);
@@ -642,6 +665,12 @@ void Engine::swapSniff(const std::string& filter) {
 // queues on purpose: packets waiting here belong to policed apps only (the
 // game never matches the filter), so buffering them long would just be delay.
 void Engine::openInterceptLocked(const std::string& filter) {
+  // Drain first. The queue is emptied by the running loop while it is still
+  // intercepting, so replacing the filter does not swallow the packets of a
+  // connection that is in the middle of a handshake - which is what left the
+  // voice fix's tunnel retrying Connect forever. The queue time is 40 ms, so a
+  // wait of 90 ms leaves nothing behind to lose.
+  if (interceptOn_) Sleep(90);
   interceptOn_ = false;
   while (activeSends_.load() > 0) Sleep(0);
   if (net_) {
@@ -999,13 +1028,14 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   // which is what took the whole machine offline for the user.
   std::string lp = Lower(p.path);
   bool protectedProc = IsEssentialName(p.name) || IsGameCompanion(p.name) ||
-                       p.name == "unknown" || p.path.empty() ||
+                       IsTunnelProcess(p.name) || p.name == "unknown" || p.path.empty() ||
                        lp.find("\\windows\\") != std::string::npos ||
                        lp.find("\\programdata\\microsoft\\") != std::string::npos;
   // neverNarrow: the processes whose local ports stay out of the intercept
   // filter entirely (driver fast path), not just out of enforcement.
   p.neverNarrow = game || allowlisted || protectedProc;
-  bool blocked = (r.block && !IsEssentialName(p.name)) || (panic_ && !game && !protectedProc);
+  bool blocked = (r.block && !IsEssentialName(p.name) && !IsTunnelProcess(p.name)) ||
+                 (panic_ && !game && !protectedProc);
   bool throttled = false;
   auto minNZ = [](uint64_t a, uint64_t b) { return a == 0 ? b : std::min(a, b); };
   uint64_t bg = std::max<uint64_t>(pol.bgBytes, 1024);
