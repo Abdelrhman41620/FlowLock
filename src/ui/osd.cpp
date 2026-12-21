@@ -364,7 +364,12 @@ bool DesktopAppExe(const std::wstring& exe) {
       L"potplayermini64.exe", L"wmplayer.exe", L"teams.exe", L"zoom.exe",
       L"discord.exe", L"spotify.exe", L"steam.exe", L"steamwebhelper.exe",
       L"taskmgr.exe", L"mmc.exe", L"regedit.exe", L"cmd.exe", L"powershell.exe",
-      L"windowsterminal.exe", L"settingsexperiencehost.exe", L"systemsettings.exe"};
+      L"windowsterminal.exe", L"settingsexperiencehost.exe", L"systemsettings.exe",
+      // Full-screen viewers and editors: they cover the screen without being a
+      // game, and the strip has no business appearing over them.
+      L"photos.exe", L"microsoft.photos.exe", L"mpc-hc64.exe", L"mpc-be64.exe",
+      L"photoshop.exe", L"magnify.exe", L"snippingtool.exe", L"screensketch.exe",
+      L"video.ui.exe", L"zunemusic.exe", L"zunevideo.exe"};
   for (const wchar_t* n : kNotGames)
     if (exe == n) return true;
   return false;
