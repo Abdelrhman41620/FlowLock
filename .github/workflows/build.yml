@@ -1588,7 +1588,10 @@ jobs:
           # gives the test app a limit and a quota so the intercept handle opens
           # and the containers that can actually grow are the ones under load.
           $exe = "dist/FlowLock/FlowLock.exe"
-          $dir = Join-Path $env:APPDATA "FlowLock"
+          # The service runs as LocalSystem and reads C:\ProgramData\FlowLock,
+          # not the logged-in profile: a config in %APPDATA% is a config the
+          # service never sees, which is why the intercept stayed shut.
+          $dir = Join-Path $env:ProgramData "FlowLock"
           New-Item -ItemType Directory -Force $dir | Out-Null
           $memExe = Join-Path $env:TEMP "fl-mem.exe"
           Copy-Item "$env:WINDIR\System32\curl.exe" $memExe -Force
