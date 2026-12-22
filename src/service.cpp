@@ -1,7 +1,9 @@
 #include "service.h"
 
 #include <windows.h>
+#include <psapi.h>
 #include <sddl.h>
+#pragma comment(lib, "psapi.lib")
 
 #include <algorithm>
 #include <atomic>
@@ -89,6 +91,30 @@ json StatusJson(Engine& eng, Config& cfg) {
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
   j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
   j["connTracked"] = (long long)eng.connTracked();
+  // Phase 2 measurement: what the engine holds and what the service itself
+  // costs. Counts only; nothing here changes what the engine does.
+  {
+    const Engine::MemStats ms = eng.memStats();
+    j["memProcs"] = (long long)ms.procs;
+    j["memFlows"] = (long long)ms.flows;
+    j["memFallback"] = (long long)ms.fallback;
+    j["memPending"] = (long long)ms.pending;
+    j["memConnBuckets"] = (long long)ms.connBuckets;
+    j["memPingSamples"] = (long long)ms.pingSamples;
+    j["memRemoteSlots"] = (long long)ms.remoteSlots;
+    j["memActiveSends"] = ms.activeSends;
+    j["memIntercept"] = ms.intercept;
+    j["memSniff"] = ms.sniff;
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc))) {
+      j["memPrivateKB"] = (long long)(pmc.PrivateUsage / 1024);
+      j["memWorkingSetKB"] = (long long)(pmc.WorkingSetSize / 1024);
+      j["memPeakWorkingSetKB"] = (long long)(pmc.PeakWorkingSetSize / 1024);
+    }
+    HANDLE h = GetCurrentProcess();
+    DWORD handles = 0;
+    if (GetProcessHandleCount(h, &handles)) j["memHandles"] = (long long)handles;
+  }
   // Everything the window draws, so one poll answers every gauge on screen and
   // the window never has to guess what the service is doing.
   j["prioClamping"] = eng.prioClamping();

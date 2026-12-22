@@ -58,6 +58,20 @@ class Engine {
   std::string lightWantList();
 
   std::vector<ProcRow> snapshot();
+  // What the engine is holding, for the memory measurement: the sizes of the
+  // containers that grow with use. No behaviour, no policy, just counts.
+  struct MemStats {
+    size_t procs = 0;       // processes tracked
+    size_t flows = 0;       // flow map entries
+    size_t fallback = 0;    // fallback pid map
+    size_t pending = 0;     // processes waiting to be resolved
+    size_t connBuckets = 0; // per-connection limiter buckets
+    size_t pingSamples = 0; // ping history samples
+    size_t remoteSlots = 0; // flow slots in use
+    int activeSends = 0;    // packets inside the re-inject path right now
+    bool intercept = false, sniff = false;
+  };
+  MemStats memStats() const;
   void setPanic(bool on) { panic_ = on; }
   bool panic() const { return panic_; }
 

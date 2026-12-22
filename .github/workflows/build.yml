@@ -1579,6 +1579,51 @@ jobs:
           } finally {
             Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
           }
+      - name: Service memory measurement (what the engine holds, idle and loaded)
+        shell: pwsh
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          # Phase 2 is a measurement, not a change: print what the service holds
+          # and what it costs, at rest and under real traffic, so any container
+          # that is worth changing can be named by its number.
+          $exe = "dist/FlowLock/FlowLock.exe"
+          try {
+            $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
+            if ($i.ExitCode -ne 0) { throw "service install failed" }
+            Start-Service FlowLockSvc
+            $s = Get-Service FlowLockSvc
+            $deadline = (Get-Date).AddSeconds(45)
+            do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
+            if ($s.Status -ne "Running") { throw "the service did not reach Running" }
+            Start-Sleep -Seconds 5
+            $out = Join-Path $env:TEMP "mem-idle.txt"
+            Start-Process -FilePath $exe -ArgumentList "--service-probe" -PassThru -Wait -RedirectStandardOutput $out | Out-Null
+            $idle = ((Get-Content $out -Raw -ErrorAction SilentlyContinue) -replace '^probe:\s*','') | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if ($idle) { Write-Host ("MEM idle privateKB={0} wsKB={1} handles={2} procs={3} flows={4} connBuckets={5} pingSamples={6} remoteSlots={7} intercept={8} sniff={9}" -f $idle.status.memPrivateKB,$idle.status.memWorkingSetKB,$idle.status.memHandles,$idle.status.memProcs,$idle.status.memFlows,$idle.status.memConnBuckets,$idle.status.memPingSamples,$idle.status.memRemoteSlots,$idle.status.memIntercept,$idle.status.memSniff) }
+            # Real traffic from many processes at once, to grow the flow map and
+            # the connection buckets the way a busy machine does.
+            $url = "https://speed.cloudflare.com/__down?bytes=20000000"
+            $procs = @()
+            for ($k = 0; $k -lt 12; $k++) {
+              $c = Join-Path $env:TEMP "mem-curl-$k.exe"
+              if (-not (Test-Path $c)) { Copy-Item "$env:WINDIR\System32\curl.exe" $c -Force }
+              $procs += Start-Process $c -ArgumentList "-s","-o","$env:TEMP\mem-$k.bin","--max-time","20",$url -PassThru
+            }
+            Start-Sleep -Seconds 12
+            $out2 = Join-Path $env:TEMP "mem-load.txt"
+            Start-Process -FilePath $exe -ArgumentList "--service-probe" -PassThru -Wait -RedirectStandardOutput $out2 | Out-Null
+            $load = ((Get-Content $out2 -Raw -ErrorAction SilentlyContinue) -replace '^probe:\s*','') | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if ($load) { Write-Host ("MEM load privateKB={0} wsKB={1} handles={2} procs={3} flows={4} connBuckets={5} pingSamples={6} remoteSlots={7} intercept={8} sniff={9}" -f $load.status.memPrivateKB,$load.status.memWorkingSetKB,$load.status.memHandles,$load.status.memProcs,$load.status.memFlows,$load.status.memConnBuckets,$load.status.memPingSamples,$load.status.memRemoteSlots,$load.status.memIntercept,$load.status.memSniff) }
+            foreach ($p in $procs) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 20
+            $out3 = Join-Path $env:TEMP "mem-after.txt"
+            Start-Process -FilePath $exe -ArgumentList "--service-probe" -PassThru -Wait -RedirectStandardOutput $out3 | Out-Null
+            $after = ((Get-Content $out3 -Raw -ErrorAction SilentlyContinue) -replace '^probe:\s*','') | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if ($after) { Write-Host ("MEM after privateKB={0} wsKB={1} handles={2} procs={3} flows={4} connBuckets={5} pingSamples={6} remoteSlots={7} intercept={8} sniff={9}" -f $after.status.memPrivateKB,$after.status.memWorkingSetKB,$after.status.memHandles,$after.status.memProcs,$after.status.memFlows,$after.status.memConnBuckets,$after.status.memPingSamples,$after.status.memRemoteSlots,$after.status.memIntercept,$after.status.memSniff) }
+          } finally {
+            Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
+          }
       - name: Tray-only memory (History caches released, History reloads)
         shell: pwsh
         timeout-minutes: 6

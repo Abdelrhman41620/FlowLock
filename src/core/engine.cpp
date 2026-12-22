@@ -2113,6 +2113,40 @@ void Engine::pingLoop() {
   WSACleanup();
 }
 
+Engine::MemStats Engine::memStats() const {
+  MemStats s;
+  {
+    std::lock_guard<std::mutex> lk(procMu_);
+    s.procs = procs_.size();
+  }
+  {
+    std::lock_guard<std::mutex> lk(flowMu_);
+    s.flows = flows_.size();
+  }
+  {
+    std::lock_guard<std::mutex> lk(fbMu_);
+    s.fallback = fallback_.size();
+  }
+  {
+    std::lock_guard<std::mutex> lk(pendMu_);
+    s.pending = pending_.size();
+  }
+  {
+    std::lock_guard<std::mutex> lk(connMu_);
+    s.connBuckets = connBuckets_.size();
+  }
+  {
+    std::lock_guard<std::mutex> lk(histMu_);
+    s.pingSamples = hist_.size();
+  }
+  for (size_t i = 0; i < kRemoteSlots; i++)
+    if (remoteKeys_[i].load(std::memory_order_relaxed)) s.remoteSlots++;
+  s.activeSends = activeSends_.load();
+  s.intercept = interceptOn_.load();
+  s.sniff = sniffOn_.load();
+  return s;
+}
+
 std::string Engine::detectedGame() const {
   std::lock_guard<std::mutex> lk(detMu_);
   return detected_;
