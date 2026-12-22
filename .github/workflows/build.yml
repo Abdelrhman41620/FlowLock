@@ -1643,9 +1643,17 @@ jobs:
           # when the window comes back.
           $exe = "dist/FlowLock/FlowLock.exe"
           try {
-            $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
-            Write-Host "TEST tray install-exit=$($i.ExitCode)"
-            if ($i.ExitCode -ne 0) { throw "service install failed" }
+            # The step before this one may have just uninstalled the service; a
+            # reinstall that races the uninstall fails for the wrong reason. If it
+            # is already registered, use it.
+            $existing = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
+            if (-not $existing) {
+              $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
+              Write-Host "TEST tray install-exit=$($i.ExitCode)"
+              if ($i.ExitCode -ne 0) { throw "service install failed" }
+            } else {
+              Write-Host "TEST tray service already registered, reusing it"
+            }
             Start-Service FlowLockSvc
             $s = Get-Service FlowLockSvc
             $deadline = (Get-Date).AddSeconds(45)
