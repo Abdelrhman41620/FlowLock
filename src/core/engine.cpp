@@ -2113,7 +2113,7 @@ void Engine::pingLoop() {
   WSACleanup();
 }
 
-Engine::MemStats Engine::memStats() const {
+Engine::MemStats Engine::memStats() {
   MemStats s;
   {
     std::lock_guard<std::mutex> lk(procMu_);

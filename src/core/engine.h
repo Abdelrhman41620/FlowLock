@@ -71,7 +71,7 @@ class Engine {
     int activeSends = 0;    // packets inside the re-inject path right now
     bool intercept = false, sniff = false;
   };
-  MemStats memStats() const;
+  MemStats memStats();
   void setPanic(bool on) { panic_ = on; }
   bool panic() const { return panic_; }
 
