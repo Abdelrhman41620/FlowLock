@@ -239,11 +239,6 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
 // couple of megabytes; the installer is only fetched when the release has no
 // small update or when putting it in place failed. What will be downloaded is
 // shown in the About tab before the first byte moves.
-}  // namespace
-
-namespace updater {
-namespace {
-
 std::mutex g_flowMutex;
 Info g_offer;
 bool g_haveOffer = false;
@@ -390,38 +385,6 @@ void RunUpdate(bool manual) {
   if (!manual) InstallNow();
 }
 
-}  // namespace
-
-void StartCheck(bool manual) {
-  std::thread([manual]() {
-    {
-      std::lock_guard<std::mutex> lk(g_flowMutex);
-      if (g_busy) return;
-      g_busy = true;
-    }
-    RunUpdate(manual);
-    std::lock_guard<std::mutex> lk(g_flowMutex);
-    g_busy = false;
-  }).detach();
-}
-
-void StartInstall() {
-  std::thread([]() {
-    {
-      std::lock_guard<std::mutex> lk(g_flowMutex);
-      if (g_busy) return;
-      g_busy = true;
-    }
-    InstallNow();
-    std::lock_guard<std::mutex> lk(g_flowMutex);
-    g_busy = false;
-  }).detach();
-}
-
-}  // namespace updater
-
-namespace {
-
 // A record an update left behind, and what this start should do with it.
 void SettlePendingUpdate() {
   const std::wstring dir = appupdate::SelfDir();
@@ -442,8 +405,6 @@ void SettlePendingUpdate() {
   b.HighPart = d.ftLastWriteTime.dwHighDateTime;
   if (a.QuadPart > b.QuadPart + 10ull * 60ull * 10000000ull) DeleteFileW(pending.c_str());
 }
-
-}  // namespace
 
 void ToggleGameMode() {
   if (!g_back) return;
@@ -984,6 +945,36 @@ static int SelfTestPingGuard() {
   return fails ? 1 : 0;
 }
 }  // namespace
+
+namespace updater {
+
+void StartCheck(bool manual) {
+  std::thread([manual]() {
+    {
+      std::lock_guard<std::mutex> lk(g_flowMutex);
+      if (g_busy) return;
+      g_busy = true;
+    }
+    RunUpdate(manual);
+    std::lock_guard<std::mutex> lk(g_flowMutex);
+    g_busy = false;
+  }).detach();
+}
+
+void StartInstall() {
+  std::thread([]() {
+    {
+      std::lock_guard<std::mutex> lk(g_flowMutex);
+      if (g_busy) return;
+      g_busy = true;
+    }
+    InstallNow();
+    std::lock_guard<std::mutex> lk(g_flowMutex);
+    g_busy = false;
+  }).detach();
+}
+
+}  // namespace updater
 
 // --vf-selftest: proves the Voice Fix download path end to end on CI:
 // finds the OFFICIAL TalkU release on GitHub, downloads it, and checks the
