@@ -268,6 +268,16 @@ std::wstring LaunchArgs() {
   return space == std::wstring::npos ? std::wstring() : line.substr(space + 1);
 }
 
+// A check that could not answer is not an update that failed: nothing was
+// downloaded and nothing on the machine changed.
+void MarkCheckFailed(const std::string& error) {
+  updater::Ui u;
+  u.phase = updater::Phase::CheckFailed;
+  u.error = error;
+  u.current = FLOWLOCK_VERSION;
+  updater::SetUi(u);
+}
+
 void MarkFailed(const std::string& error, const std::string& version) {
   updater::Ui u;
   u.phase = updater::Phase::Failed;
@@ -352,8 +362,17 @@ void RunUpdate(bool manual) {
   updater::SetUi(u);
   const updater::Info info = updater::Check(FLOWLOCK_VERSION);
   if (!info.ok) {
+    if (info.unpublished) {
+      // The feed itself says this release is not on offer. Nothing to install,
+      // nothing to report: the same quiet state as a start with no news.
+      updater::Ui idle;
+      idle.phase = updater::Phase::Idle;
+      idle.current = FLOWLOCK_VERSION;
+      updater::SetUi(idle);
+      return;
+    }
     if (manual) {
-      MarkFailed(info.error, std::string());
+      MarkCheckFailed(info.error);
     } else {
       updater::Ui idle;
       idle.phase = updater::Phase::Idle;

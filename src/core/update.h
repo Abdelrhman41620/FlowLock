@@ -21,6 +21,9 @@ namespace updater {
 struct Info {
   bool ok = false;      // the feed answered and parsed
   std::string error;    // why not, when !ok
+  // The feed exists and says it is not published: there is nothing on offer,
+  // which is not the same thing as a check that failed.
+  bool unpublished = false;
   std::string version;  // what the feed offers
   std::string url;      // absolute download URL of the installer
   std::string sha256;   // lowercase hex
@@ -83,7 +86,7 @@ std::wstring UpdateDir();
 
 // What the Updates row shows. Written by the update thread in main.cpp, read by
 // the interface.
-enum class Phase { Idle = 0, Checking, UpToDate, Ready, Downloading, Installing, Failed, Installed };
+enum class Phase { Idle = 0, Checking, UpToDate, Ready, Downloading, Installing, Failed, Installed, CheckFailed };
 
 struct Ui {
   Phase phase = Phase::Idle;

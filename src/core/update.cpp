@@ -360,6 +360,7 @@ Info Check(const std::string& currentVersion) {
   }
   if (j.contains("published") && j["published"].is_boolean() && !j["published"].get<bool>()) {
     info.error = "feed is not published";
+    info.unpublished = true;
     return info;
   }
   info.version = j.value("version", std::string());

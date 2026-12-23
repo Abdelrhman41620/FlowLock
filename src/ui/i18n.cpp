@@ -385,6 +385,8 @@ const Entry kEntries[] = {
     {"upd_installing", "Installing. FlowLock closes and comes back by itself.", "بيثبّت. FlowLock هيقفل ويرجع لوحده."},
     {"upd_installed", "Updated to %s.", "اتحدّث لـ %s."},
     {"upd_failed", "The update did not install", "التحديث ماحصلش"},
+    {"upd_check_failed", "Could not check for updates", "معرفناش نفحص التحديثات"},
+    {"upd_check_failed_hint", "This is not an update that failed: FlowLock could not reach the update server. Nothing on this PC changed, and the next start tries again.", "ده مش تحديث فشل: FlowLock مقدرش يوصل لسيرفر التحديثات. مفيش حاجة على الجهاز اتغيرت، والتشغيل الجاي هيجرّب تاني."},
     {"upd_failed_keep", "The version you already have is untouched and still works. The next start tries again.", "الإصدار اللي عندك زي ما هو وشغال. التشغيل الجاي هيجرّب تاني."},
 };
 

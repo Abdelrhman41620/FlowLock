@@ -3884,6 +3884,13 @@ void UiRuntime::drawAbout() {
       TxtWrap(Tr("upd_failed_keep", lang));
       if (!u.error.empty()) TxtWrap(u.error.c_str());
       ImGui::PopStyleColor();
+    } else if (u.phase == updater::Phase::CheckFailed) {
+      Pill(Tr("upd_check_failed", lang), Mix(t.card, t.accent2, 0.25f), t.text);
+      ImGui::Dummy(ImVec2(0, 6));
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr("upd_check_failed_hint", lang));
+      if (!u.error.empty()) TxtWrap(u.error.c_str());
+      ImGui::PopStyleColor();
     } else if (u.phase == updater::Phase::Installed) {
       Txt(fill(Tr("upd_installed", lang), u.version).c_str());
     } else if (u.phase == updater::Phase::UpToDate) {
