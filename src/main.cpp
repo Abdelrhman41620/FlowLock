@@ -9,6 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <vector>
 #include <memory>
@@ -21,6 +22,7 @@
 #include "core/engine.h"
 #include "core/sensors.h"
 #include "core/update.h"
+#include "core/appupdate.h"
 #include "core/doctor.h"
 #include "core/light.h"
 #include "core/ovpn.h"
@@ -230,11 +232,72 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
 
 // Self-update, checked once per start. The user's model is "close FlowLock, open
 // it, the change is there", so a newer build is fetched and applied silently and
-// the app comes back by itself. It never runs under a game: the installer stops
-// the service and the driver, which is the last thing a match needs.
-void UpdateCheckThread() {
-  const updater::Info info = updater::Check(FLOWLOCK_VERSION);
-  if (!info.ok || !info.newer) return;
+// the app comes back by itself. It never runs under a game: the swap closes the
+// app, which is the last thing a match needs.
+//
+// There are two downloads now. The small one is the app's own files as a zip, a
+// couple of megabytes; the installer is only fetched when the release has no
+// small update or when putting it in place failed. What will be downloaded is
+// shown in the About tab before the first byte moves.
+std::mutex g_flowMutex;
+updater::Info g_offer;
+bool g_haveOffer = false;
+bool g_busy = false;
+
+void Progress(long long got, long long total) {
+  updater::Ui u = updater::GetUi();
+  u.phase = updater::Phase::Downloading;
+  u.got = got;
+  if (total > 0) u.size = total;
+  updater::SetUi(u);
+}
+
+// The command line this app was started with, minus the exe: what the guard
+// starts again once the update has landed.
+std::wstring LaunchArgs() {
+  const std::wstring line = GetCommandLineW();
+  if (line.empty()) return std::wstring();
+  if (line[0] == L'"') {
+    const size_t close = line.find(L'"', 1);
+    if (close == std::wstring::npos) return std::wstring();
+    std::wstring rest = line.substr(close + 1);
+    if (!rest.empty() && rest[0] == L' ') rest.erase(0, 1);
+    return rest;
+  }
+  const size_t space = line.find(L' ');
+  return space == std::wstring::npos ? std::wstring() : line.substr(space + 1);
+}
+
+// A check that could not answer is not an update that failed: nothing was
+// downloaded and nothing on the machine changed.
+void MarkCheckFailed(const std::string& error) {
+  updater::Ui u;
+  u.phase = updater::Phase::CheckFailed;
+  u.error = error;
+  u.current = FLOWLOCK_VERSION;
+  updater::SetUi(u);
+}
+
+void MarkFailed(const std::string& error, const std::string& version) {
+  updater::Ui u;
+  u.phase = updater::Phase::Failed;
+  u.error = error;
+  u.version = version;
+  u.current = FLOWLOCK_VERSION;
+  updater::SetUi(u);
+}
+
+// The download and the swap. Runs on the update thread, never on the one that
+// owns the window.
+void InstallNow() {
+  updater::Info info;
+  {
+    std::lock_guard<std::mutex> lk(g_flowMutex);
+    if (!g_haveOffer) return;
+    info = g_offer;
+  }
+  // Never under a game: the swap closes the app. The check waits the way it
+  // always has, then gives up quietly if the game is still on.
   for (int i = 0; i < 240; i++) {
     if (!g_back) return;
     if (g_back->engaged() || !g_back->detectedGame().empty()) {
@@ -243,12 +306,123 @@ void UpdateCheckThread() {
     }
     break;
   }
+  {
+    updater::Ui u = updater::GetUi();
+    u.phase = updater::Phase::Downloading;
+    u.got = 0;
+    updater::SetUi(u);
+  }
+  if (info.PrefersApp()) {
+    const updater::Result appRun = updater::FetchApp(info, &Progress);
+    if (appRun.ok) {
+      std::string err;
+      // Unpack beside the install folder, prove it starts, swap, keep the
+      // previous copy until the new build is up. If the folder is not writable
+      // the same swap goes through an elevated copy of the app.
+      if (appupdate::InstallBest(appRun.path, appupdate::SelfDir(), info.version, LaunchArgs(),
+                                 (unsigned long)GetCurrentProcessId(), err)) {
+        updater::Ui u = updater::GetUi();
+        u.phase = updater::Phase::Installing;
+        updater::SetUi(u);
+        if (g_tray) PostMessageW(g_tray, WM_UPDATE_QUIT, 0, 0);
+        return;
+      }
+      // Nothing was replaced (the swap unwinds itself), so the installer is
+      // still a way out: it does the same job with the driver and the runtime.
+    }
+  }
   const updater::Result r = updater::Fetch(info);
-  if (!r.ok) return;
+  if (!r.ok) {
+    MarkFailed(r.error, info.version);
+    return;
+  }
   wchar_t self[MAX_PATH] = L"";
-  if (!GetModuleFileNameW(nullptr, self, MAX_PATH)) return;
+  if (!GetModuleFileNameW(nullptr, self, MAX_PATH)) {
+    MarkFailed("the app's own path could not be read", info.version);
+    return;
+  }
   std::string err;
-  if (updater::Run(r.path, self, err)) PostMessageW(g_tray, WM_UPDATE_QUIT, 0, 0);
+  if (!updater::Run(r.path, self, err)) {
+    MarkFailed(err, info.version);
+    return;
+  }
+  updater::Ui u = updater::GetUi();
+  u.phase = updater::Phase::Installing;
+  updater::SetUi(u);
+  if (g_tray) PostMessageW(g_tray, WM_UPDATE_QUIT, 0, 0);
+}
+
+// Reads the feed. manual = the person pressed the button, so a failure is shown
+// and the install waits for a second press; otherwise a newer build is applied
+// straight away, the way it has always worked.
+void RunUpdate(bool manual) {
+  updater::Ui u;
+  u.phase = updater::Phase::Checking;
+  u.current = FLOWLOCK_VERSION;
+  updater::SetUi(u);
+  const updater::Info info = updater::Check(FLOWLOCK_VERSION);
+  if (!info.ok) {
+    if (info.unpublished) {
+      // The feed itself says this release is not on offer. Nothing to install,
+      // nothing to report: the same quiet state as a start with no news.
+      updater::Ui idle;
+      idle.phase = updater::Phase::Idle;
+      idle.current = FLOWLOCK_VERSION;
+      updater::SetUi(idle);
+      return;
+    }
+    if (manual) {
+      MarkCheckFailed(info.error);
+    } else {
+      updater::Ui idle;
+      idle.phase = updater::Phase::Idle;
+      idle.current = FLOWLOCK_VERSION;
+      updater::SetUi(idle);
+    }
+    return;
+  }
+  if (!info.newer) {
+    updater::Ui ok;
+    ok.phase = updater::Phase::UpToDate;
+    ok.version = info.version;
+    ok.current = FLOWLOCK_VERSION;
+    updater::SetUi(ok);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lk(g_flowMutex);
+    g_offer = info;
+    g_haveOffer = true;
+  }
+  updater::Ui ready;
+  ready.phase = updater::Phase::Ready;
+  ready.version = info.version;
+  ready.size = info.DownloadSize();
+  ready.appOnly = info.PrefersApp();
+  ready.current = FLOWLOCK_VERSION;
+  updater::SetUi(ready);  // the size is on screen before anything is downloaded
+  if (!manual) InstallNow();
+}
+
+// A record an update left behind, and what this start should do with it.
+void SettlePendingUpdate() {
+  const std::wstring dir = appupdate::SelfDir();
+  // This build is up: the update landed, and the previous copy can go.
+  appupdate::FinishAfterLoad(dir);
+  const std::wstring pending = appupdate::StateDir() + L"\\pending.json";
+  if (GetFileAttributesW(pending.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+  // A record that is not this build's and has not moved in ten minutes is what
+  // an abandoned update leaves; the guard's window has long passed.
+  WIN32_FILE_ATTRIBUTE_DATA d{};
+  if (!GetFileAttributesExW(pending.c_str(), GetFileExInfoStandard, &d)) return;
+  FILETIME now{};
+  GetSystemTimeAsFileTime(&now);
+  ULARGE_INTEGER a, b;
+  a.LowPart = now.dwLowDateTime;
+  a.HighPart = now.dwHighDateTime;
+  b.LowPart = d.ftLastWriteTime.dwLowDateTime;
+  b.HighPart = d.ftLastWriteTime.dwHighDateTime;
+  if (a.QuadPart > b.QuadPart + 10ull * 60ull * 10000000ull) DeleteFileW(pending.c_str());
 }
 
 void ToggleGameMode() {
@@ -790,6 +964,36 @@ static int SelfTestPingGuard() {
   return fails ? 1 : 0;
 }
 }  // namespace
+
+namespace updater {
+
+void StartCheck(bool manual) {
+  std::thread([manual]() {
+    {
+      std::lock_guard<std::mutex> lk(g_flowMutex);
+      if (g_busy) return;
+      g_busy = true;
+    }
+    RunUpdate(manual);
+    std::lock_guard<std::mutex> lk(g_flowMutex);
+    g_busy = false;
+  }).detach();
+}
+
+void StartInstall() {
+  std::thread([]() {
+    {
+      std::lock_guard<std::mutex> lk(g_flowMutex);
+      if (g_busy) return;
+      g_busy = true;
+    }
+    InstallNow();
+    std::lock_guard<std::mutex> lk(g_flowMutex);
+    g_busy = false;
+  }).detach();
+}
+
+}  // namespace updater
 
 // --vf-selftest: proves the Voice Fix download path end to end on CI:
 // finds the OFFICIAL TalkU release on GitHub, downloads it, and checks the
@@ -1349,7 +1553,180 @@ int RunUpdateTest() {
   std::string err2;
   const bool tampered = updater::VerifyFile(r.path, std::string(64, '0'), info.sig, err2);
   printf("UPDATETEST tamper_accepted=%d err=%s\n", tampered ? 1 : 0, err2.c_str());
-  return (good && !tampered) ? 0 : 1;
+  bool appOk = true;
+  if (info.hasApp) {
+    // The same feed, the same checks, over the app-only archive: the file the
+    // small update would actually download.
+    const updater::Result a = updater::FetchApp(info);
+    printf("UPDATETEST app-fetch ok=%d size=%lld path=%ls err=%s\n", a.ok ? 1 : 0, info.appSize,
+           a.path.c_str(), a.error.c_str());
+    if (!a.ok) return 1;
+    std::string err3, err4;
+    const bool appGood = updater::VerifyFile(a.path, info.appSha256, info.appSig, err3);
+    const bool appTampered = updater::VerifyFile(a.path, std::string(64, '0'), info.appSig, err4);
+    printf("UPDATETEST app-verify=%d app-tamper_accepted=%d\n", appGood ? 1 : 0, appTampered ? 1 : 0);
+    appOk = appGood && !appTampered;
+  }
+  return (good && !tampered && appOk) ? 0 : 1;
+}
+
+namespace {
+
+// A "--key=value" switch, quoted or not.
+std::wstring ArgValue(const std::wstring& cmdLine, const std::wstring& key) {
+  const size_t at = cmdLine.find(key);
+  if (at == std::wstring::npos) return std::wstring();
+  std::wstring v = cmdLine.substr(at + key.size());
+  if (!v.empty() && v.front() == L'"') {
+    v.erase(0, 1);
+    const size_t close = v.find(L'"');
+    if (close != std::wstring::npos) v = v.substr(0, close);
+  } else {
+    const size_t sp = v.find_first_of(L" \t");
+    if (sp != std::wstring::npos) v = v.substr(0, sp);
+  }
+  return v;
+}
+
+std::string ReadAllText(const std::wstring& path) {
+  std::ifstream f(std::filesystem::path(path), std::ios::binary);
+  if (!f) return std::string();
+  return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+bool WriteAllText(const std::wstring& path, const std::string& text) {
+  std::ofstream f(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
+  if (!f) return false;
+  f.write(text.data(), (std::streamsize)text.size());
+  return (bool)f;
+}
+
+}  // namespace
+
+// --probe-version=<file>: says what this build is, and exits. The updater runs
+// the unpacked build with it before anything is replaced, so a truncated
+// download or a zip of something else never reaches the install folder.
+int RunProbeVersion(const std::wstring& cmdLine) {
+  const std::wstring path = ArgValue(cmdLine, L"--probe-version=");
+  char line[160];
+  std::snprintf(line, sizeof line, "FLOWLOCK_PROBE version=%s build=%s\n", FLOWLOCK_VERSION, FLOWLOCK_BUILD);
+  printf("%s", line);
+  fflush(stdout);
+  if (!path.empty()) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f) {
+      fwrite(line, 1, strlen(line), f);
+      fclose(f);
+    }
+  }
+  return 0;
+}
+
+// The small update, on a folder this test made itself: unpack, prove it starts,
+// swap, keep the previous copy, refuse a build that is not a build, and put the
+// old files back when a new build never comes up.
+int RunAppUpdateTest(const std::wstring& cmdLine) {
+  const std::wstring good = ArgValue(cmdLine, L"--app-update-selftest=");
+  const std::wstring bad = ArgValue(cmdLine, L"--app-update-bad=");
+  printf("APPUPD good=%ls bad=%ls\n", good.c_str(), bad.c_str());
+  fflush(stdout);
+  int failed = 0;
+  auto check = [&](bool ok, const char* what) {
+    printf("APPUPD %s=%d\n", what, ok ? 1 : 0);
+    fflush(stdout);
+    if (!ok) failed++;
+  };
+  if (good.empty()) {
+    printf("APPUPD no-archive\n");
+    return 1;
+  }
+  // The guard is started by the swap; in this test it must not start a second
+  // copy of the app, and its wait is shortened to seconds.
+  SetEnvironmentVariableW(L"FLOWLOCK_UPDATE_TEST", L"1");
+  SetEnvironmentVariableW(L"FLOWLOCK_UPDATE_GUARD_SECS", L"10");
+  wchar_t tmp[MAX_PATH] = L"";
+  GetTempPathW(MAX_PATH, tmp);
+  const std::wstring root = std::wstring(tmp) + L"fl-appupdate-" + std::to_wstring(GetCurrentProcessId());
+  std::error_code ec;
+  std::filesystem::remove_all(std::filesystem::path(root), ec);
+  const std::wstring dir = root + L"\\install";
+  std::filesystem::create_directories(std::filesystem::path(dir), ec);
+  check(!ec, "made-a-folder");
+
+  // What an installed build looks like: the exe, the driver, the uninstaller.
+  std::string oldExe = ReadAllText(appupdate::SelfPath());
+  oldExe += "old-build";
+  check(WriteAllText(dir + L"\\FlowLock.exe", oldExe), "wrote-old-build");
+  check(WriteAllText(dir + L"\\WinDivert.dll", "old-dll"), "wrote-old-dll");
+  check(WriteAllText(dir + L"\\unins000.exe", "uninstaller"), "wrote-uninstaller");
+
+  std::string err;
+  const bool installed = appupdate::Install(good, dir, FLOWLOCK_VERSION, L"--tray", 0, err);
+  printf("APPUPD install ok=%d err=%s\n", installed ? 1 : 0, err.c_str());
+  check(installed, "install-good");
+  check(ReadAllText(dir + L"\\FlowLock.exe") == ReadAllText(appupdate::SelfPath()), "new-exe-in-place");
+  check(ReadAllText(dir + L"\\FlowLock.exe.fl-old") == oldExe, "previous-copy-kept");
+  check(ReadAllText(dir + L"\\unins000.exe") == "uninstaller", "uninstaller-untouched");
+  check(ReadAllText(appupdate::StateDir() + L"\\pending.json").find(FLOWLOCK_VERSION) != std::string::npos,
+        "pending-recorded");
+  // The new build coming up is what lets the previous copy go.
+  appupdate::FinishAfterLoad(dir);
+  bool swept = false;
+  for (int i = 0; i < 40 && !swept; i++) {
+    Sleep(250);
+    swept = GetFileAttributesW((dir + L"\\FlowLock.exe.fl-old").c_str()) == INVALID_FILE_ATTRIBUTES;
+  }
+  check(swept, "previous-copy-swept");
+  check(GetFileAttributesW((appupdate::StateDir() + L"\\pending.json").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "pending-cleared");
+  DeleteFileW((appupdate::StateDir() + L"\\update-ok.json").c_str());
+
+  // A zip that carries something that is not a program: refused before a single
+  // file moves, and nothing is left behind.
+  if (!bad.empty()) {
+    const std::string before = ReadAllText(dir + L"\\FlowLock.exe");
+    std::string err2;
+    const bool refused = appupdate::Install(bad, dir, FLOWLOCK_VERSION, L"--tray", 0, err2);
+    printf("APPUPD bad ok=%d err=%s\n", refused ? 1 : 0, err2.c_str());
+    check(!refused, "bad-refused");
+    check(!err2.empty(), "bad-explained");
+    check(ReadAllText(dir + L"\\FlowLock.exe") == before, "bad-changed-nothing");
+    check(GetFileAttributesW((dir + L"\\FlowLock.exe.fl-old").c_str()) == INVALID_FILE_ATTRIBUTES,
+          "bad-no-backup");
+    bool stageLeft = false;
+    for (const auto& ent : std::filesystem::directory_iterator(std::filesystem::path(dir), ec))
+      if (ent.path().filename().wstring().rfind(L".fl-update-", 0) == 0) stageLeft = true;
+    check(!stageLeft, "bad-no-staging");
+  }
+
+  // The rollback the guard performs when a new build never comes up.
+  {
+    const std::wstring pending = appupdate::StateDir() + L"\\pending.json";
+    WriteAllText(dir + L"\\FlowLock.exe", "new-build");
+    WriteAllText(dir + L"\\FlowLock.exe.fl-old", "good-build");
+    nlohmann::json j;
+    j["version"] = FLOWLOCK_VERSION;
+    j["dir"] = Narrow(dir);
+    j["args"] = "--tray";
+    j["pid"] = 0;
+    j["files"] = nlohmann::json::array();
+    j["files"].push_back(nlohmann::json{{"name", "FlowLock.exe"},
+                                       {"path", Narrow(dir + L"\\FlowLock.exe")},
+                                       {"backup", Narrow(dir + L"\\FlowLock.exe.fl-old")}});
+    WriteAllText(pending, j.dump(2));
+    SetEnvironmentVariableW(L"FLOWLOCK_UPDATE_GUARD_SECS", L"2");
+    const int guard = appupdate::RunGuard(Widen(FLOWLOCK_VERSION));
+    check(guard == 2, "guard-gave-up");
+    check(ReadAllText(dir + L"\\FlowLock.exe") == "good-build", "guard-put-the-old-build-back");
+    check(ReadAllText(appupdate::StateDir() + L"\\update-failed.json").find(FLOWLOCK_VERSION) !=
+              std::string::npos,
+          "guard-said-so");
+    DeleteFileW((appupdate::StateDir() + L"\\update-failed.json").c_str());
+  }
+  std::filesystem::remove_all(std::filesystem::path(root), ec);
+  printf("APPUPD failed=%d\n", failed);
+  fflush(stdout);
+  return failed == 0 ? 0 : 1;
 }
 
 // The update, taken all the way: read a real feed over HTTPS, download, check the
@@ -1631,6 +2008,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       svc::ServiceRunning() && !(cmdLine && std::wstring(cmdLine).find(L"--") != std::wstring::npos);
   {
     std::wstring c0 = cmdLine ? cmdLine : L"";
+    // The update's own modes run before anything else: the probe is how a
+    // downloaded build proves it can start, and the guard is what puts the old
+    // files back if a new build never does.
+    if (c0.find(L"--probe-version=") != std::wstring::npos) return RunProbeVersion(c0);
+    if (c0.find(L"--update-guard=") != std::wstring::npos)
+      return appupdate::RunGuard(ArgValue(c0, L"--update-guard="));
+    if (c0.find(L"--apply-update") != std::wstring::npos) return appupdate::RunApply();
+    if (c0.find(L"--app-update-selftest=") != std::wstring::npos) return RunAppUpdateTest(c0);
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
     if (c0.find(L"--tunnelmask-selftest") != std::wstring::npos) return SelfTestTunnelMask();
     if (c0.find(L"--conn-selftest") != std::wstring::npos) return SelfTestConn();
@@ -1812,7 +2197,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   RegisterHotKey(g_tray, HOTKEY_GAME, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'G');
   SetTimer(g_tray, TIMER_TICK, 1000, nullptr);
   SetTimer(g_tray, TIMER_OSD, 500, nullptr);
-  std::thread(UpdateCheckThread).detach();
+  SettlePendingUpdate();
+  {
+    // The build before this one installed this version. Say so once, then forget it.
+    const std::wstring ok = appupdate::StateDir() + L"\\update-ok.json";
+    std::ifstream f(std::filesystem::path(ok), std::ios::binary);
+    if (f) {
+      nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+      if (j.is_object()) {
+        updater::Ui u;
+        u.phase = updater::Phase::Installed;
+        u.version = j.value("version", std::string());
+        u.current = FLOWLOCK_VERSION;
+        updater::SetUi(u);
+      }
+      f.close();
+      DeleteFileW(ok.c_str());
+    }
+  }
+  updater::StartCheck(false);
 
   if (!startInTray || !g_state.engineOk) ShowUi();
   else EmptyWorkingSet(GetCurrentProcess());
