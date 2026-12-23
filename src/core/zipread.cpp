@@ -113,15 +113,28 @@ bool Parse(const std::vector<unsigned char>& buf, std::vector<Entry>& out, std::
 // Windows' own inflater: a zip entry's data is a raw deflate stream, which is
 // exactly what cabinet.dll takes with MSZIP|RAW. No bundled zlib, no new
 // dependency, and the size is known before a single byte is written.
+// The compression API's algorithm parameter is spelled differently across SDK
+// versions (an enum in some, a plain constant in others), so its type is taken
+// from the function that takes it instead of being named here.
+template <typename F>
+struct FirstArg;
+template <typename R, typename A, typename... Rest>
+struct FirstArg<R (*)(A, Rest...)> {
+  using type = A;
+};
+using Algorithm = FirstArg<decltype(&CreateDecompressor)>::type;
+
 bool Inflate(const unsigned char* src, size_t srcLen, unsigned char* dst, size_t dstLen, std::string& err) {
   if (dstLen == 0) return true;
+  DECOMPRESSOR_HANDLE d = nullptr;
+  if (!CreateDecompressor(static_cast<Algorithm>(COMPRESS_ALGORITHM_MSZIP | COMPRESS_RAW), nullptr, &d) || !d) {
+    err = "the update archive could not be unpacked (no decompressor)";
+    return false;
+  }
   SIZE_T out = 0;
-  // The SDK spells the algorithm type differently across versions, so it is
-  // taken from the enumerator itself rather than named here.
-  using Algorithm = decltype(COMPRESS_ALGORITHM_MSZIP);
-  if (!Decompress(static_cast<Algorithm>(COMPRESS_ALGORITHM_MSZIP | COMPRESS_RAW), (PVOID)src, srcLen, dst,
-                  dstLen, &out) ||
-      out != dstLen) {
+  const BOOL ok = Decompress(d, src, (SIZE_T)srcLen, dst, (SIZE_T)dstLen, &out);
+  CloseDecompressor(d);
+  if (!ok || out != dstLen) {
     err = "the update archive could not be unpacked";
     return false;
   }
