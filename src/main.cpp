@@ -308,13 +308,13 @@ void InstallNow() {
     SetUi(u);
   }
   if (info.PrefersApp()) {
-    const Result small = FetchApp(info, &Progress);
-    if (small.ok) {
+    const Result appRun = FetchApp(info, &Progress);
+    if (appRun.ok) {
       std::string err;
       // Unpack beside the install folder, prove it starts, swap, keep the
       // previous copy until the new build is up. If the folder is not writable
       // the same swap goes through an elevated copy of the app.
-      if (appupdate::InstallBest(small.path, appupdate::SelfDir(), info.version, LaunchArgs(),
+      if (appupdate::InstallBest(appRun.path, appupdate::SelfDir(), info.version, LaunchArgs(),
                                  (unsigned long)GetCurrentProcessId(), err)) {
         Ui u = GetUi();
         u.phase = Phase::Installing;
@@ -1543,7 +1543,7 @@ int RunUpdateTest() {
   std::string err2;
   const bool tampered = updater::VerifyFile(r.path, std::string(64, '0'), info.sig, err2);
   printf("UPDATETEST tamper_accepted=%d err=%s\n", tampered ? 1 : 0, err2.c_str());
-  bool small = true;
+  bool appOk = true;
   if (info.hasApp) {
     // The same feed, the same checks, over the app-only archive: the file the
     // small update would actually download.
@@ -1555,9 +1555,9 @@ int RunUpdateTest() {
     const bool appGood = updater::VerifyFile(a.path, info.appSha256, info.appSig, err3);
     const bool appTampered = updater::VerifyFile(a.path, std::string(64, '0'), info.appSig, err4);
     printf("UPDATETEST app-verify=%d app-tamper_accepted=%d\n", appGood ? 1 : 0, appTampered ? 1 : 0);
-    small = appGood && !appTampered;
+    appOk = appGood && !appTampered;
   }
-  return (good && !tampered && small) ? 0 : 1;
+  return (good && !tampered && appOk) ? 0 : 1;
 }
 
 namespace {
@@ -1705,7 +1705,7 @@ int RunAppUpdateTest(const std::wstring& cmdLine) {
                                        {"backup", Narrow(dir + L"\\FlowLock.exe.fl-old")}});
     WriteAllText(pending, j.dump(2));
     SetEnvironmentVariableW(L"FLOWLOCK_UPDATE_GUARD_SECS", L"2");
-    const int guard = appupdate::RunGuard(FLOWLOCK_VERSION);
+    const int guard = appupdate::RunGuard(Widen(FLOWLOCK_VERSION));
     check(guard == 2, "guard-gave-up");
     check(ReadAllText(dir + L"\\FlowLock.exe") == "good-build", "guard-put-the-old-build-back");
     check(ReadAllText(appupdate::StateDir() + L"\\update-failed.json").find(FLOWLOCK_VERSION) !=
@@ -2003,7 +2003,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     // files back if a new build never does.
     if (c0.find(L"--probe-version=") != std::wstring::npos) return RunProbeVersion(c0);
     if (c0.find(L"--update-guard=") != std::wstring::npos)
-      return appupdate::RunGuard(Narrow(ArgValue(c0, L"--update-guard=")));
+      return appupdate::RunGuard(ArgValue(c0, L"--update-guard="));
     if (c0.find(L"--apply-update") != std::wstring::npos) return appupdate::RunApply();
     if (c0.find(L"--app-update-selftest=") != std::wstring::npos) return RunAppUpdateTest(c0);
     if (c0.find(L"--selftest-doctor") != std::wstring::npos) return SelfTestDoctor();
