@@ -116,7 +116,10 @@ bool Parse(const std::vector<unsigned char>& buf, std::vector<Entry>& out, std::
 bool Inflate(const unsigned char* src, size_t srcLen, unsigned char* dst, size_t dstLen, std::string& err) {
   if (dstLen == 0) return true;
   SIZE_T out = 0;
-  if (!Decompress((COMPRESS_ALGORITHM)(COMPRESS_ALGORITHM_MSZIP | COMPRESS_RAW), (PVOID)src, srcLen, dst,
+  // The SDK spells the algorithm type differently across versions, so it is
+  // taken from the enumerator itself rather than named here.
+  using Algorithm = decltype(COMPRESS_ALGORITHM_MSZIP);
+  if (!Decompress(static_cast<Algorithm>(COMPRESS_ALGORITHM_MSZIP | COMPRESS_RAW), (PVOID)src, srcLen, dst,
                   dstLen, &out) ||
       out != dstLen) {
     err = "the update archive could not be unpacked";

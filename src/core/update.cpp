@@ -135,13 +135,9 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
   } else {
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-    // A release published a minute ago has to be found on the next press. The
-    // feed is never answered from WinHTTP's own cache, and the request tells
-    // anything between here and the host the same thing.
-    if (noCache) {
-      DWORD off = WINHTTP_DISABLE_CACHING;
-      WinHttpSetOption(s, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off));
-    }
+    // A release published a minute ago has to be found on the next press: the
+    // URL carries a fresh query string, and the request itself asks anything
+    // between here and the host not to answer from a copy.
     const wchar_t* headers = noCache ? L"Cache-Control: no-cache\r\nPragma: no-cache\r\n"
                                      : WINHTTP_NO_ADDITIONAL_HEADERS;
     const DWORD headerLen = noCache ? (DWORD)-1L : 0;
