@@ -240,16 +240,16 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
 // small update or when putting it in place failed. What will be downloaded is
 // shown in the About tab before the first byte moves.
 std::mutex g_flowMutex;
-Info g_offer;
+updater::Info g_offer;
 bool g_haveOffer = false;
 bool g_busy = false;
 
 void Progress(long long got, long long total) {
-  Ui u = GetUi();
-  u.phase = Phase::Downloading;
+  updater::Ui u = updater::GetUi();
+  u.phase = updater::Phase::Downloading;
   u.got = got;
   if (total > 0) u.size = total;
-  SetUi(u);
+  updater::SetUi(u);
 }
 
 // The command line this app was started with, minus the exe: what the guard
@@ -269,18 +269,18 @@ std::wstring LaunchArgs() {
 }
 
 void MarkFailed(const std::string& error, const std::string& version) {
-  Ui u;
-  u.phase = Phase::Failed;
+  updater::Ui u;
+  u.phase = updater::Phase::Failed;
   u.error = error;
   u.version = version;
   u.current = FLOWLOCK_VERSION;
-  SetUi(u);
+  updater::SetUi(u);
 }
 
 // The download and the swap. Runs on the update thread, never on the one that
 // owns the window.
 void InstallNow() {
-  Info info;
+  updater::Info info;
   {
     std::lock_guard<std::mutex> lk(g_flowMutex);
     if (!g_haveOffer) return;
@@ -297,13 +297,13 @@ void InstallNow() {
     break;
   }
   {
-    Ui u = GetUi();
-    u.phase = Phase::Downloading;
+    updater::Ui u = updater::GetUi();
+    u.phase = updater::Phase::Downloading;
     u.got = 0;
-    SetUi(u);
+    updater::SetUi(u);
   }
   if (info.PrefersApp()) {
-    const Result appRun = FetchApp(info, &Progress);
+    const updater::Result appRun = updater::FetchApp(info, &Progress);
     if (appRun.ok) {
       std::string err;
       // Unpack beside the install folder, prove it starts, swap, keep the
@@ -311,9 +311,9 @@ void InstallNow() {
       // the same swap goes through an elevated copy of the app.
       if (appupdate::InstallBest(appRun.path, appupdate::SelfDir(), info.version, LaunchArgs(),
                                  (unsigned long)GetCurrentProcessId(), err)) {
-        Ui u = GetUi();
-        u.phase = Phase::Installing;
-        SetUi(u);
+        updater::Ui u = updater::GetUi();
+        u.phase = updater::Phase::Installing;
+        updater::SetUi(u);
         if (g_tray) PostMessageW(g_tray, WM_UPDATE_QUIT, 0, 0);
         return;
       }
@@ -321,7 +321,7 @@ void InstallNow() {
       // still a way out: it does the same job with the driver and the runtime.
     }
   }
-  const Result r = Fetch(info);
+  const updater::Result r = updater::Fetch(info);
   if (!r.ok) {
     MarkFailed(r.error, info.version);
     return;
@@ -332,13 +332,13 @@ void InstallNow() {
     return;
   }
   std::string err;
-  if (!Run(r.path, self, err)) {
+  if (!updater::Run(r.path, self, err)) {
     MarkFailed(err, info.version);
     return;
   }
-  Ui u = GetUi();
-  u.phase = Phase::Installing;
-  SetUi(u);
+  updater::Ui u = updater::GetUi();
+  u.phase = updater::Phase::Installing;
+  updater::SetUi(u);
   if (g_tray) PostMessageW(g_tray, WM_UPDATE_QUIT, 0, 0);
 }
 
@@ -346,28 +346,28 @@ void InstallNow() {
 // and the install waits for a second press; otherwise a newer build is applied
 // straight away, the way it has always worked.
 void RunUpdate(bool manual) {
-  Ui u;
-  u.phase = Phase::Checking;
+  updater::Ui u;
+  u.phase = updater::Phase::Checking;
   u.current = FLOWLOCK_VERSION;
-  SetUi(u);
-  const Info info = Check(FLOWLOCK_VERSION);
+  updater::SetUi(u);
+  const updater::Info info = updater::Check(FLOWLOCK_VERSION);
   if (!info.ok) {
     if (manual) {
       MarkFailed(info.error, std::string());
     } else {
-      Ui idle;
-      idle.phase = Phase::Idle;
+      updater::Ui idle;
+      idle.phase = updater::Phase::Idle;
       idle.current = FLOWLOCK_VERSION;
-      SetUi(idle);
+      updater::SetUi(idle);
     }
     return;
   }
   if (!info.newer) {
-    Ui ok;
-    ok.phase = Phase::UpToDate;
+    updater::Ui ok;
+    ok.phase = updater::Phase::UpToDate;
     ok.version = info.version;
     ok.current = FLOWLOCK_VERSION;
-    SetUi(ok);
+    updater::SetUi(ok);
     return;
   }
   {
@@ -375,13 +375,13 @@ void RunUpdate(bool manual) {
     g_offer = info;
     g_haveOffer = true;
   }
-  Ui ready;
-  ready.phase = Phase::Ready;
+  updater::Ui ready;
+  ready.phase = updater::Phase::Ready;
   ready.version = info.version;
   ready.size = info.DownloadSize();
   ready.appOnly = info.PrefersApp();
   ready.current = FLOWLOCK_VERSION;
-  SetUi(ready);  // the size is on screen before anything is downloaded
+  updater::SetUi(ready);  // the size is on screen before anything is downloaded
   if (!manual) InstallNow();
 }
 
