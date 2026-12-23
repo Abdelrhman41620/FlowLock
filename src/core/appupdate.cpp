@@ -543,7 +543,7 @@ int RunGuard(const std::wstring& version) {
   std::string err;
   const bool restored = Restore(pendingPath, err);
   json failed;
-  failed["version"] = version;
+  failed["version"] = Narrow(version);
   failed["error"] = restored ? std::string("the new build did not start") : err;
   failed["restored"] = restored;
   failed["at"] = Now();

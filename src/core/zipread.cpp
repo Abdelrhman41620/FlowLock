@@ -1,7 +1,6 @@
 #include "core/zipread.h"
 
 #include <windows.h>
-#include <compressapi.h>
 
 #include <cstring>
 #include <filesystem>
@@ -10,7 +9,6 @@
 
 #include "util.h"
 
-#pragma comment(lib, "cabinet.lib")
 
 namespace zipread {
 namespace {
@@ -110,35 +108,287 @@ bool Parse(const std::vector<unsigned char>& buf, std::vector<Entry>& out, std::
   return true;
 }
 
-// Windows' own inflater: a zip entry's data is a raw deflate stream, which is
-// exactly what cabinet.dll takes with MSZIP|RAW. No bundled zlib, no new
-// dependency, and the size is known before a single byte is written.
-// The compression API's algorithm parameter is spelled differently across SDK
-// versions (an enum in some, a plain constant in others), so its type is taken
-// from the function that takes it instead of being named here.
-template <typename F>
-struct FirstArg;
-template <typename R, typename A, typename... Rest>
-struct FirstArg<R (*)(A, Rest...)> {
-  using type = A;
-};
-using Algorithm = FirstArg<decltype(&CreateDecompressor)>::type;
+// A raw-deflate decoder (RFC 1951). It is here rather than in cabinet.dll
+// because that API takes the cabinet format's framing around a stream, not the
+// plain deflate a zip entry carries, and an updater that cannot read its own
+// download is not an updater. No dependency, and the size is known before a byte
+// is written, so an archive that lies about its size stops here.
+namespace {
 
-bool Inflate(const unsigned char* src, size_t srcLen, unsigned char* dst, size_t dstLen, std::string& err) {
-  if (dstLen == 0) return true;
-  DECOMPRESSOR_HANDLE d = nullptr;
-  if (!CreateDecompressor(static_cast<Algorithm>(COMPRESS_ALGORITHM_MSZIP | COMPRESS_RAW), nullptr, &d) || !d) {
-    err = "the update archive could not be unpacked (no decompressor)";
-    return false;
+struct Bits {
+  const unsigned char* p = nullptr;
+  size_t n = 0, at = 0;
+  unsigned buf = 0;
+  int have = 0;
+
+  // Deflate packs bits least-significant first.
+  int Take(int need) {
+    while (have < need) {
+      if (at >= n) return -1;
+      buf |= (unsigned)p[at++] << have;
+      have += 8;
+    }
+    const int v = (int)(buf & ((1u << need) - 1u));
+    buf >>= need;
+    have -= need;
+    return v;
   }
-  SIZE_T out = 0;
-  const BOOL ok = Decompress(d, src, (SIZE_T)srcLen, dst, (SIZE_T)dstLen, &out);
-  CloseDecompressor(d);
-  if (!ok || out != dstLen) {
-    err = "the update archive could not be unpacked";
+  // A stored block starts on a byte boundary: the rest of this byte is padding.
+  void Align() {
+    buf = 0;
+    have = 0;
+  }
+};
+
+struct Huffman {
+  short count[16];
+  short symbol[288];
+};
+
+// Canonical Huffman, decoded one bit at a time (the same shape as zlib's puff).
+int Decode(Bits& b, const Huffman& h) {
+  int code = 0, first = 0, index = 0;
+  for (int len = 1; len <= 15; len++) {
+    const int bit = b.Take(1);
+    if (bit < 0) return -1;
+    code |= bit;
+    const int count = h.count[len];
+    if (code - count < first) return h.symbol[index + (code - first)];
+    index += count;
+    first += count;
+    first <<= 1;
+    code <<= 1;
+  }
+  return -1;
+}
+
+bool Build(Huffman& h, const short* lengths, int n) {
+  for (int len = 0; len < 16; len++) h.count[len] = 0;
+  for (int i = 0; i < n; i++) h.count[lengths[i]]++;
+  if (h.count[0] == n) return true;  // no codes at all, which is legal for the distance table
+  int left = 1;
+  for (int len = 1; len < 16; len++) {
+    left <<= 1;
+    left -= h.count[len];
+    if (left < 0) return false;  // over-subscribed
+  }
+  short offs[16] = {0};
+  for (int len = 1; len < 15; len++) offs[len + 1] = (short)(offs[len] + h.count[len]);
+  for (int i = 0; i < n; i++)
+    if (lengths[i]) h.symbol[offs[lengths[i]]++] = (short)i;
+  return true;
+}
+
+const short kLenBase[29] = {3,  4,  5,  6,  7,  8,  9,  10, 11, 13,  15,  17,  19,  23, 27,
+                            31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+const short kLenExtra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
+                             2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+const short kDistBase[30] = {1,    2,    3,    4,    5,    7,     9,     13,    17,   25,
+                             33,   49,   65,   97,   129,  193,   257,   385,   513,  769,
+                             1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+const short kDistExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2,  3,  3,  4,  4,  5,  5,  6,
+                              6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+
+bool InflateRaw(const unsigned char* src, size_t srcLen, unsigned char* dst, size_t dstLen, std::string& err) {
+  Bits b;
+  b.p = src;
+  b.n = srcLen;
+  size_t out = 0;
+  bool last = false;
+  while (!last) {
+    const int finalBit = b.Take(1);
+    const int type = b.Take(2);
+    if (finalBit < 0 || type < 0) {
+      err = "the update archive is truncated";
+      return false;
+    }
+    last = finalBit == 1;
+    if (type == 0) {
+      b.Align();
+      if (b.at + 4 > b.n) {
+        err = "the update archive is truncated";
+        return false;
+      }
+      const unsigned len = (unsigned)b.p[b.at] | ((unsigned)b.p[b.at + 1] << 8);
+      const unsigned nlen = (unsigned)b.p[b.at + 2] | ((unsigned)b.p[b.at + 3] << 8);
+      b.at += 4;
+      if ((len ^ 0xffffu) != nlen) {
+        err = "the update archive has a broken stored block";
+        return false;
+      }
+      if (b.at + len > b.n || out + len > dstLen) {
+        err = "the update archive is larger than it says";
+        return false;
+      }
+      memcpy(dst + out, b.p + b.at, len);
+      b.at += len;
+      out += len;
+      continue;
+    }
+    Huffman lit;
+    Huffman dist;
+    short lengths[320] = {0};
+    if (type == 1) {
+      for (int i = 0; i < 144; i++) lengths[i] = 8;
+      for (int i = 144; i < 256; i++) lengths[i] = 9;
+      for (int i = 256; i < 280; i++) lengths[i] = 7;
+      for (int i = 280; i < 288; i++) lengths[i] = 8;
+      if (!Build(lit, lengths, 288)) {
+        err = "the update archive has a broken table";
+        return false;
+      }
+      for (int i = 0; i < 30; i++) lengths[i] = 5;
+      if (!Build(dist, lengths, 30)) {
+        err = "the update archive has a broken table";
+        return false;
+      }
+    } else if (type == 2) {
+      const int nlen = b.Take(5);
+      const int ndist = b.Take(5);
+      const int ncode = b.Take(4);
+      if (nlen < 0 || ndist < 0 || ncode < 0) {
+        err = "the update archive is truncated";
+        return false;
+      }
+      const int nl = nlen + 257;
+      const int nd = ndist + 1;
+      const int nc = ncode + 4;
+      if (nl > 286 || nd > 30) {
+        err = "the update archive has a broken table";
+        return false;
+      }
+      static const short kOrder[19] = {16, 17, 18, 0, 8,  7, 9,  6, 10, 5,
+                                       11, 4,  12, 3, 13, 2, 14, 1, 15};
+      short codeLens[19] = {0};
+      for (int i = 0; i < nc; i++) {
+        const int v = b.Take(3);
+        if (v < 0) {
+          err = "the update archive is truncated";
+          return false;
+        }
+        codeLens[kOrder[i]] = (short)v;
+      }
+      Huffman lencode;
+      if (!Build(lencode, codeLens, 19)) {
+        err = "the update archive has a broken table";
+        return false;
+      }
+      int i = 0;
+      while (i < nl + nd) {
+        const int sym = Decode(b, lencode);
+        if (sym < 0) {
+          err = "the update archive has a broken table";
+          return false;
+        }
+        if (sym < 16) {
+          lengths[i++] = (short)sym;
+          continue;
+        }
+        short len = 0;
+        int rep = 0;
+        if (sym == 16) {
+          if (i == 0) {
+            err = "the update archive has a broken table";
+            return false;
+          }
+          len = lengths[i - 1];
+          const int r = b.Take(2);
+          if (r < 0) {
+            err = "the update archive is truncated";
+            return false;
+          }
+          rep = 3 + r;
+        } else if (sym == 17) {
+          const int r = b.Take(3);
+          if (r < 0) {
+            err = "the update archive is truncated";
+            return false;
+          }
+          rep = 3 + r;
+        } else {
+          const int r = b.Take(7);
+          if (r < 0) {
+            err = "the update archive is truncated";
+            return false;
+          }
+          rep = 11 + r;
+        }
+        if (i + rep > nl + nd) {
+          err = "the update archive has a broken table";
+          return false;
+        }
+        while (rep--) lengths[i++] = len;
+      }
+      if (!Build(lit, lengths, nl) || !Build(dist, lengths + nl, nd)) {
+        err = "the update archive has a broken table";
+        return false;
+      }
+    } else {
+      err = "the update archive uses a block type this app does not read";
+      return false;
+    }
+    for (;;) {
+      const int sym = Decode(b, lit);
+      if (sym < 0) {
+        err = "the update archive could not be unpacked";
+        return false;
+      }
+      if (sym < 256) {
+        if (out >= dstLen) {
+          err = "the update archive is larger than it says";
+          return false;
+        }
+        dst[out++] = (unsigned char)sym;
+        continue;
+      }
+      if (sym == 256) break;
+      const int li = sym - 257;
+      if (li >= 29) {
+        err = "the update archive has a broken length code";
+        return false;
+      }
+      int len = kLenBase[li];
+      if (kLenExtra[li]) {
+        const int e = b.Take(kLenExtra[li]);
+        if (e < 0) {
+          err = "the update archive is truncated";
+          return false;
+        }
+        len += e;
+      }
+      const int ds = Decode(b, dist);
+      if (ds < 0 || ds >= 30) {
+        err = "the update archive has a broken distance code";
+        return false;
+      }
+      int back = kDistBase[ds];
+      if (kDistExtra[ds]) {
+        const int e = b.Take(kDistExtra[ds]);
+        if (e < 0) {
+          err = "the update archive is truncated";
+          return false;
+        }
+        back += e;
+      }
+      if ((size_t)back > out || out + (size_t)len > dstLen) {
+        err = "the update archive refers to data it does not have";
+        return false;
+      }
+      for (int k = 0; k < len; k++) dst[out] = dst[out - back], out++;
+    }
+  }
+  if (out != dstLen) {
+    err = "the update archive unpacked to the wrong size";
     return false;
   }
   return true;
+}
+
+}  // namespace
+
+bool Inflate(const unsigned char* src, size_t srcLen, unsigned char* dst, size_t dstLen, std::string& err) {
+  if (dstLen == 0) return true;
+  return InflateRaw(src, srcLen, dst, dstLen, err);
 }
 
 // Never outside root: no absolute names, no drive letters, no "..".
