@@ -152,14 +152,18 @@ bool Probe(const std::wstring& exe, const std::wstring& outFile, std::string& ve
     err = "the new build said nothing about itself";
     return false;
   }
-  const size_t at = text.find("FLOWLOCK_PROBE version=");
+  static const char kPrefix[] = "FLOWLOCK_PROBE version=";
+  const size_t at = text.find(kPrefix);
   if (at == std::string::npos) {
     err = "the new build did not identify itself";
     return false;
   }
-  size_t end = at + 22;
+  // The version starts right after the marker, and its length comes from the
+  // marker itself so a miscount cannot make a good build look like another one.
+  const size_t from = at + sizeof(kPrefix) - 1;
+  size_t end = from;
   while (end < text.size() && text[end] != ' ' && text[end] != '\r' && text[end] != '\n') end++;
-  version = text.substr(at + 22, end - (at + 22));
+  version = text.substr(from, end - from);
   if (version.empty()) {
     err = "the new build reported no version";
     return false;
