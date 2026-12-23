@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -81,7 +82,8 @@ bool FromHex(const std::string& hex, std::vector<BYTE>& out) {
 // One GET, following redirects. http:// is only for the local test feed; the
 // real feed is https.
 bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outFile, long long* got,
-             std::string& err) {
+             std::string& err, bool noCache = false,
+             void (*progress)(long long got, long long total) = nullptr) {
   const size_t scheme = url.find(L"://");
   if (scheme == std::wstring::npos) {
     err = "bad url";
@@ -133,7 +135,17 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
   } else {
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-    if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+    // A release published a minute ago has to be found on the next press. The
+    // feed is never answered from WinHTTP's own cache, and the request tells
+    // anything between here and the host the same thing.
+    if (noCache) {
+      DWORD off = WINHTTP_DISABLE_CACHING;
+      WinHttpSetOption(s, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off));
+    }
+    const wchar_t* headers = noCache ? L"Cache-Control: no-cache\r\nPragma: no-cache\r\n"
+                                     : WINHTTP_NO_ADDITIONAL_HEADERS;
+    const DWORD headerLen = noCache ? (DWORD)-1L : 0;
+    if (!WinHttpSendRequest(req, headers, headerLen, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
       err = "send failed (" + std::to_string(GetLastError()) + ") " + Narrow(url);
     } else if (!WinHttpReceiveResponse(req, nullptr)) {
       err = "receive failed (" + std::to_string(GetLastError()) + ") " + Narrow(url);
@@ -178,6 +190,7 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
             mem->append((const char*)buf.data(), rd);
           }
           if (got) *got += rd;
+          if (progress) progress(got ? *got : 0, 0);
         }
         if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
       } else {
@@ -276,7 +289,7 @@ bool EcdsaOk(const std::string& sha256Hex, const std::string& sigHex, std::strin
   return ok;
 }
 
-std::wstring UpdateDir() {
+std::wstring UpdateDirPath() {
   std::wstring dir;
   PWSTR p = nullptr;
   if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &p))) {
@@ -291,6 +304,21 @@ std::wstring UpdateDir() {
 }
 
 }  // namespace
+
+std::wstring UpdateDir() { return UpdateDirPath(); }
+
+bool Sha256OfFile(const std::wstring& path, std::string& hexOut, std::string& err) {
+  return Sha256File(path, hexOut, err);
+}
+
+std::string Info::Name() const {
+  const size_t slash = url.find_last_of('/');
+  if (slash == std::string::npos || slash + 1 >= url.size()) return std::string();
+  std::string name = url.substr(slash + 1);
+  const size_t q = name.find('?');
+  if (q != std::string::npos) name = name.substr(0, q);
+  return name;
+}
 
 std::wstring BaseUrl() {
   wchar_t buf[512];
@@ -322,7 +350,10 @@ bool Newer(const std::string& a, const std::string& b) {
 Info Check(const std::string& currentVersion) {
   Info info;
   std::string body, err;
-  if (!HttpGet(BaseUrl() + L"version.json", &body, std::wstring(), nullptr, err)) {
+  // A different URL on every press, so a host or a CDN in between cannot hand
+  // back the manifest it served a minute ago.
+  const std::wstring feed = BaseUrl() + L"version.json?t=" + std::to_wstring(GetTickCount64());
+  if (!HttpGet(feed, &body, std::wstring(), nullptr, err, true)) {
     info.error = err;
     return info;
   }
@@ -344,11 +375,38 @@ Info Check(const std::string& currentVersion) {
     info.error = "feed is missing version, sha256 or file";
     return info;
   }
-  if (file.rfind("http", 0) == 0) {
-    info.url = file;
+  auto resolve = [](std::string f) -> std::string {
+    if (f.rfind("http", 0) == 0) return f;
+    if (!f.empty() && f.front() == '/') f.erase(f.begin());
+    return Narrow(BaseUrl()) + f;
+  };
+  info.url = resolve(file);
+  // The small update, when the release has one: the app's own files, no
+  // installer and no runtime. Written as an "app" object or as flat app_*
+  // fields; either way it needs its own hash and signature, because it is code
+  // that will run on the machine exactly like the installer would.
+  std::string appFile, appSha, appSig;
+  long long appSize = 0;
+  if (j.contains("app") && j["app"].is_object()) {
+    const json& a = j["app"];
+    appFile = a.value("file", std::string());
+    appSha = Lower(a.value("sha256", std::string()));
+    appSig = Lower(a.value("sig", std::string()));
+    appSize = a.value("size", (long long)0);
   } else {
-    if (!file.empty() && file.front() == '/') file.erase(file.begin());
-    info.url = Narrow(BaseUrl()) + file;
+    appFile = j.value("app_file", std::string());
+    appSha = Lower(j.value("app_sha256", std::string()));
+    appSig = Lower(j.value("app_sig", std::string()));
+    appSize = j.value("app_size", (long long)0);
+  }
+  if (!appFile.empty() && !appSha.empty() && !appSig.empty()) {
+    info.hasApp = true;
+    info.appUrl = resolve(appFile);
+    const size_t slash = info.appUrl.find_last_of('/');
+    info.appName = slash == std::string::npos ? info.appUrl : info.appUrl.substr(slash + 1);
+    info.appSha256 = appSha;
+    info.appSig = appSig;
+    info.appSize = appSize;
   }
   info.ok = true;
   info.newer = Newer(info.version, currentVersion);
@@ -372,7 +430,7 @@ bool VerifyFile(const std::wstring& path, const std::string& sha256Hex, const st
 
 Result Fetch(const Info& info) {
   Result r;
-  const std::wstring dir = UpdateDir();
+  const std::wstring dir = UpdateDirPath();
   const std::wstring finalPath = dir + L"\\FlowLock-" + Widen(info.version) + L"-setup.exe";
   const std::wstring partPath = finalPath + L".part";
   long long got = 0;
@@ -421,6 +479,62 @@ bool Run(const std::wstring& setupPath, const std::wstring& appPath, std::string
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
   return true;
+}
+
+/**
+ * The small update: the same checks as the installer, over a file that carries
+ * the app's own files and nothing else.
+ */
+Result FetchApp(const Info& info, void (*progress)(long long got, long long total)) {
+  Result r;
+  if (!info.hasApp) {
+    r.error = "the release has no small update";
+    return r;
+  }
+  const std::wstring dir = UpdateDirPath();
+  const std::wstring finalPath = dir + L"\\FlowLock-" + Widen(info.version) + L"-app.zip";
+  const std::wstring partPath = finalPath + L".part";
+  long long got = 0;
+  std::string err;
+  // The same download, with the byte count handed to the row that shows it.
+  if (!HttpGet(Widen(info.appUrl), nullptr, partPath, &got, err, true, progress)) {
+    DeleteFileW(partPath.c_str());
+    r.error = err;
+    return r;
+  }
+  if (info.appSize > 0 && got != info.appSize) {
+    r.error = "size mismatch (" + std::to_string(got) + " of " + std::to_string(info.appSize) + ")";
+    DeleteFileW(partPath.c_str());
+    return r;
+  }
+  if (!VerifyFile(partPath, info.appSha256, info.appSig, r.error)) {
+    DeleteFileW(partPath.c_str());
+    return r;
+  }
+  DeleteFileW(finalPath.c_str());
+  if (!MoveFileW(partPath.c_str(), finalPath.c_str())) {
+    r.error = "cannot keep the download";
+    DeleteFileW(partPath.c_str());
+    return r;
+  }
+  r.ok = true;
+  r.path = finalPath;
+  return r;
+}
+
+namespace {
+std::mutex g_uiMutex;
+Ui g_ui;
+}  // namespace
+
+Ui GetUi() {
+  std::lock_guard<std::mutex> lk(g_uiMutex);
+  return g_ui;
+}
+
+void SetUi(const Ui& ui) {
+  std::lock_guard<std::mutex> lk(g_uiMutex);
+  g_ui = ui;
 }
 
 }  // namespace updater

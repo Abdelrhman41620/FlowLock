@@ -27,6 +27,7 @@
 #include "ui/flags.h"
 #include "core/vpn.h"
 #include "core/relays.h"
+#include "core/update.h"
 #include "core/vpngate.h"
 #include "util.h"
 int g_gameScrollDemo = 0;  // screenshot aid: --gamescroll=1 shows the lower half of the Game Mode tab
@@ -3840,6 +3841,66 @@ void UiRuntime::drawAbout() {
   if (ImGui::Button(Lbl("support_email", lang, "em").c_str()))
     ShellExecuteW(hwnd_, L"open", L"mailto:vyron.tvn@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
   CardEnd();
+  ImGui::Dummy(ImVec2(0, gap));
+  {
+    // Updates: what is on offer, and what it costs to install, before a byte is
+    // downloaded. The number beside "Size" is the download the app will make:
+    // the app's own files when the release has them, the installer when it does
+    // not.
+    CardBeginAuto("##aboutupdates", cardW, t, scale_);
+    CardTitle(Tr("upd_head", lang), nullptr, t, scale_);
+    const updater::Ui u = updater::GetUi();
+    auto fill = [](const char* fmt, const std::string& value) {
+      std::string out = fmt ? fmt : "";
+      const size_t at = out.find("%s");
+      if (at == std::string::npos) return out + " " + value;
+      return out.substr(0, at) + value + out.substr(at + 2);
+    };
+    char mb[64];
+    std::snprintf(mb, sizeof mb, "%.1f MB", u.size / 1048576.0);
+    if (u.phase == updater::Phase::Ready) {
+      Pill(fill(Tr("upd_ready", lang), u.version).c_str(), Mix(t.card, t.accent, 0.35f), t.text);
+      ImGui::Dummy(ImVec2(0, 6));
+      Txt(fill(Tr("upd_size_fmt", lang), mb).c_str());
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr(u.appOnly ? "upd_app_note" : "upd_installer_note", lang));
+      ImGui::PopStyleColor();
+      ImGui::Dummy(ImVec2(0, 6));
+      if (ButtonStart(Lbl("upd_install", lang, "updinst").c_str())) updater::StartInstall();
+    } else if (u.phase == updater::Phase::Downloading) {
+      Txt(fill(Tr("upd_ready", lang), u.version).c_str());
+      char ov[96];
+      std::snprintf(ov, sizeof ov, "%.1f / %.1f MB", u.got / 1048576.0, u.size / 1048576.0);
+      const float frac = u.size > 0 ? (float)((double)u.got / (double)u.size) : 0.f;
+      ImGui::ProgressBar(frac, ImVec2(-1, 0), ov);
+    } else if (u.phase == updater::Phase::Installing) {
+      Txt(Tr("upd_installing", lang));
+    } else if (u.phase == updater::Phase::Checking) {
+      Txt(Tr("upd_checking", lang));
+    } else if (u.phase == updater::Phase::Failed) {
+      Pill(Tr("upd_failed", lang), Mix(t.card, ImVec4(0.85f, 0.35f, 0.30f, 1.0f), 0.35f), t.text);
+      ImGui::Dummy(ImVec2(0, 6));
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr("upd_failed_keep", lang));
+      if (!u.error.empty()) TxtWrap(u.error.c_str());
+      ImGui::PopStyleColor();
+    } else if (u.phase == updater::Phase::Installed) {
+      Txt(fill(Tr("upd_installed", lang), u.version).c_str());
+    } else if (u.phase == updater::Phase::UpToDate) {
+      Txt(Tr("upd_uptodate", lang));
+    } else {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      Txt(Tr("upd_idle", lang));
+      ImGui::PopStyleColor();
+    }
+    const bool busy = u.phase == updater::Phase::Checking || u.phase == updater::Phase::Downloading ||
+                      u.phase == updater::Phase::Installing;
+    if (!busy) {
+      ImGui::Dummy(ImVec2(0, 6));
+      if (ButtonStart(Lbl("upd_check", lang, "updcheck").c_str())) updater::StartCheck(true);
+    }
+    CardEnd();
+  }
 }
 
 void UiRuntime::drawVpn() {

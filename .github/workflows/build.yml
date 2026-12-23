@@ -7,6 +7,9 @@ on:
         description: "Base URL of a signed update feed for the in-place update test (blank: skip that step)"
         required: false
         default: ""
+permissions:
+  contents: write
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -700,6 +703,122 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
           & $iscc "installer\FlowLock.iss"
           Get-ChildItem dist/installer
+      - name: Build the small app update (the app's own files, no installer, no VPN client)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # This archive is what the in-app updater downloads instead of the
+          # whole installer. It carries the files the installer puts in the app
+          # folder and nothing else: no setup, no OpenVPN client, no adapter
+          # driver package. Its size is the whole point, so it is printed.
+          $v = "1.8.0"
+          $stage = "dist/appstage"
+          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          $files = @("FlowLock.exe", "WinDivert.dll", "WinDivert64.sys", "LICENSE", "README.md", "relays-seed.txt")
+          foreach ($f in $files) {
+            if (Test-Path "dist/FlowLock/$f") { Copy-Item "dist/FlowLock/$f" $stage -Force }
+            else { Write-Host "APPZIP absent: $f" }
+          }
+          if (-not (Test-Path "$stage/FlowLock.exe")) { throw "the app update has no FlowLock.exe" }
+          $zip = "dist/FlowLock-App-$v.zip"
+          Remove-Item $zip -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip -CompressionLevel Optimal
+          $appBytes = (Get-Item $zip).Length
+          $setup = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
+          $setupBytes = if ($setup) { $setup.Length } else { 0 }
+          Write-Host "APPZIP bytes=$appBytes installer-bytes=$setupBytes"
+          if ($appBytes -gt 8MB) { throw "the app update is $appBytes bytes, larger than the app itself should be" }
+          if ($setupBytes -gt 0 -and $appBytes -ge $setupBytes) { throw "the app update ($appBytes) is not smaller than the installer ($setupBytes)" }
+          # It has to unpack, and carry the same bytes the installer ships.
+          $check = "dist/appcheck"
+          Remove-Item $check -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -Path $zip -DestinationPath $check -Force
+          foreach ($f in @("FlowLock.exe", "WinDivert.dll")) {
+            if (-not (Test-Path "$check/$f")) { throw "the app update is missing $f" }
+            $a = (Get-FileHash "$check/$f" -Algorithm SHA256).Hash
+            $b = (Get-FileHash "dist/FlowLock/$f" -Algorithm SHA256).Hash
+            if ($a -ne $b) { throw "the app update's $f is not the built one" }
+          }
+          Write-Host "APPZIP contents ok: $((Get-ChildItem $check | Select-Object -ExpandProperty Name) -join ', ')"
+
+      - name: App update self-test (unpack, prove it starts, swap, keep the old copy, roll back)
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A second archive whose FlowLock.exe is not a program: the updater has
+          # to refuse it before a single file moves.
+          $bad = "dist/badstage"
+          Remove-Item $bad -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $bad | Out-Null
+          "this is not a program" | Set-Content "$bad/FlowLock.exe"
+          $badzip = "dist/FlowLock-App-bad.zip"
+          Remove-Item $badzip -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$bad/*" -DestinationPath $badzip -Force
+          $zip = (Get-ChildItem dist -Filter 'FlowLock-App-*.zip' | Where-Object { $_.Name -notlike '*bad*' } | Select-Object -First 1).FullName
+          if (-not $zip) { throw "no app update archive to test" }
+          $out = "$env:TEMP\appupd.txt"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--app-update-selftest=`"$zip`"","--app-update-bad=`"$badzip`"" -PassThru -Wait -RedirectStandardOutput $out
+          if (Test-Path $out) { Get-Content $out | ForEach-Object { Write-Host $_ } } else { Write-Host "APPUPD no console output" }
+          if ($p.ExitCode -ne 0) { throw "TEST the small update path failed (exit $($p.ExitCode))" }
+
+      - name: Self-update test with a small update in the feed (hash, signature, refusal)
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          # The same signed fixture as the installer test, with an "app" block
+          # pointing at the same file: that proves the small download is fetched,
+          # checked and refused on a wrong hash, without a second signing key.
+          $dir = Join-Path $env:TEMP "feed-app"
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item tests/update-feed/fixture.bin $dir
+          $feed = Get-Content tests/update-feed/version.json -Raw | ConvertFrom-Json
+          $feed | Add-Member -NotePropertyName app -NotePropertyValue ([pscustomobject]@{
+              file = "fixture.bin"; size = 4096; sha256 = $feed.sha256; sig = $feed.sig }) -Force
+          $feed | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $dir "version.json") -Encoding utf8
+          $job = Start-Job -ScriptBlock {
+            param($dir)
+            $l = New-Object System.Net.HttpListener
+            $l.Prefixes.Add("http://127.0.0.1:8732/")
+            $l.Start()
+            while ($l.IsListening) {
+              $c = $l.GetContext()
+              $name = $c.Request.Url.AbsolutePath.TrimStart('/')
+              $f = Join-Path $dir $name
+              if (Test-Path $f) {
+                $bytes = [System.IO.File]::ReadAllBytes($f)
+                $c.Response.ContentType = "application/octet-stream"
+                $c.Response.ContentLength64 = $bytes.Length
+                $c.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+              } else { $c.Response.StatusCode = 404 }
+              $c.Response.Close()
+            }
+          } -ArgumentList $dir
+          $ready = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:8732/version.json" -UseBasicParsing -TimeoutSec 2
+              if ($r.StatusCode -eq 200) { $ready = $true; break }
+            } catch { Start-Sleep -Milliseconds 500 }
+          }
+          if (-not $ready) {
+            Receive-Job $job | ForEach-Object { Write-Host $_ }
+            throw "the app-feed listener never answered on 127.0.0.1:8732"
+          }
+          $env:FLOWLOCK_UPDATE_BASE = "http://127.0.0.1:8732/"
+          $out = "$env:TEMP\updateapp.txt"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--update-selftest" -PassThru -Wait -RedirectStandardOutput $out
+          Get-Content $out -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+          Stop-Job $job -ErrorAction SilentlyContinue
+          Remove-Job $job -Force -ErrorAction SilentlyContinue
+          $log = Get-Content $out -ErrorAction SilentlyContinue
+          if (-not ($log -match 'app-fetch ok=1')) { throw "TEST the small update was not downloaded from the feed" }
+          if (-not ($log -match 'app-verify=1 app-tamper_accepted=0')) { throw "TEST the small update's hash and signature were not checked" }
+          if ($p.ExitCode -ne 0) { throw "TEST the small update path failed (exit $($p.ExitCode))" }
+
       - name: Voice Fix download selftest (official TalkU release + hash verify)
         shell: pwsh
         timeout-minutes: 4
@@ -1685,10 +1804,26 @@ jobs:
           $sha = (Get-FileHash "dist/release/downloads/$bin" -Algorithm SHA256).Hash.ToLower()
           $bytes = (Get-Item "dist/release/downloads/$bin").Length
           $size = "{0:N2} MB" -f ($bytes / 1MB)
-          @{ version = $version; file = "/downloads/$bin"; exe_name = $exeName;
-             size = $bytes; size_text = $size; sha256 = $sha; published = $false } |
-            ConvertTo-Json | Set-Content -Path "dist/release/flowlock/version.json" -Encoding utf8
-          "$sha  $bin" | Set-Content -Path "dist/release/downloads/SHA256SUMS.txt" -Encoding utf8
+          # The small update rides beside the installer, and the feed names it, so
+          # an installed app downloads a couple of megabytes instead of the setup.
+          $app = $null
+          $appZip = Get-ChildItem dist -Filter 'FlowLock-App-*.zip' | Where-Object { $_.Name -notlike '*bad*' } | Select-Object -First 1
+          if ($appZip) {
+            $appName = "FlowLock-App-$version.zip"
+            Copy-Item $appZip.FullName "dist/release/downloads/$appName" -Force
+            $appSha = (Get-FileHash "dist/release/downloads/$appName" -Algorithm SHA256).Hash.ToLower()
+            $appBytes = (Get-Item "dist/release/downloads/$appName").Length
+            $app = @{ file = "/downloads/$appName"; size = $appBytes;
+                      size_text = ("{0:N2} MB" -f ($appBytes / 1MB)); sha256 = $appSha }
+            Write-Host "RELEASE staged app update $appName sha256=$appSha size=$appBytes"
+          } else { Write-Host "RELEASE no app update to stage" }
+          $feed = @{ version = $version; file = "/downloads/$bin"; exe_name = $exeName;
+                     size = $bytes; size_text = $size; sha256 = $sha; published = $false }
+          if ($app) { $feed["app"] = $app }
+          $feed | ConvertTo-Json -Depth 4 | Set-Content -Path "dist/release/flowlock/version.json" -Encoding utf8
+          $sums = @("$sha  $bin")
+          if ($app) { $sums += "$($app.sha256)  $($app.file.Split('/')[-1])" }
+          $sums | Set-Content -Path "dist/release/downloads/SHA256SUMS.txt" -Encoding utf8
           $html = Get-Content site/flowlock/index.html -Raw
           $html = $html.Replace('{{VERSION}}', $version).Replace('{{FILE}}', "/downloads/$bin").Replace('{{EXE}}', $exeName).Replace('{{SIZE}}', $size).Replace('{{SHA256}}', $sha)
           Set-Content -Path "dist/release/flowlock/index.html" -Value $html -Encoding utf8
@@ -1719,6 +1854,50 @@ jobs:
           "@
           Set-Content -Path "dist/release/SITE-NOTES.md" -Value $notes -Encoding utf8
           Write-Host "RELEASE staged flowlock/index.html + downloads/$bin sha256=$sha size=$bytes"
+      - name: Sign the staged feed (only when the release key is configured)
+        shell: pwsh
+        env:
+          RELEASE_KEY: ${{ secrets.FLOWLOCK_RELEASE_KEY }}
+        run: |
+          $feedPath = "dist/release/flowlock/version.json"
+          if (-not (Test-Path $feedPath)) { Write-Host "SIGN no feed staged"; exit 0 }
+          if (-not $env:RELEASE_KEY) {
+            Write-Host "SIGN FLOWLOCK_RELEASE_KEY is not set on this repository."
+            Write-Host "SIGN The feed is staged unsigned with published=false, so no installed app picks it up."
+            Write-Host "SIGN Add the release key (base64 PKCS#8 DER, P-256) as a repository secret to publish."
+            exit 0
+          }
+          $ErrorActionPreference = 'Stop'
+          function HexToBytes([string]$hex) {
+            $b = New-Object byte[] ($hex.Length / 2)
+            for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }
+            return $b
+          }
+          $cng = [System.Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($env:RELEASE_KEY.Trim()),
+                  [System.Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob)
+          $ecdsa = New-Object System.Security.Cryptography.ECDsaCng $cng
+          function Sign-File([string]$path) {
+            $sha = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+            $sig = $ecdsa.SignHash((HexToBytes $sha))
+            return @{ sha256 = $sha; sig = (($sig | ForEach-Object { $_.ToString('x2') }) -join '') }
+          }
+          $feed = Get-Content $feedPath -Raw | ConvertFrom-Json
+          $inst = Sign-File "dist/release/downloads/$($feed.file.Split('/')[-1])"
+          $feed.sha256 = $inst.sha256
+          $feed | Add-Member -NotePropertyName sig -NotePropertyValue $inst.sig -Force
+          if ($feed.app) {
+            $appPath = "dist/release/downloads/$($feed.app.file.Split('/')[-1])"
+            if (Test-Path $appPath) {
+              $a = Sign-File $appPath
+              $feed.app.sha256 = $a.sha256
+              $feed.app | Add-Member -NotePropertyName sig -NotePropertyValue $a.sig -Force
+              Write-Host "SIGN app signed siglen=$($a.sig.Length)"
+            } else { throw "the feed names an app update that was not staged" }
+          }
+          $feed.published = $true
+          $feed | ConvertTo-Json -Depth 4 | Set-Content $feedPath -Encoding utf8
+          Write-Host "SIGN feed signed, published=true, installer siglen=$($feed.sig.Length)"
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1742,3 +1921,46 @@ jobs:
           name: FlowLock-site-flowlock
           path: dist/release
         continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FlowLock-app
+          path: dist/FlowLock-App-*.zip
+        continue-on-error: true
+
+  # A tag publishes the two artifacts a person and an app each want: the
+  # installer for a first install, the app-only zip for an update in place, and
+  # one sums file covering both.
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FlowLock-setup
+          path: setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: FlowLock-app
+          path: app
+      - name: Name the assets and sum them
+        run: |
+          set -e
+          V="${GITHUB_REF_NAME#v}"
+          mkdir -p out
+          exe=$(find setup -maxdepth 2 -name 'FlowLock-Setup*.exe' | head -1)
+          if [ -z "$exe" ]; then echo "no installer in the build artifact"; exit 1; fi
+          cp "$exe" "out/FlowLock-$V-setup.exe"
+          zip=$(find app -maxdepth 2 -name 'FlowLock-App-*.zip' | head -1)
+          if [ -n "$zip" ]; then cp "$zip" "out/FlowLock-App-$V.zip"; fi
+          cd out
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

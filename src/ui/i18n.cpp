@@ -372,6 +372,20 @@ const Entry kEntries[] = {
     {"support_whatsapp", "WhatsApp", "واتساب"},
     {"support_email", "Email", "الإيميل"},
     {"version", "Version", "الإصدار"},
+    {"upd_head", "Updates", "التحديثات"},
+    {"upd_idle", "FlowLock checks once at every start, and puts a newer version in place by itself. Nothing is downloaded until there is something to install.", "FlowLock بيفحص مرة كل تشغيل، وبيحط الإصدار الأجدد مكانه لوحده. مفيش حاجة بتتنزّل غير لما يبقى فيه حاجة تتحط."},
+    {"upd_checking", "Checking for a newer version...", "بيفحص لو فيه إصدار أجدد..."},
+    {"upd_uptodate", "You are on the newest version.", "إنت على أحدث إصدار."},
+    {"upd_ready", "Version %s is ready", "الإصدار %s جاهز"},
+    {"upd_size_fmt", "Size: %s", "الحجم: %s"},
+    {"upd_app_note", "The app's own files only: no installer, no VPN client, nothing already on this PC downloaded again.", "ملفات التطبيق بس: من غير مثبّت، ومن غير عميل الـVPN، ومفيش حاجة موجودة على الجهاز بتتنزّل تاني."},
+    {"upd_installer_note", "This release comes as the full installer.", "الإصدار ده جاي بالمثبّت الكامل."},
+    {"upd_install", "Install now", "ثبّت دلوقتي"},
+    {"upd_check", "Check for updates", "افحص التحديثات"},
+    {"upd_installing", "Installing. FlowLock closes and comes back by itself.", "بيثبّت. FlowLock هيقفل ويرجع لوحده."},
+    {"upd_installed", "Updated to %s.", "اتحدّث لـ %s."},
+    {"upd_failed", "The update did not install", "التحديث ماحصلش"},
+    {"upd_failed_keep", "The version you already have is untouched and still works. The next start tries again.", "الإصدار اللي عندك زي ما هو وشغال. التشغيل الجاي هيجرّب تاني."},
 };
 
 std::unordered_map<std::string, std::string>& Cache() {
