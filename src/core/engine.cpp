@@ -2214,6 +2214,7 @@ std::vector<ProcRow> Engine::snapshot() {
       Proc& p = *kv.second;
       ProcRow& r = rows[p.name];
       r.name = p.name;
+      if (r.path.empty()) r.path = p.path;
       r.instances++;
       r.downBps += p.downBps;
       r.upBps += p.upBps;

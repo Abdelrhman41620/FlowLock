@@ -310,6 +310,7 @@ std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok, 
     json apps = json::array();
     for (const auto& r : eng.snapshot())
       apps.push_back({{"name", r.name},
+                      {"path", r.path},
                       {"instances", r.instances},
                       {"downBps", r.downBps},
                       {"upBps", r.upBps},

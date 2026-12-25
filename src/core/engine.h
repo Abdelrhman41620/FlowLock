@@ -24,6 +24,10 @@ class LightRules;
 
 struct ProcRow {
   std::string name;
+  // The full image path, so the window can read the app's own icon from the
+  // exe itself instead of guessing at it. Empty when the engine has not
+  // identified the process yet.
+  std::string path;
   int instances = 0;
   double downBps = 0, upBps = 0;
   uint64_t totalDown = 0, totalUp = 0;

@@ -2299,7 +2299,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     // draws the same neutral mark, so no row is ever a letter badge.
     {
       const float iy = rp.y + rowH2 * 0.5f - iconS * 0.5f;
-      void* appIcon = AppIconFor(r.name, dev_, (int)(iconS + 0.5f));
+      void* appIcon = AppIconFor(r.name, r.path, dev_, (int)(iconS + 0.5f));
       // The app's own icon, bare on the row: no plate, no ring, no tinted
       // container behind it, and its own alpha respected. An exe that gives no
       // icon leaves the slot empty rather than filling it with a stand-in.

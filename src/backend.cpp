@@ -111,6 +111,7 @@ void Backend::pollLoop() {
           for (const auto& a : r["apps"]) {
             ProcRow p;
             p.name = a.value("name", std::string());
+            p.path = a.value("path", std::string());
             p.instances = a.value("instances", 1);
             p.downBps = a.value("downBps", 0.0);
             p.upBps = a.value("upBps", 0.0);

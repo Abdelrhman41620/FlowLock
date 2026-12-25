@@ -211,9 +211,10 @@ HICON IconFromShell(const std::wstring& path) {
   return nullptr;
 }
 
-void* Extract(const std::string& name, ID3D11Device* dev, int px) {
-  std::string path;
-  if (!ResolvePath(name, &path)) return nullptr;
+void* Extract(const std::string& name, const std::string& known, ID3D11Device* dev, int px) {
+  std::string path = known;
+  if (path.empty() && !ResolvePath(name, &path)) return nullptr;
+  if (path.empty()) return nullptr;
   std::wstring wpath(path.begin(), path.end());
   // The shell image lists are COM objects and the window never initialises COM
   // for itself, so it is done around this call and undone before returning.
@@ -228,9 +229,12 @@ void* Extract(const std::string& name, ID3D11Device* dev, int px) {
 
 }  // namespace
 
-void* AppIconFor(const std::string& exeName, void* dev, int px) {
+void* AppIconFor(const std::string& exeName, const std::string& path, void* dev, int px) {
   if (!dev || exeName.empty() || px <= 0) return nullptr;
-  const std::string key = exeName + "@" + std::to_string(px);
+  // The path the engine handed over wins: it came from the process itself, so
+  // it is right even for a process this window is not allowed to open. The
+  // lookup by name is the fallback for a row the engine has not identified yet.
+  const std::string key = (path.empty() ? exeName : path) + "@" + std::to_string(px);
   std::lock_guard<std::mutex> lock(g_mu);
   auto it = g_icons.find(key);
   if (it != g_icons.end() && it->second.tried) {
@@ -242,7 +246,7 @@ void* AppIconFor(const std::string& exeName, void* dev, int px) {
   Entry e;
   e.tried = true;
   e.at = NowSec();
-  e.tex = Extract(exeName, (ID3D11Device*)dev, px);
+  e.tex = Extract(path.empty() ? exeName : std::string(), path, (ID3D11Device*)dev, px);
   g_icons[key] = e;
   return e.tex;
 }
@@ -257,7 +261,7 @@ void AppIconsForget() {
 
 #else
 
-void* AppIconFor(const std::string&, void*, int) { return nullptr; }
+void* AppIconFor(const std::string&, const std::string&, void*, int) { return nullptr; }
 
 void AppIconsForget() {}
 
