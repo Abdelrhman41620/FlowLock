@@ -165,6 +165,11 @@ class Engine {
     uint32_t pid = 0;
     std::string name;
     std::string path;  // full exe path, for the firewall rules
+    // name and path are written once, by resolveLoop, under procMu_. Readers on
+    // the packet path cannot take a lock, so they check this flag (release on
+    // write, acquire on read) before touching the strings: a half-written
+    // std::string read there is a crash, not a cosmetic race.
+    std::atomic<bool> named{false};
     std::atomic<uint64_t> up{0}, down{0};
     std::atomic<uint64_t> qUp{0}, qDown{0};  // billable bytes only (no LAN, no loopback)
     std::atomic<uint64_t> limUp{0}, limDown{0};  // bytes per second, 0 = unlimited
@@ -220,7 +225,7 @@ class Engine {
   void swapSniff(const std::string& filter);        // tapMu_ held
   void openInterceptLocked(const std::string& filter);  // tapMu_ held
   std::shared_ptr<Proc> getProc(uint32_t pid);
-  uint32_t lookupPid(uint8_t proto, uint16_t lport, uint16_t rport);
+  uint32_t lookupPid(uint8_t proto, uint16_t lport, uint16_t rport, uint32_t remote);
   void refreshFallback();
   void applyPolicy(Proc& p, const Policy& pol, bool pingActive);
 
@@ -230,6 +235,10 @@ class Engine {
   std::atomic<bool> interceptOn_{false};
   std::atomic<int> netQueueTimeMs_{0};
   std::atomic<bool> sniffOn_{false};
+  // A handle that went away under a receive loop: the loop exits and the control
+  // loop rebuilds it, instead of spinning a core forever on a dead handle.
+  std::atomic<bool> netBroken_{false};
+  std::atomic<bool> sniffBroken_{false};
   std::atomic<int> activeSends_{0};
   std::thread netThread_, sniffThread_;
   std::mutex tapMu_;
@@ -240,6 +249,7 @@ class Engine {
   std::string activePortsKey_;          // protected-ports set installed in the driver filters
   std::chrono::steady_clock::time_point lastFilterChange_{};
   std::chrono::steady_clock::time_point lastWantAt_{};
+  std::chrono::steady_clock::time_point lastFlowSweep_{};
   bool light_ = false;
   std::thread lightThread_;
   std::unique_ptr<LightRules> lightRules_;
@@ -325,7 +335,17 @@ class Engine {
   std::mutex procMu_;
   std::unordered_map<uint32_t, std::shared_ptr<Proc>> procs_;
   std::mutex flowMu_;
-  std::unordered_map<uint64_t, uint32_t> flows_;
+  // One entry per flow Windows told us about: who owns it, where it goes, and
+  // when it was last confirmed. FLOW_DELETED can be missed (reopening the flow
+  // handle drops the events in flight), so an entry is swept when it goes
+  // quiet or when its process is gone - a reused local port must never keep
+  // pointing at a dead process.
+  struct FlowEntry {
+    uint32_t pid = 0;
+    uint32_t remote = 0;  // remote IPv4, 0 when unknown (IPv6 or no address)
+    std::chrono::steady_clock::time_point seen{};
+  };
+  std::unordered_map<uint64_t, FlowEntry> flows_;
   std::mutex fbMu_;
   std::unordered_map<uint32_t, uint32_t> fallback_;
   std::mutex pendMu_;

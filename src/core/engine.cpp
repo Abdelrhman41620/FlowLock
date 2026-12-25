@@ -24,6 +24,12 @@
 
 static const char* kPlainFilter = "!loopback and (tcp or udp)";
 
+// A receive that keeps failing means the handle is gone, not that the line is
+// quiet: no timeout is set, so a good handle blocks instead of returning. A
+// hundred tries at 1 ms apart is a moment of grace, then the loop hands the
+// handle back to the control loop to rebuild.
+static constexpr int kRecvFailsBeforeRebuild = 100;
+
 // Things that draw frames but are not games. Everything else that presents at a
 // real frame rate and owns the screen is treated as a game, which is how
 // detection generalises instead of growing a list of titles.
@@ -541,6 +547,18 @@ void Engine::lightLoop() {
   }
 }
 
+// Is the process behind a flow still there? OpenProcess on a live PID we are
+// not allowed to query fails with access-denied, which still proves it exists.
+static bool PidAlive(uint32_t pid) {
+  if (pid <= 4) return false;
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
+  DWORD code = 0;
+  bool alive = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
+  CloseHandle(h);
+  return alive;
+}
+
 void Engine::flowLoop() {
   WINDIVERT_ADDRESS addr;
   while (running_) {
@@ -553,7 +571,13 @@ void Engine::flowLoop() {
                    (uint64_t)addr.Flow.RemotePort;
     std::lock_guard<std::mutex> lk(flowMu_);
     if (addr.Event == WINDIVERT_EVENT_FLOW_ESTABLISHED) {
-      flows_[key] = addr.Flow.ProcessId;
+      // The remote address is kept with the entry: a local port reused by a
+      // different connection must not inherit this process. IPv6 flows carry
+      // the address across four words, so they are stored as unknown.
+      uint32_t remote = (addr.Flow.RemoteAddr[1] || addr.Flow.RemoteAddr[2] || addr.Flow.RemoteAddr[3])
+                            ? 0u
+                            : WinDivertHelperNtohl(addr.Flow.RemoteAddr[0]);
+      flows_[key] = FlowEntry{addr.Flow.ProcessId, remote, Clock::now()};
       // Identify the process now, before its first packet needs a decision.
       queueResolve(addr.Flow.ProcessId);
     } else if (addr.Event == WINDIVERT_EVENT_FLOW_DELETED) {
@@ -562,12 +586,22 @@ void Engine::flowLoop() {
   }
 }
 
-uint32_t Engine::lookupPid(uint8_t proto, uint16_t lport, uint16_t rport) {
+uint32_t Engine::lookupPid(uint8_t proto, uint16_t lport, uint16_t rport, uint32_t remote) {
   {
     uint64_t key = ((uint64_t)proto << 32) | ((uint64_t)lport << 16) | rport;
     std::lock_guard<std::mutex> lk(flowMu_);
     auto it = flows_.find(key);
-    if (it != flows_.end()) return it->second;
+    if (it != flows_.end()) {
+      FlowEntry& f = it->second;
+      if (f.remote && remote && f.remote != remote) {
+        // Same local port and port pair, a different server: this entry belongs
+        // to a connection that is already gone.
+        flows_.erase(it);
+      } else {
+        f.seen = Clock::now();  // traffic proves it is still this connection
+        return f.pid;
+      }
+    }
   }
   std::lock_guard<std::mutex> lk(fbMu_);
   auto it = fallback_.find(((uint32_t)proto << 16) | lport);
@@ -629,12 +663,18 @@ void Engine::resolveLoop() {
       if (it == procs_.end()) continue;
       p = it->second;
     }
-    if (p->name != "unknown") continue;
+    if (p->named.load(std::memory_order_acquire)) continue;
+    // The queries cost milliseconds; they run without the lock. Only the
+    // publish takes it, so every reader that holds procMu_ sees a whole name.
     std::string nm = ExeNameFromPid(pid);
     std::string pt = ExePathFromPid(pid);
-    if (p->name != "unknown") continue;
-    p->name = nm;
-    p->path = pt;
+    {
+      std::lock_guard<std::mutex> lk(procMu_);
+      if (p->named.load(std::memory_order_relaxed)) continue;
+      p->name = nm;
+      p->path = pt;
+      p->named.store(true, std::memory_order_release);
+    }
     std::shared_ptr<const Policy> pol;
     {
       std::lock_guard<std::mutex> lk(polMu_);
@@ -671,6 +711,7 @@ void Engine::swapSniff(const std::string& filter) {
   SetParamChecked(s, WINDIVERT_PARAM_QUEUE_TIME, 200);
   sniff_ = s;
   sniffOn_ = true;
+  sniffBroken_ = false;
   sniffThread_ = std::thread(&Engine::sniffLoop, this);
 }
 
@@ -703,6 +744,7 @@ void Engine::openInterceptLocked(const std::string& filter) {
   netQueueTimeMs_.store((int)qt);
   net_ = n;
   interceptOn_ = true;
+  netBroken_ = false;
   netThread_ = std::thread(&Engine::netLoop, this);
 }
 
@@ -727,11 +769,11 @@ void Engine::ensureNetwork(bool want, const std::string& portsKey, const std::st
     if (interceptOn_) SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
     activePortsKey_ = portsKey;
     lastFilterChange_ = now;
-    if (!sniff_ && !net_) swapSniff(kPlainFilter);
+    if ((!sniff_ || sniffBroken_) && !net_) swapSniff(kPlainFilter);
     return;
   }
   if (!interceptOn_) {
-    if (!sniff_) swapSniff(kPlainFilter);
+    if (!sniff_ || sniffBroken_) swapSniff(kPlainFilter);
     return;
   }
   if (std::chrono::duration<double>(now - lastWantAt_).count() < 15.0) return;
@@ -768,12 +810,21 @@ void Engine::netLoop() {
   std::vector<char> buf(65535 + 128);
   WINDIVERT_ADDRESS addr;
   UINT len = 0;
+  int fails = 0;
   while (running_ && interceptOn_) {
     if (!WinDivertRecv((HANDLE)net_, buf.data(), (UINT)buf.size(), &len, &addr)) {
       if (!running_ || !interceptOn_) break;
-      Sleep(1);
-      continue;
+      if (++fails < kRecvFailsBeforeRebuild) {
+        Sleep(1);
+        continue;
+      }
+      // Spinning on a dead handle would burn a core and shaping would stop
+      // silently. Drop out; ensureNetwork reopens it on its next tick.
+      netBroken_ = true;
+      interceptOn_ = false;
+      break;
     }
+    fails = 0;
     handlePacket(buf.data(), len, &addr);
   }
 }
@@ -782,12 +833,19 @@ void Engine::sniffLoop() {
   std::vector<char> buf(65535 + 128);
   WINDIVERT_ADDRESS addr;
   UINT len = 0;
+  int fails = 0;
   while (running_ && sniffOn_) {
     if (!WinDivertRecv((HANDLE)sniff_, buf.data(), (UINT)buf.size(), &len, &addr)) {
       if (!running_ || !sniffOn_) break;
-      Sleep(1);
-      continue;
+      if (++fails < kRecvFailsBeforeRebuild) {
+        Sleep(1);
+        continue;
+      }
+      sniffBroken_ = true;
+      sniffOn_ = false;
+      break;
     }
+    fails = 0;
     countPacket(buf.data(), len, &addr);
   }
 }
@@ -817,7 +875,8 @@ void Engine::countPacket(char* data, unsigned len, void* vaddr) {
   uint16_t lport = outbound ? src : dst;
   uint16_t rport = outbound ? dst : src;
   if (lport == 53 || rport == 53 || lport == 67 || rport == 67 || lport == 68 || rport == 68) return;
-  uint32_t pid = lookupPid(proto, lport, rport);
+  uint32_t pid = lookupPid(proto, lport, rport,
+                             ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0);
   if (pid <= 4 || pid == selfPid_) return;
   auto p = getProc(pid);
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
@@ -866,7 +925,8 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
     sendPacket(data, len, addr);
     return;
   }
-  uint32_t pid = lookupPid(proto, lport, rport);
+  uint32_t pid = lookupPid(proto, lport, rport,
+                             ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0);
   if (pid <= 4 || pid == selfPid_) {
     sendPacket(data, len, addr);
     return;
@@ -919,7 +979,9 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
       k.remotePort = rport;
       k.localPort = lport;
       k.proto = proto;
-      int ri = connlimit::MatchIndex(pol->conn, p->name, k);
+      int ri = p->named.load(std::memory_order_acquire)
+                   ? connlimit::MatchIndex(pol->conn, p->name, k)
+                   : -1;
       if (ri >= 0) {
         const connlimit::Rule& r = pol->conn[(size_t)ri];
         if (r.block) return;
@@ -1137,7 +1199,7 @@ void Engine::updateStats(const std::vector<std::pair<std::string, std::pair<uint
 void Engine::logDecisions(const std::vector<std::shared_ptr<Proc>>& list, const Policy& pol) {
   std::unordered_map<uint32_t, std::shared_ptr<Proc>> byPid;
   for (auto& p : list) byPid[p->pid] = p;
-  std::unordered_map<uint64_t, uint32_t> flows;
+  std::unordered_map<uint64_t, FlowEntry> flows;
   {
     std::lock_guard<std::mutex> lk(flowMu_);
     flows = flows_;
@@ -1145,7 +1207,7 @@ void Engine::logDecisions(const std::vector<std::shared_ptr<Proc>>& list, const 
   if (flows.empty()) return;
   std::vector<stats::Entry> fresh;
   for (auto& f : flows) {
-    auto pit = byPid.find(f.second);
+    auto pit = byPid.find(f.second.pid);
     if (pit == byPid.end()) continue;
     Proc& p = *pit->second;
     if (p.name == "flowlock.exe" || p.name == "unknown") continue;
@@ -1814,6 +1876,31 @@ void Engine::controlLoop() {
       refreshFallback();
       lastFallback = now;
     }
+    if (std::chrono::duration<double>(now - lastFlowSweep_).count() > 10.0) {
+      lastFlowSweep_ = now;
+      // Sweep what Windows never reported as closed: five minutes of silence
+      // ends an entry, and thirty seconds of silence is enough to ask whether
+      // the process is still there. OpenProcess is kept out of the lock.
+      std::vector<std::pair<uint64_t, uint32_t>> ask;
+      {
+        std::lock_guard<std::mutex> lk(flowMu_);
+        for (auto it = flows_.begin(); it != flows_.end();) {
+          double silent = std::chrono::duration<double>(now - it->second.seen).count();
+          if (silent > 300.0) {
+            it = flows_.erase(it);
+          } else {
+            if (silent > 30.0) ask.push_back({it->first, it->second.pid});
+            ++it;
+          }
+        }
+      }
+      for (auto& a : ask) {
+        if (PidAlive(a.second)) continue;
+        std::lock_guard<std::mutex> lk(flowMu_);
+        auto it = flows_.find(a.first);
+        if (it != flows_.end() && it->second.pid == a.second) flows_.erase(it);
+      }
+    }
     if (light_) {
       // No packets pass through us in light mode, so the app list is built from
       // the connections Windows reports. Speeds cannot be measured this way.
@@ -1920,7 +2007,7 @@ void Engine::controlLoop() {
       {
         std::lock_guard<std::mutex> lk(flowMu_);
         for (auto& kv : flows_)
-          if (protPids.count(kv.second))
+          if (protPids.count(kv.second.pid))
             ports.emplace_back((uint8_t)(kv.first >> 32), (uint16_t)((kv.first >> 16) & 0xffff));
       }
       std::sort(ports.begin(), ports.end());

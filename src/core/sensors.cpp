@@ -568,17 +568,51 @@ bool StartFrameTiming() {
   // A session name of our own, so a failure never disturbs PresentMon or the
   // system's own sessions.
   ULONG rc = StartTraceW(&g_session, L"FlowLockFrames", g_props);
+  if (rc == ERROR_ALREADY_EXISTS) {
+    // A session of ours survived a crash or a hard kill. StartTrace leaves
+    // g_session at 0 in that case, so every EnableTraceEx2 below would fail and
+    // frames would read zero with no error anywhere. Stop the leftover and take
+    // the name back.
+    EVENT_TRACE_PROPERTIES* p = (EVENT_TRACE_PROPERTIES*)calloc(1, sz);
+    if (p) {
+      p->Wnode.BufferSize = (ULONG)sz;
+      p->Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+      p->LoggerNameOffset = sizeof(EVENT_TRACE_PROPERTIES);
+      ControlTraceW(0, L"FlowLockFrames", p, EVENT_TRACE_CONTROL_STOP);
+      free(p);
+    }
+    rc = StartTraceW(&g_session, L"FlowLockFrames", g_props);
+  }
   g_startRc = rc;
   if (rc != ERROR_SUCCESS && rc != ERROR_ALREADY_EXISTS) {
     free(g_props);
     g_props = nullptr;
     return false;
   }
+  bool anyOn = false;
   for (int i = 0; i < 3; i++) {
     ENABLE_TRACE_PARAMETERS etp{};
     etp.Version = ENABLE_TRACE_PARAMETERS_VERSION_2;
     g_enableRc[i] = EnableTraceEx2(g_session, kProviders[i], EVENT_CONTROL_CODE_ENABLE_PROVIDER,
                                    TRACE_LEVEL_INFORMATION, 0, 0, 0, &etp);
+    if (g_enableRc[i] == ERROR_SUCCESS) anyOn = true;
+  }
+  if (!anyOn) {
+    // Not one provider took: a consumer on this session would only ever report
+    // zero frames, which is worse than saying no. Stop what we started and let
+    // the caller show frame timing as unavailable.
+    EVENT_TRACE_PROPERTIES* p = (EVENT_TRACE_PROPERTIES*)calloc(1, sz);
+    if (p) {
+      p->Wnode.BufferSize = (ULONG)sz;
+      p->Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+      p->LoggerNameOffset = sizeof(EVENT_TRACE_PROPERTIES);
+      ControlTraceW(g_session, L"FlowLockFrames", p, EVENT_TRACE_CONTROL_STOP);
+      free(p);
+    }
+    g_session = 0;
+    free(g_props);
+    g_props = nullptr;
+    return false;
   }
   g_stop.store(false);
   g_etwRunning.store(true);

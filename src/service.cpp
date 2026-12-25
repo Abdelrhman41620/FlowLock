@@ -434,9 +434,12 @@ HANDLE CreateServerPipe() {
   PSECURITY_DESCRIPTOR sd = nullptr;
   SECURITY_ATTRIBUTES sa{};
   sa.nLength = sizeof(sa);
-  // The service and administrators may do anything; a signed-in user may read
-  // and write (that is the window), and nobody else may touch the pipe.
-  if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)",
+  // The service and administrators may do anything; the user sitting at the
+  // machine may read and write (that is the window), and nobody else may touch
+  // the pipe. AU was every authenticated account - other local accounts, and
+  // anything that logged on over the network - so it is IU, interactive users,
+  // which is exactly the window and nothing else.
+  if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)",
                                                            SDDL_REVISION_1, &sd, nullptr)) {
     sa.lpSecurityDescriptor = sd;
   }
