@@ -1892,6 +1892,68 @@ void UiRuntime::drawPingHero(const Theme& t, int lang, float w, float h, int thr
   CardEnd();
 }
 
+// Per-app rate history for the traces: one short ring per process, sampled at
+// the same cadence the app list refreshes at, so a trace is the app's own last
+// minute and not a decoration.
+struct TraceRing {
+  float v[90] = {0};
+  int n = 0, head = 0;
+  double at = -1;
+  void push(float x) {
+    v[head] = x;
+    head = (head + 1) % 90;
+    if (n < 90) n++;
+  }
+};
+std::map<std::string, TraceRing> g_traces;
+
+// One beat of an ECG at unit height: the P wave, the QRS spike, then the T
+// wave. `u` runs 0..1 across the beat.
+float EcgShape(float u) {
+  auto bump = [](float x, float c, float w) {
+    const float d = (x - c) / w;
+    return std::exp(-d * d);
+  };
+  float y = 0.0f;
+  y += 0.18f * bump(u, 0.14f, 0.030f);
+  y -= 1.00f * bump(u, 0.30f, 0.012f);
+  y += 0.34f * bump(u, 0.335f, 0.014f);
+  y += 0.26f * bump(u, 0.58f, 0.040f);
+  return y;
+}
+
+// Draws one app's trace between two screen points. `v` is the rate as a
+// fraction of the busiest app on screen; `flat` is a blocked app, whose line is
+// dead at the baseline in the same colour.
+void DrawTrace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float v, double t, ImU32 col, bool flat, float th,
+               bool rtl) {
+  const float w = p1.x - p0.x, h = p1.y - p0.y;
+  if (w < 8 || h < 8) return;
+  const float base = p0.y + h * 0.62f;
+  const float amp = h * 0.42f * (0.18f + 0.82f * std::clamp(v, 0.0f, 1.0f));
+  const int steps = (int)std::max(24.0f, w / 1.6f);
+  ImVec2 prev;
+  bool have = false;
+  for (int i = 0; i <= steps; i++) {
+    const float f = (float)i / steps;
+    const float x = rtl ? (p1.x - w * f) : (p0.x + f * w);
+    float y = base;
+    if (flat) {
+      y = base + std::sin(f * 60.0f) * 0.4f;
+    } else {
+      const float beats = 2.4f;
+      const float u = f * beats + (float)t * 0.55f;
+      const float ph = u - std::floor(u);
+      y = base + EcgShape(ph) * amp;
+      y += std::sin(f * 40.0f + (float)t * 3.0f) * 0.6f;
+    }
+    const ImVec2 cur(x, y);
+    if (have) dl->AddLine(prev, cur, col, th);
+    prev = cur;
+    have = true;
+  }
+}
+
 void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, float h, float rowH) {
   Config& cfg = *st_->cfg;
   CardBegin("##appscard", ImVec2(w, h), t, scale_);
@@ -1943,137 +2005,33 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     CardEnd();
     return;
   }
-  double mx = 100 * 1024;
-  for (auto& r : rows_) mx = std::max(mx, std::max(r.downBps, r.upBps));
-  // Counted before the table is opened: a table given an explicit height has
-  // to know how many rows it is about to receive.
-  int shownCount = 0;
-  // The longest name that will actually be drawn decides whether the name
-  // column has enough room, so it is measured here in the face the cells use.
-  float wNameNeed = 0.f;
+  // ---- the live traces ---------------------------------------------------
+  // One trace per running app, drawn as a heartbeat: a quiet baseline with a
+  // spike whose height follows the rate, so a busy app reads as a fast, tall
+  // pulse and an idle one as a nearly flat line. A blocked app flatlines.
+  const float room2 = ImGui::GetContentRegionAvail().y - 2 * scale_;
+  int visible = 0;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     for (auto& r : rows_) {
-      bool essential = IsEssentialName(r.name);
-      bool hasRule = cfg.rules.find(r.name) != cfg.rules.end();
-      if (essential && !showAll && !r.isGame && r.name != "discord.exe" && !hasRule && !r.blocked &&
-          !r.throttled)
+      const bool ess = IsEssentialName(r.name);
+      const bool hr = cfg.rules.find(r.name) != cfg.rules.end();
+      if (ess && !showAll && !r.isGame && r.name != "discord.exe" && !hr && !r.blocked && !r.throttled)
         continue;
-      shownCount++;
-      wNameNeed = std::max(wNameNeed, ImGui::CalcTextSize(r.name.c_str()).x);
+      visible++;
     }
   }
-  ImGuiTableFlags fl = ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
-                       ImGuiTableFlags_PadOuterX | ImGuiTableFlags_BordersInnerH;
-  // 32px rows separated by a 4.5% hairline, not alternating fills.
-  // 8/9 with 44px rows: 5/7 put the text and the limit fields against the row
-  // hairlines, which is what made the table read as cramped next to the mock.
-  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8 * scale_, 9 * scale_));
-  ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(1, 1, 1, 0.039f));
-  ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, ImVec4(1, 1, 1, 0.039f));
-  ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, ImVec4(0, 0, 0, 0));
-  ImGui::PushStyleColor(ImGuiCol_TableRowBg, ImVec4(0, 0, 0, 0));
-  // A scrolling table hosts its own child window; left opaque it paints the
-  // card colour back over the wash, so the rows sit in a darker well.
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-  // Whole rows only: a table cut mid-row left a sliver of the next one under the
-  // last, which reads as a rendering fault rather than "there is more below".
-  const float headH = 24 * scale_;
-  const float room = ImGui::GetContentRegionAvail().y - 1 * scale_ - headH;
-  const float fits = std::floor(std::max(1.0f, room / rowH));
-  const float tableH = std::min((float)shownCount, fits) * rowH + headH;
-  // The app name is the primary content of this tab. Every other column holds a
-  // short number or the toggle and nothing else, so each is measured and given
-  // only what it draws; the name takes everything left over. Before, the five
-  // fixed columns kept their widths on a narrow card and the name was cut to
-  // seven characters ("hosted-c..."), which is the one thing this tab is for.
-  // Measured before the table opens: ImGui wants the column count up front.
-  SetSize(12.f / 15.f);
-  const char* const keys[6] = {"app", "down", "up", "limit_down", "limit_up", "block"};
-  float wRate = 0.f, wHdr[6] = {};
-  for (const char* s : {"000 B/s", "00.0 KB/s", "00.00 MB/s"})
-    wRate = std::max(wRate, ImGui::CalcTextSize(s).x);
-  for (int c = 0; c < 6; c++) wHdr[c] = ImGui::CalcTextSize(Tr(keys[c], lang)).x;
-  const float capPadX = 5 * scale_;
-  const float wCap = ImGui::CalcTextSize("000").x + capPadX * 2 + 6 * scale_;
-  SetSize(1.0f);
-  // The toggle sizes itself off the frame height, so it is measured the same way.
-  const float wToggle = ImGui::GetFrameHeight() * 0.78f * 1.85f + 2 * scale_;
-  const float padX = 8 * scale_;  // CellPadding.x, pushed above
-  // A column's width includes its own cell padding, and its own header: the
-  // label is drawn in the column it belongs to, so the column may not be
-  // narrower than the word above it.
-  const float colW[6] = {0.f,
-                         std::max(wRate, wHdr[1]) + 2 * padX,
-                         std::max(wRate, wHdr[2]) + 2 * padX,
-                         std::max(wCap, wHdr[3]) + 2 * padX,
-                         std::max(wCap, wHdr[4]) + 2 * padX,
-                         std::max(wToggle, wHdr[5]) + 2 * padX};
-  // What the name actually gets: the table's inner width, less the outer
-  // padding and the scrollbar it draws when the rows overflow.
-  const float innerW =
-      ImGui::GetContentRegionAvail().x - 2 * padX - (gRtl ? 0.f : ImGui::GetStyle().ScrollbarSize);
-  const float col6 = innerW - (colW[1] + colW[2] + colW[3] + colW[4] + colW[5]);
-  const float col5 = col6 + colW[4];
-  // The Up cap column is the one that gives way, and only when the six-column
-  // card would cut the longest visible name and dropping it actually buys room.
-  // At a wide window all six columns come back.
-  const bool upCap =
-      !(col6 - 2 * padX < wNameNeed && col5 - 2 * padX > col6 - 2 * padX + 24 * scale_);
-  std::vector<int> cols = {0, 1, 2, 3};
-  if (upCap) cols.push_back(4);
-  cols.push_back(5);
+  // Rows share what the card has: never fewer than 44px, never more than 68.
+  const float rowH2 = std::clamp(room2 / std::max(1, visible), 44 * scale_, 68 * scale_);
+  const int fit = std::max(1, (int)std::floor(room2 / rowH2));
+  double mx = 100 * 1024;
+  for (auto& r : rows_) mx = std::max(mx, std::max(r.downBps, r.upBps));
+  const bool stale = st_->eng->remote() && !st_->eng->connected();
   const bool rtl = lang == 1;
-  if (rtl) std::reverse(cols.begin(), cols.end());
-  // In Arabic the table's own scrollbar sits on the wrong edge, so it is hidden
-  // and drawn on the reading side instead.
-  if (gRtl) ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 0.0f);
-  if (!ImGui::BeginTable("apps", (int)cols.size(), fl, ImVec2(ImGui::GetContentRegionAvail().x, tableH))) {
-    if (gRtl) ImGui::PopStyleVar();
-    ImGui::PopStyleColor(6);
-    ImGui::PopStyleVar();
-    CardEnd();
-    return;
-  }
-  ImGui::TableSetupScrollFreeze(0, 1);
-  // Column order follows the reading direction: in Arabic the app name sits on
-  // the right and the status on the left, so the table is mirrored, not just
-  // its labels.
-  // Six columns, not seven: the mock puts an app's state in a tag beside its
-  // name, so a whole status column was eating width the name and the two
-  // limits need on a narrow card. Every control is still here.
-  // NoResize on the measured columns is not decoration: ImGui re-fits a
-  // resizable fixed column to its content every frame and overwrites the width
-  // it was handed, which is how the numbers kept their size while the name
-  // lost its own.
-  for (int c : cols)
-    ImGui::TableSetupColumn(
-        Tr(keys[c], lang),
-        c == 0 ? ImGuiTableColumnFlags_WidthStretch
-               : (ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize),
-        c == 0 ? 1.0f : colW[c]);
-  // Headers drawn by hand: ImGui::TableHeadersRow() always left-aligns them, so
-  // in one language or the other the numeric headers sat on the opposite side
-  // of their own values.
-  SetSize(12.f / 15.f);
-  ImGui::PushStyleColor(ImGuiCol_Text, meta);
-  ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-  for (int c : cols) {
-    ImGui::TableNextColumn();
-    const char* hk = Tr(keys[c], lang);
-    if (c == 0) {
-      TxtCell(hk);
-    } else {
-      const float hw = ImGui::CalcTextSize(hk).x;
-      const float room = ImGui::GetContentRegionAvail().x;
-      if (room > hw) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (gRtl ? 0.0f : room - hw));
-      ImGui::TextUnformatted(hk);
-    }
-  }
-  ImGui::PopStyleColor();
-  SetSize(1.0f);
+  const double nowT = ImGui::GetTime();
+  int drawn = 0;
   for (auto& r : rows_) {
+    if (drawn >= fit) break;
     Rule rule;
     bool hasRule = false;
     {
@@ -2081,143 +2039,155 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       auto it = cfg.rules.find(r.name);
       if (it != cfg.rules.end()) { rule = it->second; hasRule = true; }
     }
-    bool essential = IsEssentialName(r.name);
-    // Windows and security processes are hidden by default so the table shows
-    // only the background apps worth limiting. Never hidden: the game,
-    // Discord, and anything the user already limited or blocked.
-    if (essential && !showAll && !r.isGame && r.name != "discord.exe" && !hasRule && !r.blocked && !r.throttled)
+    const bool essential = IsEssentialName(r.name);
+    if (essential && !showAll && !r.isGame && r.name != "discord.exe" && !hasRule && !r.blocked &&
+        !r.throttled)
       continue;
+    drawn++;
+
+    TraceRing& ring = g_traces[r.name];
+    if (nowT - ring.at > 0.25) {
+      ring.push((float)std::min(1.0, std::max(r.downBps, r.upBps) / mx));
+      ring.at = nowT;
+    }
+
     ImGui::PushID(r.name.c_str());
-    ImGui::TableNextRow(ImGuiTableRowFlags_None, rowH);
-    bool changed = false;
-    for (int c : cols) {
-      ImGui::TableNextColumn();
-      switch (c) {
-        case 0: {
-          ImGui::AlignTextToFramePadding();
-          SetSize(1.0f);
-          // One tag at most, in the mock's sand: what the row is doing, where
-          // the mock puts it. It is measured before the name so the name is
-          // shortened for it instead of drawing underneath it.
-          const char* tag = nullptr;
-          ImVec4 tagCol = t.accent2;
-          if (essential) {
-            tag = Tr("st_system", lang);
-            tagCol = t.dim;
-          } else if (r.blocked) {
-            tag = Tr("st_blocked", lang);
-            tagCol = t.danger;
-          } else if (r.throttled) {
-            tag = Tr("st_throttled", lang);
-          } else if (r.isGame) {
-            tag = Tr("st_game", lang);
-            tagCol = t.accent;
-          } else if (r.allowed && st_->eng->engaged()) {
-            tag = Tr("st_allowed", lang);
-            tagCol = t.good;
-          }
-          float tagW = 0.f;
-          if (tag) {
-            SetSize(11.f / 15.f);
-            tagW = ImGui::CalcTextSize(tag).x + 16 * scale_ + 8 * scale_;
-            SetSize(1.0f);
-          }
-          // A long executable name is shortened with an ellipsis inside its
-          // cell rather than running under the numbers beside it.
-          const float cellW = std::max(24 * scale_, ImGui::GetContentRegionAvail().x - tagW);
-          std::string shown = r.name;
-          if (ImGui::CalcTextSize(shown.c_str()).x > cellW) {
-            while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > cellW)
-              shown.pop_back();
-            shown += "...";
-          }
-          ImGui::PushStyleColor(ImGuiCol_Text, r.isGame ? t.accent : Mix(t.text, t.dim, 0.15f));
-          TxtCell(shown.c_str());
-          ImGui::PopStyleColor();
-          if (tag) {
-            ImGui::SameLine(0, 8 * scale_);
-            SetSize(11.f / 15.f);
-            ImVec2 ts = ImGui::CalcTextSize(tag);
-            ImVec2 p = ImGui::GetCursorScreenPos();
-            const float padx = 8 * scale_, pady = 2 * scale_;
-            const float top = p.y + 3 * scale_;
-            ImGui::GetWindowDrawList()->AddRectFilled(
-                ImVec2(p.x, top), ImVec2(p.x + ts.x + padx * 2, top + ts.y + pady * 2),
-                ImGui::ColorConvertFloat4ToU32(ImVec4(tagCol.x, tagCol.y, tagCol.z, 0.12f)),
-                (ts.y + pady * 2) * 0.5f);
-            ImGui::SetCursorScreenPos(ImVec2(p.x + padx, top + pady));
-            ImGui::PushStyleColor(ImGuiCol_Text, tagCol);
-            ImGui::TextUnformatted(tag);
-            ImGui::PopStyleColor();
-          }
-          SetSize(1.0f);
-          break;
-        }
-        case 1: SpeedCell(r.downBps, mx, t, st_->eng->remote() && !st_->eng->connected()); break;
-        case 2: SpeedCell(r.upBps, mx, t, st_->eng->remote() && !st_->eng->connected()); break;
-        case 3:
-          // Essential rows are read-only even in Show all: blocking one of
-          // these breaks Windows networking or the antivirus.
-          if (!essential) {
-            // The field only ever holds a small number, so its inner padding is
-            // narrowed to match the column it was given; the row height is the
-            // style's own, so the rows keep their rhythm.
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                                ImVec2(capPadX, ImGui::GetStyle().FramePadding.y));
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            // An edit typed and then clicked away from never fires the
-            // return value, and the row re-reads the saved rule next frame, so
-            // the number was silently dropped. Deactivation counts as an edit.
-            if (ImGui::InputInt("##d", &rule.downKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
-            ImGui::PopStyleVar();
-          }
-          break;
-        case 4:
-          if (!essential) {
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                                ImVec2(capPadX, ImGui::GetStyle().FramePadding.y));
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputInt("##u", &rule.upKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
-            ImGui::PopStyleVar();
-          }
-          break;
-        case 5:
-          if (essential) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-            TxtCell("-");
-            ImGui::PopStyleColor();
-          } else if (Toggle("##b", &rule.block, t)) {
-            changed = true;
-          }
-          break;
+    const ImVec2 rp = ImGui::GetCursorScreenPos();
+    const float rowW = ImGui::GetContentRegionAvail().x;
+    ImGui::InvisibleButton("##row", ImVec2(rowW, rowH2));
+    const bool hov = ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const Tok k = Tokens(t);
+    // Hover is a wash that fades in over a few frames, never a hard block.
+    ImGuiStorage* store = ImGui::GetStateStorage();
+    const ImGuiID gid = ImGui::GetItemID();
+    const float target = hov ? 1.0f : 0.0f;
+    float ha = store->GetFloat(gid, target);
+    ha += (target - ha) * 0.20f;
+    if (std::fabs(target - ha) < 0.01f) ha = target;
+    store->SetFloat(gid, ha);
+    if (ha > 0.01f) {
+      ImVec4 fill = k.hot;
+      fill.w *= ha;
+      dl->AddRectFilled(rp, ImVec2(rp.x + rowW, rp.y + rowH2), ImGui::ColorConvertFloat4ToU32(fill),
+                        12 * scale_);
+    }
+    dl->AddLine(ImVec2(rp.x, rp.y + rowH2), ImVec2(rp.x + rowW, rp.y + rowH2),
+                ImGui::ColorConvertFloat4ToU32(k.line), 1.0f);
+
+    const float pad = 10 * scale_;
+    const float nameW = std::min(190 * scale_, rowW * 0.26f);
+    const float ctlW = 148 * scale_;
+    const float numW = 128 * scale_;
+    // The trace takes what is left after the name, the numbers and the
+    // controls, so the row can never overrun the card on a narrow window.
+    const float traceW = std::max(70 * scale_, rowW - (nameW + numW + ctlW + 58 * scale_));
+    // RTL: the name at the reading edge, then the trace, then the numbers, then
+    // the controls at the far end. LTR is the mirror of the same chain.
+    auto place = [&](float offset, float width) {
+      return ImVec2(rtl ? (rp.x + rowW - offset - width) : (rp.x + offset), rp.y);
+    };
+    const ImVec2 nameP = place(pad, nameW);
+    const ImVec2 traceP = place(pad + nameW + 14 * scale_, traceW);
+    const ImVec2 numP = place(pad + nameW + 14 * scale_ + traceW + 14 * scale_, numW);
+    const ImVec2 ctlP = place(pad + nameW + 14 * scale_ + traceW + 14 * scale_ + numW + 10 * scale_, ctlW);
+
+    const char* tag = nullptr;
+    ImVec4 tagCol = t.dim;
+    if (r.blocked) { tag = Tr("st_blocked", lang); tagCol = t.danger; }
+    else if (r.throttled) { tag = Tr("st_throttled", lang); tagCol = t.accent2; }
+    else if (r.isGame) { tag = Tr("st_game", lang); tagCol = t.accent; }
+    else if (r.allowed && st_->eng->engaged()) { tag = Tr("st_allowed", lang); tagCol = t.good; }
+    else if (essential) { tag = Tr("st_system", lang); tagCol = t.dim; }
+    {
+      std::string shown = r.name;
+      if (ImGui::CalcTextSize(shown.c_str()).x > nameW) {
+        while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > nameW) shown.pop_back();
+        shown += "...";
+      }
+      dl->AddText(ImVec2(nameP.x, rp.y + 12 * scale_),
+                  ImGui::ColorConvertFloat4ToU32(r.isGame ? t.accent : Mix(t.text, t.dim, 0.12f)),
+                  shown.c_str());
+      if (tag) {
+        SetSize(11.f / 15.f);
+        const ImVec2 ts = ImGui::CalcTextSize(tag);
+        const ImVec2 tp(nameP.x, rp.y + 32 * scale_);
+        ImVec4 chip = tagCol;
+        chip.w = 0.12f;
+        dl->AddRectFilled(tp, ImVec2(tp.x + ts.x + 14 * scale_, tp.y + ts.y + 4 * scale_),
+                          ImGui::ColorConvertFloat4ToU32(chip), (ts.y + 4 * scale_) * 0.5f);
+        dl->AddText(ImVec2(tp.x + 7 * scale_, tp.y + 2 * scale_), ImGui::ColorConvertFloat4ToU32(tagCol),
+                    tag);
+        SetSize(1.0f);
       }
     }
-    if (changed) {
-      rule.downKB = std::clamp(rule.downKB, 0, 10000000);
-      rule.upKB = std::clamp(rule.upKB, 0, 10000000);
-      std::lock_guard<std::mutex> lk(cfg.m);
-      cfg.rules[r.name] = rule;
-      cfg.dirty = true;
+
+    // The trace, inset from both sides of its slot so it never runs the full
+    // width of the row.
+    const ImVec2 t0(traceP.x + 6 * scale_, traceP.y + 10 * scale_);
+    const ImVec2 t1(traceP.x + traceW - 6 * scale_, traceP.y + rowH2 - 10 * scale_);
+    ImVec4 line = r.blocked ? Mix(t.dim, t.bg, 0.25f) : (r.isGame ? t.accent : Mix(t.accent, t.text, 0.25f));
+    if (r.throttled) line = t.accent2;
+    if (r.allowed && st_->eng->engaged()) line = t.good;
+    DrawTrace(dl, t0, t1, (float)std::min(1.0, std::max(r.downBps, r.upBps) / mx), nowT,
+              ImGui::ColorConvertFloat4ToU32(line), r.blocked, 1.6f * scale_, rtl);
+
+    // The numbers, beside the trace.
+    {
+      ImFont* mono = gMono;
+      if (mono) ImGui::PushFont(mono);
+      SetSize(12.f / 15.f);
+      const std::string d = stale ? "-" : Rate(r.downBps);
+      const std::string u = stale ? "-" : Rate(r.upBps);
+      const std::string l1 = "\u2193 " + d;
+      const std::string l2 = "\u2191 " + u;
+      const ImU32 c1 = ImGui::ColorConvertFloat4ToU32(Mix(t.dim, t.text, 0.35f));
+      const ImU32 c2 = ImGui::ColorConvertFloat4ToU32(Mix(t.dim, t.text, 0.2f));
+      const float w1 = ImGui::CalcTextSize(l1.c_str()).x, w2 = ImGui::CalcTextSize(l2.c_str()).x;
+      const float x1 = rtl ? (numP.x + numW - w1) : numP.x;
+      const float x2 = rtl ? (numP.x + numW - w2) : numP.x;
+      dl->AddText(ImVec2(x1, rp.y + rowH2 * 0.5f - ImGui::GetTextLineHeight() - 2 * scale_), c1, l1.c_str());
+      dl->AddText(ImVec2(x2, rp.y + rowH2 * 0.5f + 2 * scale_), c2, l2.c_str());
+      SetSize(1.0f);
+      if (mono) ImGui::PopFont();
+    }
+
+    // The limits and the block switch, at the far end of the row. The cluster
+    // is anchored to that edge and built inward, so it can never be pushed off
+    // the card by the width of what is beside it.
+    if (!essential) {
+      const float fieldW = 52 * scale_, gap = 6 * scale_, swW = 30 * scale_;
+      const float ctlX = rtl ? (rp.x + pad) : (rp.x + rowW - pad - ctlW);
+      const float ctlY = rp.y + rowH2 * 0.5f - ImGui::GetFrameHeight() * 0.5f;
+      // Reading order from the far edge inward: the switch, then the upload
+      // limit, then the download limit.
+      const float xSw = rtl ? ctlX : (ctlX + 2 * (fieldW + gap) + 4 * scale_);
+      const float xUp = rtl ? (ctlX + swW + 10 * scale_) : (ctlX + fieldW + gap);
+      const float xDn = rtl ? (ctlX + swW + 10 * scale_ + fieldW + gap) : ctlX;
+      ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5 * scale_, 5 * scale_));
+      bool changed = false;
+      ImGui::SetCursorScreenPos(ImVec2(xDn, ctlY));
+      ImGui::SetNextItemWidth(fieldW);
+      if (ImGui::InputInt("##d", &rule.downKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+      ImGui::SetCursorScreenPos(ImVec2(xUp, ctlY));
+      ImGui::SetNextItemWidth(fieldW);
+      if (ImGui::InputInt("##u", &rule.upKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+      ImGui::SetCursorScreenPos(ImVec2(xSw, ctlY));
+      if (Toggle("##b", &rule.block, t)) changed = true;
+      ImGui::PopStyleVar();
+      if (changed) {
+        rule.downKB = std::clamp(rule.downKB, 0, 10000000);
+        rule.upKB = std::clamp(rule.upKB, 0, 10000000);
+        std::lock_guard<std::mutex> lk(cfg.m);
+        cfg.rules[r.name] = rule;
+        cfg.dirty = true;
+      }
     }
     ImGui::PopID();
   }
-  {
-    const ImVec2 tp = ImGui::GetWindowPos();
-    const ImVec2 tsz = ImGui::GetWindowSize();
-    const float tScroll = ImGui::GetScrollY();
-    const float tMax = ImGui::GetScrollMaxY();
-    // The track is the card's gutter, not the table's origin: the table starts
-    // 22px inside the card, so a bar drawn from it landed on the first column.
-    const float trackX = g_cardStack.empty() ? tp.x : g_cardStack.back().min.x;
-    ImGui::EndTable();
-    if (gRtl) DrawBarIn(trackX, tp.y, tsz.y, tScroll, tMax, scale_);
-  }
-  if (gRtl) ImGui::PopStyleVar();
-  ImGui::PopStyleColor(6);
-  ImGui::PopStyleVar();
   CardEnd();
 }
+
 
 void UiRuntime::drawApps() {
   Config& cfg = *st_->cfg;

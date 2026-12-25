@@ -37,7 +37,8 @@ namespace {
 ImFont* AddFace(const char* latin, const char* arabic, float px, bool mergeArabic) {
   ImGuiIO& io = ImGui::GetIO();
   static const ImWchar arRanges[] = {0x0600, 0x06FF, 0xFB50, 0xFDFF, 0xFE70, 0xFEFF, 0};
-  ImFont* f = latin ? io.Fonts->AddFontFromFileTTF(latin, px, nullptr, io.Fonts->GetGlyphRangesDefault())
+  static const ImWchar latRanges[] = {0x0020, 0x00FF, 0x2000, 0x27BF, 0};
+  ImFont* f = latin ? io.Fonts->AddFontFromFileTTF(latin, px, nullptr, latRanges)
                     : io.Fonts->AddFontDefault();
   if (!f) f = io.Fonts->AddFontDefault();
   if (mergeArabic && arabic) {
@@ -99,7 +100,9 @@ int main(int argc, char** argv) {
   cfg.rules["steam.exe"] = Rule{2048, 0, false};
   cfg.rules["epicgameslauncher.exe"] = Rule{0, 0, true};
 
-  Backend backend(nullptr);
+  // A non-null pointer makes the backend report itself local rather than a
+  // service client, which is what the drawing code branches on.
+  Backend backend(reinterpret_cast<Engine*>(1));
   AppState st;
   st.cfg = &cfg;
   st.eng = &backend;

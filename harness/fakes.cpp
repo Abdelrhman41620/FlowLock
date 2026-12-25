@@ -56,7 +56,7 @@ double Wave(int i, double amp, double speed, double phase) {
 double g_harnessTime = 0.0;
 
 // ------------------------------------------------------------------ Backend --
-Backend::Backend(Engine*) {}
+Backend::Backend(Engine* e) : eng_(e) {}
 Backend::~Backend() {}
 
 std::string Backend::lastError() const { return ""; }
