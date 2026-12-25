@@ -3127,14 +3127,10 @@ void UiRuntime::drawSettings() {
   const float availW = ImGui::GetContentRegionAvail().x;
   const float edgeX = ImGui::GetWindowContentRegionMax().x;
   const float gap = 8 * scale_;
-  // A card is as wide as what it holds, not as wide as the window: one dropdown
-  // and two buttons do not need a thousand pixels. Cards sit at the reading
-  // edge, where the text starts.
-  auto placeCard = [&](float want) {
-    const float w = std::min(availW, want * scale_);
-    if (gRtl) ImGui::SetCursorPosX(edgeX - w);
-    return w;
-  };
+  // The cards keep the width and the shape they have always had: the full
+  // content column, one proportion from card to card.
+  const float cardW = availW;
+  auto placeCard = [&](float) { return cardW; };
   // The page is taller than the window, so it scrolls; what it must not do is
   // cut a card in half at the edge. A card whose whole height will not fit
   // starts below the fold instead, and the scroll brings it in whole.
