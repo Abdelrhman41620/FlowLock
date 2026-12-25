@@ -84,6 +84,7 @@ class Backend {
   std::vector<float> pingHistory();
   bool interceptOn() const;
   bool sniffOn() const;
+  int queueTimeMs() const;  // the shaping queue time the driver actually applied, 0 when shut
   int blockedApps() const;
   int throttledApps() const;
   std::vector<std::string> blockedNames();
@@ -120,6 +121,7 @@ class Backend {
     double down = 0, up = 0, lineDown = 0, lineUp = 0;
     bool prioClamping = false, panic = false, engaged = false, pingGuard = false;
     bool intercept = false, sniff = false, lightOn = false, running = false;
+    int queueTimeMs = 0;
     bool detectedForeground = false, launcher = false, autoEngaged = false;
     double fps = -1, cpuPct = -1, ramUsedMb = -1, gpuPct = -1, cpuTempC = -1;
     std::string engagedGame, detectedGame, lightError, lightWant;

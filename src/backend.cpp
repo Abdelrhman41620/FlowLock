@@ -177,6 +177,7 @@ void Backend::applyStatus(const std::string& text) {
   r.pingGuard = j.value("pingGuardActive", false);
   r.intercept = j.value("interceptOn", false);
   r.sniff = j.value("sniffOn", false);
+  r.queueTimeMs = j.value("memQueueTimeMs", 0);
   r.lightOn = j.value("lightMode", false);
   r.running = j.value("running", false);
   r.detectedForeground = j.value("detectedForeground", false);
@@ -464,6 +465,11 @@ bool Backend::sniffOn() const {
   if (eng_) return eng_->sniffOn();
   std::lock_guard<std::mutex> lk(mu_);
   return r_.sniff;
+}
+int Backend::queueTimeMs() const {
+  if (eng_) return eng_->memStats().queueTimeMs;
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.queueTimeMs;
 }
 int Backend::blockedApps() const {
   if (eng_) return eng_->blockedApps();

@@ -181,7 +181,7 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   // The queue time the driver actually applied to the shaping handle, 0 while
   // that handle is shut. It is here so a test outside the app can read the
   // driver's own number instead of the one we asked for.
-  j["memQueueTimeMs"] = eng.memStats().queueTimeMs;
+  j["memQueueTimeMs"] = eng.queueTimeMs();
   j["detectedGame"] = eng.detectedGame();
   j["detectedForeground"] = eng.detectedForeground();
   j["launcher"] = eng.launcherRunning();
