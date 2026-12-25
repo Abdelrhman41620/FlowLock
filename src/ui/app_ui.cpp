@@ -529,11 +529,99 @@ bool GhostPill(const char* text, const Theme& t) {
   return hit;
 }
 
+// The rail's icons, drawn from primitives so they carry no bitmap, no atlas
+// entry and no scaling artefacts: one line weight, one size, one colour, and
+// the same 18px box for every tab.
+enum RailIcon { IcApps = 0, IcGame, IcPing, IcLimits, IcHistory, IcDoctor, IcVoice, IcVpn, IcFeatures,
+                IcSettings, IcAbout };
+
+void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) {
+  auto line = [&](float x0, float y0, float x1, float y1) {
+    dl->AddLine(ImVec2(c.x + x0 * r, c.y + y0 * r), ImVec2(c.x + x1 * r, c.y + y1 * r), col, th);
+  };
+  switch (icon) {
+    case IcApps:
+      for (int i = 0; i < 4; i++) {
+        const float x = (i % 2) ? 0.12f : -0.86f, y = (i / 2) ? 0.12f : -0.86f;
+        dl->AddRect(ImVec2(c.x + x * r, c.y + y * r), ImVec2(c.x + (x + 0.74f) * r, c.y + (y + 0.74f) * r), col,
+                    0.18f * r, 0, th);
+      }
+      break;
+    case IcGame:
+      dl->AddRect(ImVec2(c.x - r, c.y - 0.55f * r), ImVec2(c.x + r, c.y + 0.6f * r), col, 0.62f * r, 0, th);
+      line(-0.52f, 0.0f, -0.18f, 0.0f);
+      line(-0.35f, -0.17f, -0.35f, 0.17f);
+      dl->AddCircleFilled(ImVec2(c.x + 0.46f * r, c.y - 0.1f * r), 0.1f * r, col, 12);
+      dl->AddCircleFilled(ImVec2(c.x + 0.72f * r, c.y + 0.12f * r), 0.1f * r, col, 12);
+      break;
+    case IcPing:
+      line(-0.95f, 0.15f, -0.5f, 0.15f);
+      line(-0.5f, 0.15f, -0.3f, -0.62f);
+      line(-0.3f, -0.62f, -0.02f, 0.72f);
+      line(-0.02f, 0.72f, 0.24f, -0.2f);
+      line(0.24f, -0.2f, 0.45f, 0.15f);
+      line(0.45f, 0.15f, 0.95f, 0.15f);
+      break;
+    case IcLimits: {
+      dl->PathArcTo(ImVec2(c.x, c.y + 0.45f * r), 0.85f * r, 3.1416f, 6.2832f, 24);
+      dl->PathStroke(col, 0, th);
+      line(0.0f, 0.45f, 0.42f, -0.12f);
+      dl->AddCircleFilled(ImVec2(c.x, c.y + 0.45f * r), 0.12f * r, col, 12);
+      break;
+    }
+    case IcHistory:
+      dl->AddCircle(c, 0.88f * r, col, 24, th);
+      line(0.0f, -0.45f, 0.0f, 0.05f);
+      line(0.0f, 0.05f, 0.42f, 0.3f);
+      break;
+    case IcDoctor:
+      dl->AddCircle(ImVec2(c.x - 0.25f * r, c.y - 0.35f * r), 0.42f * r, col, 20, th);
+      dl->PathArcTo(ImVec2(c.x + 0.15f * r, c.y - 0.05f * r), 0.55f * r, -1.2f, 1.9f, 20);
+      dl->PathStroke(col, 0, th);
+      dl->AddCircle(ImVec2(c.x + 0.52f * r, c.y + 0.62f * r), 0.24f * r, col, 16, th);
+      break;
+    case IcVoice:
+      for (int i = 0; i < 5; i++) {
+        const float x = -0.72f + i * 0.36f;
+        const float hh = (i == 2 ? 0.85f : (i == 1 || i == 3) ? 0.55f : 0.28f);
+        line(x, -hh, x, hh);
+      }
+      break;
+    case IcVpn:
+      dl->PathLineTo(ImVec2(c.x, c.y - 0.9f * r));
+      dl->PathLineTo(ImVec2(c.x + 0.78f * r, c.y - 0.58f * r));
+      dl->PathLineTo(ImVec2(c.x + 0.62f * r, c.y + 0.42f * r));
+      dl->PathLineTo(ImVec2(c.x, c.y + 0.92f * r));
+      dl->PathLineTo(ImVec2(c.x - 0.62f * r, c.y + 0.42f * r));
+      dl->PathLineTo(ImVec2(c.x - 0.78f * r, c.y - 0.58f * r));
+      dl->PathStroke(col, ImDrawFlags_Closed, th);
+      break;
+    case IcFeatures:
+      line(0.0f, -0.9f, 0.0f, 0.9f);
+      line(-0.9f, 0.0f, 0.9f, 0.0f);
+      line(-0.5f, -0.5f, 0.5f, 0.5f);
+      line(0.5f, -0.5f, -0.5f, 0.5f);
+      break;
+    case IcSettings:
+      dl->AddCircle(c, 0.34f * r, col, 20, th);
+      for (int i = 0; i < 6; i++) {
+        const float a = i * 3.1416f / 3.f;
+        line(std::cos(a) * 0.62f, std::sin(a) * 0.62f, std::cos(a) * 0.92f, std::sin(a) * 0.92f);
+      }
+      break;
+    default:
+      dl->AddCircle(c, 0.88f * r, col, 24, th);
+      line(0.0f, -0.15f, 0.0f, 0.5f);
+      dl->AddCircleFilled(ImVec2(c.x, c.y - 0.45f * r), 0.09f * r, col, 10);
+      break;
+  }
+}
+
 // One row of the nav rail. Drawn by hand instead of with ImGui::Button so the
 // label can hug the reading edge (right in Arabic), which is what makes the rail
 // read as mirrored rather than translated.
 bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float scale, bool rtl,
-              float height, bool compact) {
+              float height, bool compact, int icon) {
   // The rail carries no mark of its own: no dot, no accent block, nothing filled
   // behind the word. The selected item is simply brighter than the rest, and
   // that brightness is the whole selection signal. Hover lifts a row part of the
@@ -542,19 +630,52 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
   ImVec2 p = ImGui::GetCursorScreenPos();
   float w = ImGui::GetContentRegionAvail().x;
   ImGui::InvisibleButton(id, ImVec2(w, h));
-  bool hovered = ImGui::IsItemHovered();
-  bool hit = ImGui::IsItemClicked();
+  const bool hovered = ImGui::IsItemHovered();
+  const bool hit = ImGui::IsItemClicked();
   ImDrawList* dl = ImGui::GetWindowDrawList();
+  const Tok k = Tokens(t);
+  // The pointer's answer is a soft wash that fades in, never a hard block:
+  // the row lifts toward the selected tone over a few frames.
+  ImGuiStorage* store = ImGui::GetStateStorage();
+  const ImGuiID gid = ImGui::GetItemID();
+  const float target = hovered ? 1.0f : 0.0f;
+  float a = store->GetFloat(gid, target);
+  a += (target - a) * 0.22f;
+  if (std::fabs(target - a) < 0.01f) a = target;
+  store->SetFloat(gid, a);
+  const float rad = 12 * scale;
+  if (sel) {
+    ImVec4 fill = k.chip;
+    fill.w *= 1.35f;
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(fill), rad);
+    ImVec4 edge = k.line2;
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(edge), rad, 0, 1.0f);
+    // The mark that says which page you are on: a lit dot in the rail gutter,
+    // on the reading edge, plus the accent on the icon.
+    const float dx = rtl ? (p.x + w - 3 * scale) : (p.x + 3 * scale);
+    dl->AddCircleFilled(ImVec2(dx, p.y + h * 0.5f), 2.4f * scale,
+                        ImGui::ColorConvertFloat4ToU32(t.accent), 12);
+  } else if (a > 0.01f) {
+    ImVec4 fill = k.hot;
+    fill.w *= a;
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(fill), rad);
+  }
   SetSize(compact ? (12.f / 15.f) : 1.0f);
   ImVec2 ts = ImGui::CalcTextSize(label);
   const float pad = 14 * scale;
-  const float room = w - 2 * pad;
+  const float iconR = 9 * scale;
+  const float iconGap = 11 * scale;
+  const float room = w - 2 * pad - 2 * iconR - iconGap;
   if (ts.x > room && room > 1) {
     SetSize((compact ? (12.f / 15.f) : 1.0f) * room / ts.x);
     ts = ImGui::CalcTextSize(label);
   }
   const float labelX = rtl ? (p.x + w - pad - ts.x) : (p.x + pad);
-  const ImVec4 txtc = sel ? t.text : (hovered ? Mix(t.dim, t.text, 0.45f) : t.dim);
+  const float iconX = rtl ? (p.x + w - pad - ts.x - iconGap - iconR) : (p.x + pad + ts.x + iconGap + iconR);
+  const ImVec4 txtc = sel ? t.text : Mix(t.dim, t.text, 0.35f + 0.4f * a);
+  const ImVec4 iconc = sel ? t.accent : Mix(t.dim, t.text, 0.15f + 0.35f * a);
+  DrawIcon(dl, ImVec2(iconX, p.y + h * 0.5f), iconR, icon, ImGui::ColorConvertFloat4ToU32(iconc),
+           sel ? 1.7f * scale : 1.5f * scale);
   dl->AddText(ImVec2(labelX, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(txtc), label);
   SetSize(1.0f);
   return hit;
@@ -1107,10 +1228,24 @@ void UiRuntime::draw() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 a = vp->Pos, b = ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y);
     dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(t.bg));
-    const ImVec2 c(vp->Pos.x + vp->Size.x * 0.78f, vp->Pos.y - vp->Size.y * 0.05f);
-    const float maxR = std::max(vp->Size.x, vp->Size.y) * 1.25f;
-    const ImU32 glow = IM_COL32(255, 255, 255, 1);
-    for (int i = 0; i < 14; i++) dl->AddCircleFilled(c, maxR * (1.0f - i * 0.062f), glow, 96);
+    // Three soft washes: mint at the reading start, periwinkle at the far end,
+    // warm sand rising from the bottom. ImDrawList has no radial gradient, so
+    // each wash is a stack of one low-alpha disc: the centre collects every
+    // layer and the rim only the outermost, which is the ramp a gradient gives.
+    const bool light = IsLight(t);
+    auto orb = [&](float fx, float fy, float radius, ImVec4 col, float peak) {
+      const ImVec2 c(vp->Pos.x + vp->Size.x * fx, vp->Pos.y + vp->Size.y * fy);
+      const int a = (int)(peak * 7.0f + 0.5f);
+      const ImU32 u = IM_COL32((int)(col.x * 255), (int)(col.y * 255), (int)(col.z * 255), a);
+      const int steps = 14;
+      for (int i = 0; i < steps; i++) {
+        const float k = 1.0f - (float)i / steps;
+        dl->AddCircleFilled(c, radius * (0.30f + 0.70f * k), u, 64);
+      }
+    };
+    orb(0.10f, 0.02f, vp->Size.x * 0.62f, ImVec4(0.37f, 0.84f, 0.72f, 1.f), light ? 1.6f : 1.0f);
+    orb(0.92f, 0.10f, vp->Size.x * 0.58f, ImVec4(0.38f, 0.47f, 0.86f, 1.f), light ? 1.5f : 0.95f);
+    orb(0.52f, 1.05f, vp->Size.x * 0.66f, ImVec4(0.90f, 0.78f, 0.55f, 1.f), light ? 1.7f : 0.9f);
   }
   drawTopBar();
   ImGui::Dummy(ImVec2(0, 8 * scale_));
@@ -1277,23 +1412,27 @@ void UiRuntime::drawRail(float w, float h) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * scale_, 18 * scale_));
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 3 * scale_));
   ImGui::BeginChild("##rail", ImVec2(w, h), ImGuiChildFlags_None);
-  static const struct { const char* key; int tab; } kLive[] = {
-      {"apps", 0},     {"game", 1},  {"ping", 2},     {"limits", 9},  {"history", 10},
-      {"doctor", 3},   {"voicefix_short", 4}, {"vpn", 5}, {"features", 7}};
-  static const struct { const char* key; int tab; } kSystem[] = {{"settings", 6}, {"about", 8}};
+  static const struct { const char* key; int tab; int icon; } kLive[] = {
+      {"apps", 0, IcApps},      {"game", 1, IcGame},   {"ping", 2, IcPing},
+      {"limits", 9, IcLimits},  {"history", 10, IcHistory}, {"doctor", 3, IcDoctor},
+      {"voicefix_short", 4, IcVoice}, {"vpn", 5, IcVpn}, {"features", 7, IcFeatures}};
+  static const struct { const char* key; int tab; int icon; } kSystem[] = {
+      {"settings", 6, IcSettings}, {"about", 8, IcAbout}};
   for (const auto& it : kLive) {
-    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 36, false)) tab_ = it.tab;
+    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 40, false, it.icon))
+      tab_ = it.tab;
   }
   // Settings and About are anchored to the bottom edge. The mock has no rule
   // between the groups: the empty stretch is the separation, so it has to be a
   // stretch, not a gap of a few pixels.
   {
-    const float need = 36 * scale_ * 2 + 3 * scale_;
+    const float need = 40 * scale_ * 2 + 3 * scale_;
     const float spacer = ImGui::GetContentRegionAvail().y - need;
     if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
   }
   for (const auto& it : kSystem) {
-    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 36, false)) tab_ = it.tab;
+    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 40, false, it.icon))
+      tab_ = it.tab;
   }
   ImGui::EndChild();
   ImGui::PopStyleVar(2);
