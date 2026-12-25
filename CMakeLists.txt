@@ -58,3 +58,9 @@ target_link_libraries(FlowLock PRIVATE advapi32 imgui ${WD_DIR}/x64/WinDivert.li
 add_custom_command(TARGET FlowLock POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${WD_DIR}/x64/WinDivert.dll ${WD_DIR}/x64/WinDivert64.sys $<TARGET_FILE_DIR:FlowLock>)
+
+# The design's faces (Inter and Noto Sans Arabic) are copied beside the exe
+# so the interface is set in the same type as the design on any machine.
+add_custom_command(TARGET FlowLock POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${CMAKE_SOURCE_DIR}/assets/fonts $<TARGET_FILE_DIR:FlowLock>/assets/fonts)

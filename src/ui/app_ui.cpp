@@ -961,13 +961,43 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   const float fs = 15.0f * scale_;
   static const ImWchar arRanges[] = {0x0600, 0x06FF, 0xFB50, 0xFDFF, 0xFE70, 0xFEFF, 0};
   auto hasFace = [](const wchar_t* p) { return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; };
-  const char* uiRegular =
-      hasFace(L"C:\\Windows\\Fonts\\segoeui.ttf") ? "C:\\Windows\\Fonts\\segoeui.ttf" : nullptr;
-  const char* uiLight =
-      hasFace(L"C:\\Windows\\Fonts\\segoeuil.ttf") ? "C:\\Windows\\Fonts\\segoeuil.ttf" : nullptr;
-  const char* arFace = hasFace(L"C:\\Windows\\Fonts\\tahoma.ttf") ? "C:\\Windows\\Fonts\\tahoma.ttf"
-                       : hasFace(L"C:\\Windows\\Fonts\\arial.ttf") ? "C:\\Windows\\Fonts\\arial.ttf"
-                                                                     : nullptr;
+  // The design is set in Inter and Noto Sans Arabic, and those two ship in
+  // assets\fonts next to the exe: the same faces the mock was drawn in, on any
+  // Windows that has the folder. A source run or a stripped install has no
+  // folder, and then the system faces are used instead - Segoe UI, and Tahoma
+  // for Arabic, which carries the presentation forms this build shapes into.
+  std::wstring faceDir;
+  {
+    wchar_t exePath[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+      std::wstring p(exePath);
+      const size_t slash = p.find_last_of(L"\\/");
+      if (slash != std::wstring::npos) faceDir = p.substr(0, slash) + L"\\assets\\fonts\\";
+    }
+  }
+  auto bundledFace = [&](const wchar_t* name, std::string& store) -> const char* {
+    if (faceDir.empty()) return nullptr;
+    const std::wstring full = faceDir + name;
+    if (!hasFace(full.c_str())) return nullptr;
+    char narrow[MAX_PATH * 3];
+    const int got = WideCharToMultiByte(CP_UTF8, 0, full.c_str(), -1, narrow, sizeof narrow, nullptr, nullptr);
+    if (got <= 0) return nullptr;
+    store.assign(narrow);
+    return store.c_str();
+  };
+  static std::string faceRegular, faceLight, faceSemi, faceArabic;
+  const char* uiRegular = bundledFace(L"Inter-Regular.ttf", faceRegular);
+  if (!uiRegular) uiRegular = hasFace(L"C:\\Windows\\Fonts\\segoeui.ttf") ? "C:\\Windows\\Fonts\\segoeui.ttf" : nullptr;
+  const char* uiLight = bundledFace(L"Inter-Light.ttf", faceLight);
+  if (!uiLight) uiLight = hasFace(L"C:\\Windows\\Fonts\\segoeuil.ttf") ? "C:\\Windows\\Fonts\\segoeuil.ttf" : nullptr;
+  const char* uiSemi = bundledFace(L"Inter-SemiBold.ttf", faceSemi);
+  if (!uiSemi) uiSemi = uiRegular;
+  const char* arFace = bundledFace(L"NotoSansArabic-Regular.ttf", faceArabic);
+  if (!arFace)
+    arFace = hasFace(L"C:\\Windows\\Fonts\\tahoma.ttf") ? "C:\\Windows\\Fonts\\tahoma.ttf"
+             : hasFace(L"C:\\Windows\\Fonts\\arial.ttf") ? "C:\\Windows\\Fonts\\arial.ttf"
+                                                            : nullptr;
   // Every size the design uses is a real face in the atlas. One 15px atlas
   // stretched to 12 and 20 blurred the hinting, and a caption drawn at its own
   // size is the difference between quiet type and harsh type. Arabic is merged
@@ -984,7 +1014,7 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
   };
   ImFont* base = addFace(uiRegular, fs);
   gCaption = addFace(uiRegular, 12.0f * scale_);
-  gTitle = addFace(uiRegular, 20.0f * scale_);
+  gTitle = addFace(uiSemi ? uiSemi : uiRegular, 20.0f * scale_);
   // Every number the mock sets is in a mono face (Noto Sans Mono in the CSS).
   // Consolas is the closest thing Windows ships, with Arabic merged in: a
   // number cell that carried an Arabic unit came out as rows of "?".
