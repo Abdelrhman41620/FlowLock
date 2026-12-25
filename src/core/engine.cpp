@@ -58,6 +58,19 @@ HANDLE OpenWithRetry(const char* filter, WINDIVERT_LAYER layer, INT16 prio, UINT
   }
   return h;
 }
+
+// WinDivert rejects a parameter it cannot honour and says so in the return
+// value. Ignoring that is how the shaping queue sat at the driver's 2000 ms
+// default while this code believed it was 40: QUEUE_TIME has a floor of 100 ms,
+// so 40 was refused and nothing said so. Every set is checked and read back now,
+// and the applied queue time is published so it can never fail silently again.
+UINT64 SetParamChecked(HANDLE h, WINDIVERT_PARAM p, UINT64 want) {
+  WinDivertSetParam(h, p, want);
+  UINT64 got = 0;
+  if (!WinDivertGetParam(h, p, &got)) return 0;
+  return got;
+}
+
 }  // namespace
 
 
@@ -289,8 +302,8 @@ bool Engine::start(std::string& err) {
     return false;
   }
   flow_ = f;
-  WinDivertSetParam(s, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
-  WinDivertSetParam(s, WINDIVERT_PARAM_QUEUE_TIME, 200);
+  SetParamChecked(s, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
+  SetParamChecked(s, WINDIVERT_PARAM_QUEUE_TIME, 200);
   running_ = true;
   timeBeginPeriod(1);  // 1ms scheduling granularity for the pacing threads
   // Keep Windows from parking this process on slow E-cores: packet handling
@@ -654,8 +667,8 @@ void Engine::swapSniff(const std::string& filter) {
   HANDLE s = WinDivertOpen(filter.c_str(), WINDIVERT_LAYER_NETWORK, -999,
                            WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY);
   if (s == INVALID_HANDLE_VALUE) return;  // stats lost, traffic untouched
-  WinDivertSetParam(s, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
-  WinDivertSetParam(s, WINDIVERT_PARAM_QUEUE_TIME, 200);
+  SetParamChecked(s, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
+  SetParamChecked(s, WINDIVERT_PARAM_QUEUE_TIME, 200);
   sniff_ = s;
   sniffOn_ = true;
   sniffThread_ = std::thread(&Engine::sniffLoop, this);
@@ -668,9 +681,10 @@ void Engine::openInterceptLocked(const std::string& filter) {
   // Drain first. The queue is emptied by the running loop while it is still
   // intercepting, so replacing the filter does not swallow the packets of a
   // connection that is in the middle of a handshake - which is what left the
-  // voice fix's tunnel retrying Connect forever. The queue time is 40 ms, so a
-  // wait of 90 ms leaves nothing behind to lose.
-  if (interceptOn_) Sleep(90);
+  // voice fix's tunnel retrying Connect forever. The queue time is 100 ms (the
+  // driver's floor, see SetParamChecked), so a wait of 150 ms leaves nothing
+  // behind to lose.
+  if (interceptOn_) Sleep(150);
   interceptOn_ = false;
   while (activeSends_.load() > 0) Sleep(0);
   if (net_) {
@@ -683,9 +697,10 @@ void Engine::openInterceptLocked(const std::string& filter) {
   if (n == INVALID_HANDLE_VALUE && filter != kPlainFilter)
     n = WinDivertOpen(kPlainFilter, WINDIVERT_LAYER_NETWORK, 0, 0);  // fall back to the full filter
   if (n == INVALID_HANDLE_VALUE) return;  // fail open: traffic untouched
-  WinDivertSetParam(n, WINDIVERT_PARAM_QUEUE_LENGTH, 512);
-  WinDivertSetParam(n, WINDIVERT_PARAM_QUEUE_TIME, 40);
-  WinDivertSetParam(n, WINDIVERT_PARAM_QUEUE_SIZE, 2097152);
+  SetParamChecked(n, WINDIVERT_PARAM_QUEUE_LENGTH, 512);
+  const UINT64 qt = SetParamChecked(n, WINDIVERT_PARAM_QUEUE_TIME, 100);
+  SetParamChecked(n, WINDIVERT_PARAM_QUEUE_SIZE, 2097152);
+  netQueueTimeMs_.store((int)qt);
   net_ = n;
   interceptOn_ = true;
   netThread_ = std::thread(&Engine::netLoop, this);
@@ -2144,6 +2159,7 @@ Engine::MemStats Engine::memStats() {
   s.activeSends = activeSends_.load();
   s.intercept = interceptOn_.load();
   s.sniff = sniffOn_.load();
+  s.queueTimeMs = netQueueTimeMs_.load();
   return s;
 }
 

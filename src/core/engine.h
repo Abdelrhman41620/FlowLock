@@ -70,6 +70,7 @@ class Engine {
     size_t remoteSlots = 0; // flow slots in use
     int activeSends = 0;    // packets inside the re-inject path right now
     bool intercept = false, sniff = false;
+    int queueTimeMs = 0;  // the shaping queue time the driver actually applied
   };
   MemStats memStats();
   void setPanic(bool on) { panic_ = on; }
@@ -227,6 +228,7 @@ class Engine {
   void* net_ = nullptr;     // intercept: open only while narrowing is enforced
   void* sniff_ = nullptr;   // passive tap: open whenever the intercept is not
   std::atomic<bool> interceptOn_{false};
+  std::atomic<int> netQueueTimeMs_{0};
   std::atomic<bool> sniffOn_{false};
   std::atomic<int> activeSends_{0};
   std::thread netThread_, sniffThread_;

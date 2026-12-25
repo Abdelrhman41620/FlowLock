@@ -105,6 +105,7 @@ json StatusJson(Engine& eng, Config& cfg) {
     j["memActiveSends"] = ms.activeSends;
     j["memIntercept"] = ms.intercept;
     j["memSniff"] = ms.sniff;
+    j["memQueueTimeMs"] = ms.queueTimeMs;
     PROCESS_MEMORY_COUNTERS_EX pmc{};
     if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc))) {
       j["memPrivateKB"] = (long long)(pmc.PrivateUsage / 1024);
