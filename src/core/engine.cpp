@@ -766,7 +766,7 @@ void Engine::ensureNetwork(bool want, const std::string& portsKey, const std::st
     if (interceptOn_ && std::chrono::duration<double>(now - lastFilterChange_).count() < 3.0) return;
     swapSniff(incF.empty() ? kPlainFilter : incF);
     openInterceptLocked(excF);
-    if (interceptOn_) SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
+
     activePortsKey_ = portsKey;
     lastFilterChange_ = now;
     if ((!sniff_ || sniffBroken_) && !net_) swapSniff(kPlainFilter);
@@ -803,10 +803,14 @@ void Engine::ensureNetwork(bool want, const std::string& portsKey, const std::st
   }
   swapSniff(kPlainFilter);
   activePortsKey_.clear();
-  SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
 }
 
 void Engine::netLoop() {
+  // Priority belongs to the thread that reads packets, not to every thread in
+  // the process: the window's message pump and the sensor pollers have no
+  // business running at high priority, and bumping the whole process starves
+  // them. The receive loop is the one that must never be late.
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
   std::vector<char> buf(65535 + 128);
   WINDIVERT_ADDRESS addr;
   UINT len = 0;
@@ -830,6 +834,7 @@ void Engine::netLoop() {
 }
 
 void Engine::sniffLoop() {
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   std::vector<char> buf(65535 + 128);
   WINDIVERT_ADDRESS addr;
   UINT len = 0;
@@ -1001,41 +1006,58 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
     return;
   }
   auto now = Clock::now();
-  std::lock_guard<std::mutex> lk(p->qm);
-  Limiter& L = p->lim[outbound ? 1 : 0];
-  double cap = std::max(3000.0, (double)rate * 0.1);
-  if (L.last.time_since_epoch().count() == 0) {
+  // The lock covers the decision, never the send. WinDivertSend can block on
+  // the driver, and holding a process's limiter across it serialised every
+  // other packet of that process behind one slow send.
+  bool pass = false, wakePump = false;
+  {
+    std::lock_guard<std::mutex> lk(p->qm);
+    Limiter& L = p->lim[outbound ? 1 : 0];
+    double cap = std::max(3000.0, (double)rate * 0.1);
+    if (L.last.time_since_epoch().count() == 0) {
+      L.last = now;
+      L.tokens = cap;
+    }
+    double dt = std::chrono::duration<double>(now - L.last).count();
     L.last = now;
-    L.tokens = cap;
+    L.tokens = std::min(cap, L.tokens + dt * (double)rate);
+    if (L.q.empty() && L.tokens > 0) {
+      L.tokens -= len;
+      pass = true;
+    } else {
+      // How long a packet may wait. Sending can wait a little (it smooths
+      // bursts without hurting anyone); receiving cannot: a held inbound packet
+      // is latency the game feels, so the queue is 25 ms of traffic and the rest
+      // is dropped so the sender's TCP backs off.
+      size_t maxQ = outbound ? std::max<size_t>(64 * 1024, (size_t)(rate * 0.3))
+                             : std::max<size_t>(8 * 1024, (size_t)(rate * 0.025));
+      if (L.qbytes + len <= maxQ) {  // past it: tail drop, TCP backs off
+        Pkt pk;
+        pk.data.assign(data, data + len);
+        memcpy(pk.addr, addr, sizeof(WINDIVERT_ADDRESS));
+        L.q.push_back(std::move(pk));
+        L.qbytes += len;
+        if (!p->pending) {
+          p->pending = true;
+          wakePump = true;
+        }
+      }
+    }
   }
-  double dt = std::chrono::duration<double>(now - L.last).count();
-  L.last = now;
-  L.tokens = std::min(cap, L.tokens + dt * (double)rate);
-  if (L.q.empty() && L.tokens > 0) {
-    L.tokens -= len;
+  if (pass) {
     sendPacket(data, len, addr);
     return;
   }
-  // How long a packet may wait. Sending can wait a little (it smooths bursts
-  // without hurting anyone); receiving cannot: a held inbound packet is latency
-  // the game feels, so the queue is 25 ms of traffic and the rest is dropped so
-  // the sender's TCP backs off.
-  size_t maxQ = outbound ? std::max<size_t>(64 * 1024, (size_t)(rate * 0.3))
-                         : std::max<size_t>(8 * 1024, (size_t)(rate * 0.025));
-  if (L.qbytes + len > maxQ) return;  // tail drop, TCP backs off
-  Pkt pk;
-  pk.data.assign(data, data + len);
-  memcpy(pk.addr, addr, sizeof(WINDIVERT_ADDRESS));
-  L.q.push_back(std::move(pk));
-  L.qbytes += len;
-  if (!p->pending) {
-    p->pending = true;
+  if (wakePump) {
     std::lock_guard<std::mutex> pl(pendMu_);
     pending_.push_back(p);
   }
 }
 
 void Engine::pumpLoop() {
+  // A send that waits here is a packet waiting, so this thread stays above the
+  // rest of the process without competing with the receive loop.
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   while (running_) {
     Sleep(3);
     std::vector<std::shared_ptr<Proc>> list;
@@ -1047,31 +1069,34 @@ void Engine::pumpLoop() {
     auto now = Clock::now();
     std::vector<std::shared_ptr<Proc>> done;
     for (auto& p : list) {
-      std::lock_guard<std::mutex> lk(p->qm);
+      std::vector<Pkt> out;  // taken under the lock, sent after it
       bool empty = true;
-      for (int d = 0; d < 2; d++) {
-        Limiter& L = p->lim[d];
-        uint64_t rate = (d ? p->limUp : p->limDown).load(std::memory_order_relaxed);
-        bool drop = p->blocked;
-        double dt = std::chrono::duration<double>(now - L.last).count();
-        L.last = now;
-        double cap = std::max(3000.0, (double)rate * 0.1);
-        L.tokens = std::min(cap, L.tokens + dt * (double)rate);
-        while (!L.q.empty() && (rate == 0 || L.tokens > 0 || drop)) {
-          Pkt& pk = L.q.front();
-          if (!drop) {
-            L.tokens -= (double)pk.data.size();
-            sendPacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
+      {
+        std::lock_guard<std::mutex> lk(p->qm);
+        for (int d = 0; d < 2; d++) {
+          Limiter& L = p->lim[d];
+          uint64_t rate = (d ? p->limUp : p->limDown).load(std::memory_order_relaxed);
+          bool drop = p->blocked;
+          double dt = std::chrono::duration<double>(now - L.last).count();
+          L.last = now;
+          double cap = std::max(3000.0, (double)rate * 0.1);
+          L.tokens = std::min(cap, L.tokens + dt * (double)rate);
+          while (!L.q.empty() && (rate == 0 || L.tokens > 0 || drop)) {
+            Pkt& pk = L.q.front();
+            const size_t sz = pk.data.size();
+            if (!drop) {
+              L.tokens -= (double)sz;
+              out.push_back(std::move(pk));
+            }
+            L.qbytes -= sz;
+            L.q.pop_front();
           }
-          L.qbytes -= pk.data.size();
-          L.q.pop_front();
+          if (!L.q.empty()) empty = false;
         }
-        if (!L.q.empty()) empty = false;
+        if (empty) p->pending = false;
       }
-      if (empty) {
-        p->pending = false;
-        done.push_back(p);
-      }
+      for (auto& pk : out) sendPacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
+      if (empty) done.push_back(p);
     }
     if (!done.empty()) {
       std::lock_guard<std::mutex> lk(pendMu_);
