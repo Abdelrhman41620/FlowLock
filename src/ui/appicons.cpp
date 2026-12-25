@@ -5,7 +5,10 @@ int g_appIconPx = 20;
 #if defined(_WIN32) && !defined(FLOWLOCK_NO_WINICONS)
 
 #include <windows.h>
-#include <commoncontrols.h>  // IImageList, SHGetImageList
+// commctrl.h, not commoncontrols.h: the SDK's internal header leaves IMAGEINFO
+// and IMAGELISTDRAWPARAMS undeclared and the compiler stops inside the SDK.
+// commctrl.h declares the image list interface and SHGetImageList for us.
+#include <commctrl.h>
 #include <d3d11.h>
 #include <objbase.h>
 #include <shellapi.h>
