@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <string>
 
 // Measures the line itself: a few seconds of download and a few seconds of
 // upload against Cloudflare's public speed endpoints, over HTTPS, from several
