@@ -330,6 +330,7 @@ bool Engine::start(std::string& err) {
   threads_.emplace_back(&Engine::controlLoop, this);
   threads_.emplace_back(&Engine::pingLoop, this);
   threads_.emplace_back(&Engine::resolveLoop, this);
+  hookThread_ = std::thread(&Engine::winEventLoop, this);
   return true;
 }
 
@@ -382,6 +383,10 @@ void Engine::stop() {
   // it ends, on the same thread that created them.
   if (lightThread_.joinable()) lightThread_.join();
   lightRules_.reset();
+  if (hookThread_.joinable()) {
+    if (hookTid_) PostThreadMessageW(hookTid_, WM_QUIT, 0, 0);
+    hookThread_.join();
+  }
   (void)was;
 }
 
@@ -547,6 +552,16 @@ void Engine::lightLoop() {
   }
 }
 
+// Set from the WinEvent hook thread the moment the window in front changes. The
+// control loop refreshes its process list then, instead of waiting out its
+// polling interval: alt-tabbing into a game used to take up to a full cycle to
+// be noticed. One engine per process, so one counter.
+static std::atomic<uint32_t> g_fgSerial{0};
+
+void CALLBACK OnForegroundWinEvent(HWINEVENTHOOK, DWORD event, HWND, LONG, LONG, DWORD, DWORD) {
+  if (event == EVENT_SYSTEM_FOREGROUND) g_fgSerial.fetch_add(1, std::memory_order_relaxed);
+}
+
 // Is the process behind a flow still there? OpenProcess on a live PID we are
 // not allowed to query fails with access-denied, which still proves it exists.
 static bool PidAlive(uint32_t pid) {
@@ -642,6 +657,23 @@ void Engine::queueResolve(uint32_t pid) {
     resolveQueue_.push_back(pid);
   }
   resCv_.notify_one();
+}
+
+// Windows already knows the instant the front window changes; polling for it was
+// what made game detection lag. The hook is out-of-context, so it delivers to
+// this thread's queue and never runs our code inside another process.
+void Engine::winEventLoop() {
+  hookTid_ = GetCurrentThreadId();
+  HWINEVENTHOOK h = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+                                   OnForegroundWinEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+  if (!h) return;  // no hook: the polled path is still there and still correct
+  MSG msg;
+  while (running_ && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+  UnhookWinEvent(h);
+  hookTid_ = 0;
 }
 
 // Event-driven identification: flow events and first packets land here within
@@ -1706,11 +1738,27 @@ void Engine::controlLoop() {
 
     // Detection: what is running, and what the user has in front. This never
     // changes the network; it only decides whether the game-mode button shows.
-    std::unordered_set<uint32_t> alive;
-    std::unordered_set<std::string> running;
-    std::unordered_map<uint32_t, std::string> pidName;
+    const uint32_t fgSerial = g_fgSerial.load(std::memory_order_relaxed);
+    const bool fgChanged = fgSerial != lastFgSerial_;
+    lastFgSerial_ = fgSerial;
+    // A full snapshot is not free, and it was taken every cycle. It is taken
+    // when the window in front changed (the hook says so at that instant), when
+    // there is no list yet, or every five seconds as a safety net for anything
+    // that changes without a foreground event.
+    const bool dueSnap =
+        fgChanged || detPidName_.empty() || std::chrono::duration<double>(now - lastSnap_).count() > 5.0;
+    if (dueSnap) {
+      detAlive_.clear();
+      detRunning_.clear();
+      detPidName_.clear();
+      detGame_.clear();
+      launcher_ = false;
+      lastSnap_ = now;
+    }
+    std::unordered_set<uint32_t>& alive = detAlive_;
+    std::unordered_set<std::string>& running = detRunning_;
+    std::unordered_map<uint32_t, std::string>& pidName = detPidName_;
     std::string det;
-    bool launcher = false;
     // The process that owns the game window, when one is known. This is what the
     // frame counter measures, so it has to be recorded on every detection path.
     uint32_t detPid = 0;
@@ -1719,7 +1767,7 @@ void Engine::controlLoop() {
     // a game". The frame-event session has to be running for that question to be
     // answerable, which is why the caller starts it for a candidate too.
     bool candidate = false;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    HANDLE snap = dueSnap ? CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) : INVALID_HANDLE_VALUE;
     if (snap != INVALID_HANDLE_VALUE) {
       PROCESSENTRY32W pe;
       pe.dwSize = sizeof(pe);
@@ -1731,21 +1779,25 @@ void Engine::controlLoop() {
           pidName[pe.th32ProcessID] = n;
           // A launcher is never the game: if one slipped into the games list,
           // it must not win detection (engaging it would cut the real game).
+          // Cached, not local: a cycle that skips the snapshot must still see the
+          // game and the launcher the last one found, or detection would flap.
           if (pol->games.count(n) && !IsLauncherName(n)) {
-            if (det.empty()) det = n;
+            if (detGame_.empty()) detGame_ = n;
             // Prefer a known game exe over a bootstrapper: VALORANT.exe runs
             // next to valorant-win64-shipping.exe, and engaging the
             // bootstrapper leaves the real game unnamed by the session.
-            if (IsSignalExe(n) && !IsSignalExe(det)) det = n;
+            if (IsSignalExe(n) && !IsSignalExe(detGame_)) detGame_ = n;
           }
-          if (!launcher) {
+          if (!launcher_) {
             for (const char* l : kLaunchers)
-              if (n == l) { launcher = true; break; }
+              if (n == l) { launcher_ = true; break; }
           }
         } while (Process32NextW(snap, &pe));
       }
       CloseHandle(snap);
     }
+    det = detGame_;
+    bool launcher = launcher_;
     // the window in front is the strongest signal: prefer it over a background process
     bool detFg = false;
     HWND fg = GetForegroundWindow();

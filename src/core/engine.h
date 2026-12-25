@@ -212,6 +212,7 @@ class Engine {
   void netLoop();
   void sniffLoop();
   void resolveLoop();
+  void winEventLoop();  // foreground-change hook: detection without polling
   void lightLoop();
   void flowLoop();
   void pumpLoop();
@@ -320,6 +321,16 @@ class Engine {
   std::atomic<bool> prioClamp_{false};
   std::atomic<bool> measuring_{false};
   std::thread measureThread_;
+  std::thread hookThread_;
+  DWORD hookTid_ = 0;
+  // The process list detection reads, refreshed when the window in front changes
+  // or every five seconds, instead of a full snapshot on every control cycle.
+  std::unordered_set<uint32_t> detAlive_;
+  std::unordered_set<std::string> detRunning_;
+  std::unordered_map<uint32_t, std::string> detPidName_;
+  std::chrono::steady_clock::time_point lastSnap_{};
+  std::string detGame_;   // the game exe the last snapshot listed, empty when none
+  uint32_t lastFgSerial_ = 0;
   std::mutex measureMu_;  // the thread handle moves between the pipe and control threads
   std::chrono::steady_clock::time_point lastMeasure_{};
   std::atomic<bool> idleNow_{false};
