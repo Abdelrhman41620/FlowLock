@@ -1165,6 +1165,17 @@ jobs:
             Start-Sleep -Seconds 4
             $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
             Write-Host "TEST after-click engaged=$($st.gameMode) blocked=$($st.blockedApps) throttled=$($st.throttledApps) interceptOn=$($st.interceptOn) (engaged: intercept must be True)"
+            # The queue time the driver actually applied, not the one we asked for.
+            # WinDivert silently refuses anything under its floor, which is how the
+            # shaping queue sat at the 2000 ms default while the code believed 40.
+            if ($st.interceptOn) {
+              if ($null -eq $st.memQueueTimeMs) {
+                Write-Host "TEST after-click memQueueTimeMs absent from status.json"
+              } else {
+                Write-Host "TEST after-click memQueueTimeMs=$($st.memQueueTimeMs) (driver floor is 100)"
+                if ($st.memQueueTimeMs -ne 100) { throw "shaping queue time applied = $($st.memQueueTimeMs), expected the driver floor of 100" }
+              }
+            }
             if (-not $st.gameMode -and $h -ne [System.IntPtr]::Zero) {
               $lp = [System.IntPtr](($cy -shl 16) -bor $cx)
               [void][FL.W]::PostMessage($h, 0x0202, [System.IntPtr]::Zero, $lp)
