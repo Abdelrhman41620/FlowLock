@@ -183,8 +183,6 @@ void* AppIconFor(const std::string& exeName, void* dev, int px) {
   return e.tex;
 }
 
-bool AppIconStandIn(const std::string&, unsigned*) { return false; }
-
 void AppIconsForget() {
   std::lock_guard<std::mutex> lock(g_mu);
   for (auto& kv : g_icons)
@@ -196,17 +194,6 @@ void AppIconsForget() {
 #else
 
 void* AppIconFor(const std::string&, void*, int) { return nullptr; }
-
-// Harness only. Muted hues in the interface's own family, so a review
-// screenshot reads as a real app list without pretending to be one.
-bool AppIconStandIn(const std::string& exeName, unsigned* rgb) {
-  static const unsigned palette[] = {0x4a6f8a, 0x6a5a8f, 0x3f7d6b, 0x8a5a5f,
-                                     0x7a6a3f, 0x4f5f8a, 0x7d4a6a, 0x5a7a8a};
-  unsigned h = 2166136261u;
-  for (unsigned char ch : exeName) h = (h ^ ch) * 16777619u;
-  if (rgb) *rgb = palette[h % (sizeof(palette) / sizeof(palette[0]))];
-  return true;
-}
 
 void AppIconsForget() {}
 
