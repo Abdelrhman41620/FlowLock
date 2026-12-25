@@ -5,10 +5,14 @@ int g_appIconPx = 20;
 #if defined(_WIN32) && !defined(FLOWLOCK_NO_WINICONS)
 
 #include <windows.h>
+#include <commoncontrols.h>  // IImageList, SHGetImageList
 #include <d3d11.h>
+#include <objbase.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <cwctype>
@@ -21,19 +25,33 @@ namespace {
 struct Entry {
   void* tex = nullptr;  // the icon, or null when extraction failed
   bool tried = false;
+  double at = 0;  // when it was tried, so a failure is not final
+};
+
+struct PathEntry {
+  std::string path;
+  double at = 0;
 };
 
 std::mutex g_mu;
-std::unordered_map<std::string, Entry> g_icons;   // "name@px"
-std::unordered_map<std::string, std::string> g_paths;  // exe name -> image path
+std::unordered_map<std::string, Entry> g_icons;  // "name@px"
+std::unordered_map<std::string, PathEntry> g_paths;  // exe name -> image path
+
+double NowSec() { return (double)GetTickCount64() / 1000.0; }
 
 // The full image path of a running process, found by its exe name. Several
 // instances share a name and any of them carries the same icon.
 bool ResolvePath(const std::string& name, std::string* out) {
   auto it = g_paths.find(name);
   if (it != g_paths.end()) {
-    *out = it->second;
-    return !out->empty();
+    if (!it->second.path.empty()) {
+      *out = it->second.path;
+      return true;
+    }
+    // A name that was not running when it was first asked for is asked again a
+    // little later, so an app started after the window opened still gets its
+    // own icon instead of an empty slot for the rest of the session.
+    if (NowSec() - it->second.at < 15.0) return false;
   }
   std::wstring want(name.begin(), name.end());
   for (auto& c : want) c = (wchar_t)std::towlower(c);
@@ -61,7 +79,7 @@ bool ResolvePath(const std::string& name, std::string* out) {
     }
     CloseHandle(snap);
   }
-  g_paths[name] = found;
+  g_paths[name] = PathEntry{found, NowSec()};
   *out = found;
   return !found.empty();
 }
@@ -96,8 +114,22 @@ void* MakeTexture(ID3D11Device* dev, HICON icon, int px) {
       DrawIconEx(dc, 0, 0, icon, px, px, 0, nullptr, DI_NORMAL);
       SelectObject(dc, old);
       bool anyAlpha = false;
-      const uint32_t* p = (const uint32_t*)bits;
-      for (int i = 0; i < px * px && !anyAlpha; i++) anyAlpha = (p[i] >> 24) != 0;
+      uint32_t* p = (uint32_t*)bits;
+      // DrawIconEx blends the icon onto the transparent destination, so a
+      // half-covered edge pixel arrives with its colour already multiplied by
+      // its alpha. ImGui blends straight alpha, so undo that here or every icon
+      // carries a dark rim on a light card.
+      for (int i = 0; i < px * px; i++) {
+        const uint32_t v = p[i];
+        const uint32_t a = v >> 24;
+        if (a == 0) continue;
+        anyAlpha = true;
+        if (a == 255) continue;
+        const uint32_t r = std::min(255u, ((v >> 16) & 0xffu) * 255u / a);
+        const uint32_t g = std::min(255u, ((v >> 8) & 0xffu) * 255u / a);
+        const uint32_t b = std::min(255u, (v & 0xffu) * 255u / a);
+        p[i] = (a << 24) | (r << 16) | (g << 8) | b;
+      }
       if (!anyAlpha && ii.hbmMask) {
         BITMAP bm{};
         if (GetObject(ii.hbmMask, sizeof(bm), &bm) && bm.bmWidth > 0 && bm.bmHeight > 0) {
@@ -153,18 +185,44 @@ void* MakeTexture(ID3D11Device* dev, HICON icon, int px) {
   return out;
 }
 
+// The shell's large list is 32x32, and a 20px row icon is 40 or 60 device
+// pixels at 200% and 300%, so that icon was being stretched and read soft. The
+// jumbo list carries the exe's own 256px artwork; extra-large is the next step
+// down when there is no jumbo entry, and the 32px icon is the last resort.
+HICON IconFromShell(const std::wstring& path) {
+  SHFILEINFOW sfi{};
+  // No SHGFI_USEFILEATTRIBUTES: the file has to be there, so the icon comes
+  // from the exe itself and never from the shell's generic application icon.
+  if (SHGetFileInfoW(path.c_str(), 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX)) {
+    const int lists[2] = {SHIL_JUMBO, SHIL_EXTRALARGE};
+    for (int i = 0; i < 2; i++) {
+      IImageList* list = nullptr;
+      if (SUCCEEDED(SHGetImageList(lists[i], IID_PPV_ARGS(&list))) && list) {
+        HICON icon = nullptr;
+        const HRESULT hr = list->GetIcon(sfi.iIcon, ILD_TRANSPARENT, &icon);
+        list->Release();
+        if (SUCCEEDED(hr) && icon) return icon;
+      }
+    }
+  }
+  SHFILEINFOW big{};
+  if (SHGetFileInfoW(path.c_str(), 0, &big, sizeof(big), SHGFI_ICON | SHGFI_LARGEICON) && big.hIcon)
+    return big.hIcon;
+  return nullptr;
+}
+
 void* Extract(const std::string& name, ID3D11Device* dev, int px) {
   std::string path;
   if (!ResolvePath(name, &path)) return nullptr;
   std::wstring wpath(path.begin(), path.end());
-  SHFILEINFOW sfi{};
-  // No SHGFI_USEFILEATTRIBUTES: the file has to be there, so the icon comes
-  // from the exe itself and never from the shell's generic application icon.
-  if (!SHGetFileInfoW(wpath.c_str(), 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) ||
-      !sfi.hIcon)
-    return nullptr;
-  void* tex = MakeTexture(dev, sfi.hIcon, px);
-  DestroyIcon(sfi.hIcon);
+  // The shell image lists are COM objects and the window never initialises COM
+  // for itself, so it is done around this call and undone before returning.
+  const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  HICON icon = IconFromShell(wpath);
+  if (co == S_OK || co == S_FALSE) CoUninitialize();
+  if (!icon) return nullptr;
+  void* tex = MakeTexture(dev, icon, px);
+  DestroyIcon(icon);
   return tex;
 }
 
@@ -175,9 +233,15 @@ void* AppIconFor(const std::string& exeName, void* dev, int px) {
   const std::string key = exeName + "@" + std::to_string(px);
   std::lock_guard<std::mutex> lock(g_mu);
   auto it = g_icons.find(key);
-  if (it != g_icons.end() && it->second.tried) return it->second.tex;
+  if (it != g_icons.end() && it->second.tried) {
+    if (it->second.tex) return it->second.tex;
+    // A miss is retried now and then, for the same reason a missing path is:
+    // the app may have been started since.
+    if (NowSec() - it->second.at < 15.0) return nullptr;
+  }
   Entry e;
   e.tried = true;
+  e.at = NowSec();
   e.tex = Extract(exeName, (ID3D11Device*)dev, px);
   g_icons[key] = e;
   return e.tex;

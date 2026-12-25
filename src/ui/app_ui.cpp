@@ -1121,6 +1121,9 @@ void UiRuntime::destroy() {
   Rel<IDXGISwapChain>(sc_);
   Rel<ID3D11DeviceContext>(ctx_);
   Rel<ID3D11Device>(dev_);
+  // Every icon texture belongs to the device that is now gone: dropping them
+  // here is what keeps a later device from being handed a dead view.
+  AppIconsForget();
   DestroyWindow(hwnd_);
   hwnd_ = nullptr;
   g_ui = nullptr;
