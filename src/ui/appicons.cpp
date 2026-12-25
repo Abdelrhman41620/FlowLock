@@ -5,12 +5,14 @@ int g_appIconPx = 20;
 #if defined(_WIN32) && !defined(FLOWLOCK_NO_WINICONS)
 
 #include <windows.h>
-// commctrl.h, not commoncontrols.h: the SDK's internal header leaves IMAGEINFO
-// and IMAGELISTDRAWPARAMS undeclared and the compiler stops inside the SDK.
-// commctrl.h declares the image list interface and SHGetImageList for us.
-#include <commctrl.h>
-#include <d3d11.h>
+// IImageList and SHGetImageList live in the shell's own header, with the UUID
+// the interface is registered under - without it IID_PPV_ARGS has no GUID to
+// give and the call does not compile. commctrl.h is the image list API for the
+// old HIMAGELIST handles, and the SDK-internal commoncontrols.h is not a public
+// header at all, so neither is included here.
 #include <objbase.h>
+#include <shobjidl.h>
+#include <d3d11.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
