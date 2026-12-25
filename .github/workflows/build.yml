@@ -1435,12 +1435,10 @@ jobs:
           # time the driver actually applied can be read: WinDivert refuses
           # anything under its floor without saying so, which is how the shaping
           # queue sat at the 2000 ms default while the code believed 40.
-          $qOut = Join-Path $env:TEMP "queue-probe.txt"
-          $qp = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--service-probe" -PassThru -Wait -RedirectStandardOutput $qOut
-          $qRaw = Get-Content $qOut -Raw -ErrorAction SilentlyContinue
-          $q = (($qRaw -replace '^probe:\s*','') | ConvertFrom-Json -ErrorAction SilentlyContinue)
+          $q = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
           if ($q -and $q.interceptOn) {
             Write-Host "TEST queue-time applied=$($q.memQueueTimeMs) intercept=$($q.interceptOn) (driver floor is 100)"
+            if ($q.memQueueTimeMs -ne 100) { Write-Host "TEST queue-time WRONG: the driver applied $($q.memQueueTimeMs), not the 100 asked for" }
           } else {
             Write-Host "TEST queue-time unread: intercept was not up in this probe"
           }
