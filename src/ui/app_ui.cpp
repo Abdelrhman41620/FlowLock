@@ -19,6 +19,7 @@
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
+#include "ui/appicons.h"
 #include "ui/arabic.h"
 #include "ui/i18n.h"
 #include "ui/theme.h"
@@ -2245,7 +2246,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     // Each app carries its own icon at the reading edge, one size for every
     // row so the column of icons is even and the name starts at the same x on
     // every line.
-    const float iconS = 18 * scale_, iconGap = 8 * scale_;
+    const float iconS = g_appIconPx * scale_, iconGap = 8 * scale_;
     const float traceW =
         std::max(70 * scale_, rowW - (nameW + numW + ctlW + 58 * scale_ + iconS + iconGap));
     // RTL: the name at the reading edge, then the trace, then the numbers, then
@@ -2267,7 +2268,11 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     // draws the same neutral mark, so no row is ever a letter badge.
     {
       const float iy = rp.y + rowH2 * 0.5f - iconS * 0.5f;
-      DrawAppMark(dl, ImVec2(iconP.x, iy), iconS, t, scale_);
+      void* appIcon = AppIconFor(r.name, dev_, (int)(iconS + 0.5f));
+      if (appIcon)
+        dl->AddImage((ImTextureID)appIcon, ImVec2(iconP.x, iy), ImVec2(iconP.x + iconS, iy + iconS));
+      else
+        DrawAppMark(dl, ImVec2(iconP.x, iy), iconS, t, scale_);
     }
     const char* tag = nullptr;
     ImVec4 tagCol = t.dim;
@@ -2290,14 +2295,18 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
         shown += "...";
       }
       const float nameY = rp.y + rowH2 * 0.5f - ImGui::GetTextLineHeight() * 0.5f;
-      dl->AddText(ImVec2(nameP.x, nameY),
+      // The name sits against its icon, at the reading edge, and the tag takes
+      // the far end of the column: in Arabic the name is set from the column's
+      // right edge, in English from its left.
+      const float nameX = rtl ? (nameP.x + nameW - ImGui::CalcTextSize(shown.c_str()).x) : nameP.x;
+      dl->AddText(ImVec2(nameX, nameY),
                   ImGui::ColorConvertFloat4ToU32(r.isGame ? t.accent : Mix(t.text, t.dim, 0.12f)),
                   shown.c_str());
       if (tag) {
         SetSize(11.f / 15.f);
         const ImVec2 ts = ImGui::CalcTextSize(tag);
         const float chipH = ts.y + 6 * scale_;
-        const float chipX = nameP.x + nameW - tagW;
+        const float chipX = rtl ? nameP.x : (nameP.x + nameW - tagW);
         const ImVec2 tp(chipX, rp.y + rowH2 * 0.5f - chipH * 0.5f);
         ImVec4 chip = tagCol;
         chip.w = 0.14f;
