@@ -56,15 +56,33 @@ jobs:
           if (-not (Test-Path $app)) { throw "the app is not in Program Files\FlowLock" }
           Write-Host "SMOKE app-present"
 
-      - name: The service registers and starts
+      - name: First run brings the service up, the way a logon does
         shell: pwsh
         run: |
-          $s = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
-          if (-not $s) { throw "the service is not registered" }
-          Start-Service FlowLockSvc
-          $deadline = (Get-Date).AddSeconds(45)
+          # The installer registers no service on purpose: it registers a logon task
+          # that starts the tray, and the app installs the service itself. So this
+          # follows that path instead of asserting a service the installer never
+          # creates - and if the app does not bring it up, that is the defect this
+          # test exists to find.
+          $task = Get-ScheduledTask -TaskName "FlowLock" -ErrorAction SilentlyContinue
+          Write-Host "SMOKE logon-task=$([bool]$task)"
+          if (-not $task) { throw "the installer registered no logon task" }
+          $app = Join-Path $env:ProgramFiles "FlowLock\FlowLock.exe"
+          $p = Start-Process -FilePath $app -ArgumentList "--tray" -PassThru
+          $deadline = (Get-Date).AddSeconds(90)
+          $s = $null
+          do {
+            Start-Sleep -Milliseconds 750
+            $s = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
+          } while (-not $s -and (Get-Date) -lt $deadline)
+          if (-not $s) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "the first run installed no service"
+          }
           do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
           Write-Host "SMOKE service=$($s.Status)"
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
           if ($s.Status -ne "Running") { throw "the service did not reach Running" }
 
       - name: First run writes its files
