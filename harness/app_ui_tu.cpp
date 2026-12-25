@@ -65,6 +65,7 @@ void HarnessSetup(UiRuntime& ui, AppState* st, float scale, int tab, int theme) 
   ui.st_ = st;
   ui.scale_ = scale;
   ui.tab_ = tab;
+  ui.limitsPill_ = st->limitsDemo;
   ui.appliedTheme_ = theme;
   ui.monoFont_ = gMono;
   ui.heroFont_ = gHero;

@@ -164,6 +164,11 @@ void Backend::applyStatus(const std::string& text) {
   r.up = j.value("upBps", 0.0);
   r.lineDown = (double)j.value("lineDownKBs", (long long)0) * 1024.0;
   r.lineUp = (double)j.value("lineUpKBs", (long long)0) * 1024.0;
+  r.lineTest.phase = j.value("ltPhase", 0);
+  r.lineTest.downBps = j.value("ltDownBps", 0.0);
+  r.lineTest.upBps = j.value("ltUpBps", 0.0);
+  r.lineTest.atUnix = j.value("ltAt", 0.0);
+  r.lineTest.failCode = j.value("ltFail", 0);
   r.prioClamping = j.value("prioClamping", false);
   r.panic = j.value("panic", false);
   r.engaged = j.value("gameMode", false);
@@ -295,6 +300,11 @@ bool Backend::measureLineNow() {
 bool Backend::measuringLine() const {
   if (eng_) return eng_->measuringLine();
   return false;
+}
+LineTestInfo Backend::lineTest() const {
+  if (eng_) return eng_->lineTest();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.lineTest;
 }
 bool Backend::running() const {
   if (eng_) return eng_->running();

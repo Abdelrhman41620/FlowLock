@@ -209,6 +209,14 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
   j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
   {
+    const LineTestInfo lt = eng.lineTest();
+    j["ltPhase"] = lt.phase;
+    j["ltDownBps"] = lt.downBps;
+    j["ltUpBps"] = lt.upBps;
+    j["ltAt"] = lt.atUnix;
+    j["ltFail"] = lt.failCode;
+  }
+  {
     nlohmann::json qs = nlohmann::json::array();
     for (const auto& q : eng.quotaStatus())
       qs.push_back({{"id", q.id}, {"app", q.app}, {"usedMB", q.used / (1024ull * 1024ull)}, {"limitMB", q.limit / (1024ull * 1024ull)}, {"reached", q.reached}, {"action", q.action}});

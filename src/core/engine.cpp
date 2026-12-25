@@ -1546,16 +1546,52 @@ bool Engine::measureLineNow() {
   std::lock_guard<std::mutex> lk(measureMu_);
   if (measureThread_.joinable()) measureThread_.join();
   lastMeasure_ = Clock::now();
-  measureThread_ = std::thread([this]() {
-    linebw::Result r = linebw::Measure(6, &running_);
+  std::string host;
+  {
+    std::lock_guard<std::mutex> lk2(cfg_.m);
+    host = cfg_.lineTestHost;
+  }
+  if (host.empty()) host = "speed.cloudflare.com";
+  // A new run starts from nothing: the previous numbers belong to the previous
+  // run and must not sit on screen while this one is still measuring.
+  ltDown_ = 0;
+  ltUp_ = 0;
+  ltAt_ = 0;
+  ltFail_ = 0;
+  ltPhase_ = 1;
+  measureThread_ = std::thread([this, host]() {
+    linebw::Result r = linebw::Measure(6, &running_, host, &ltPhase_);
     if (r.ok && running_) {
       setLineMeasured(r.downBps, r.upBps);
+      ltDown_ = r.downBps;
+      ltUp_ = r.upBps;
+      ltAt_ = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+      ltPhase_ = 3;
     } else if (running_) {
       measureFails_++;  // no number: wait longer before spending more data
+      ltFail_ = 1;
+      ltPhase_ = 4;
+    } else {
+      ltPhase_ = 0;  // stopped because the app is closing: no result to show
     }
     measuring_ = false;
   });
   return true;
+}
+
+LineTestInfo Engine::lineTest() const {
+  LineTestInfo li;
+  li.phase = ltPhase_.load();
+  li.downBps = ltDown_.load();
+  li.upBps = ltUp_.load();
+  li.atUnix = ltAt_.load();
+  li.failCode = ltFail_.load();
+  return li;
+}
+
+std::string Engine::lineTestHost() {
+  std::lock_guard<std::mutex> lk(cfg_.m);
+  return cfg_.lineTestHost.empty() ? std::string("speed.cloudflare.com") : cfg_.lineTestHost;
 }
 
 // A measurement is the best evidence there is, so it replaces the stored value

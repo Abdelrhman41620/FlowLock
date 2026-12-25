@@ -90,6 +90,14 @@ json StatusJson(Engine& eng, Config& cfg) {
   j["panic"] = eng.panic();
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
   j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
+  {
+    const LineTestInfo lt = eng.lineTest();
+    j["ltPhase"] = lt.phase;
+    j["ltDownBps"] = lt.downBps;
+    j["ltUpBps"] = lt.upBps;
+    j["ltAt"] = lt.atUnix;
+    j["ltFail"] = lt.failCode;
+  }
   j["connTracked"] = (long long)eng.connTracked();
   // Phase 2 measurement: what the engine holds and what the service itself
   // costs. Counts only; nothing here changes what the engine does.

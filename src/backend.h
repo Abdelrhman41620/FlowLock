@@ -46,6 +46,7 @@ class Backend {
   bool prioClamping() const;
   bool measureLineNow();
   bool measuringLine() const;
+  LineTestInfo lineTest() const;
   bool running() const;
   bool panic() const;
   void setPanic(bool on);
@@ -119,6 +120,7 @@ class Backend {
  private:
   struct Remote {
     double down = 0, up = 0, lineDown = 0, lineUp = 0;
+    LineTestInfo lineTest;
     bool prioClamping = false, panic = false, engaged = false, pingGuard = false;
     bool intercept = false, sniff = false, lightOn = false, running = false;
     int queueTimeMs = 0;

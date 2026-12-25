@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "backend.h"
+#include <cstdlib>
 #include "config.h"
 #include "core/doctor.h"
 #include "core/quota.h"
@@ -94,6 +95,25 @@ double Backend::lineUpBps() const { return 5.0 * 1048576; }
 bool Backend::prioClamping() const { return false; }
 bool Backend::measureLineNow() { return true; }
 bool Backend::measuringLine() const { return false; }
+// Scripted so every state of the speed screen can be looked at: idle, both
+// halves running, a finished run, and a run that measured nothing.
+LineTestInfo Backend::lineTest() const {
+  const char* m = std::getenv("FLOWLOCK_FAKE_LINETEST");
+  const std::string mode = m ? m : "idle";
+  LineTestInfo li;
+  if (mode == "down") li.phase = 1;
+  else if (mode == "up") li.phase = 2;
+  else if (mode == "done") {
+    li.phase = 3;
+    li.downBps = 62.4 * 1048576.0;
+    li.upBps = 18.7 * 1048576.0;
+    li.atUnix = (double)std::time(nullptr) - 120;
+  } else if (mode == "failed") {
+    li.phase = 4;
+    li.failCode = 1;
+  }
+  return li;
+}
 bool Backend::running() const { return true; }
 bool Backend::panic() const { return false; }
 void Backend::setPanic(bool) {}

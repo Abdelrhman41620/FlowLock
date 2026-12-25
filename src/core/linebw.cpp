@@ -4,6 +4,7 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <string>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -15,12 +16,24 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr int kStreams = 4;
 
+// The endpoint is a setting, so it arrives as UTF-8 text and has to reach
+// WinHTTP as wide characters. Empty keeps Cloudflare's own host.
+std::wstring Wide(const std::string& host) {
+  if (host.empty()) return L"speed.cloudflare.com";
+  const int n = MultiByteToWideChar(CP_UTF8, 0, host.c_str(), -1, nullptr, 0);
+  if (n <= 1) return L"speed.cloudflare.com";
+  std::wstring w((size_t)n - 1, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, host.c_str(), -1, w.data(), n);
+  return w;
+}
+
 // One HTTPS stream. Counts the bytes that moved until the deadline.
-void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* bytes, const std::atomic<bool>* go) {
+void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* bytes, const std::atomic<bool>* go,
+            const std::wstring& host) {
   HINTERNET ses = WinHttpOpen(L"FlowLock-LineMeasure/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
   if (!ses) return;
   WinHttpSetTimeouts(ses, 4000, 4000, 4000, 4000);
-  HINTERNET con = WinHttpConnect(ses, L"speed.cloudflare.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+  HINTERNET con = WinHttpConnect(ses, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
   if (con) {
     const wchar_t* path = upload ? L"/__up" : L"/__down?bytes=200000000";
     HINTERNET req = WinHttpOpenRequest(con, upload ? L"POST" : L"GET", path, nullptr, WINHTTP_NO_REFERER,
@@ -51,12 +64,12 @@ void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* byte
   WinHttpCloseHandle(ses);
 }
 
-double Run(bool upload, int seconds, const std::atomic<bool>* go) {
+double Run(bool upload, int seconds, const std::atomic<bool>* go, const std::wstring& host) {
   std::atomic<uint64_t> bytes{0};
   auto t0 = Clock::now();
   auto deadline = t0 + std::chrono::seconds(seconds);
   std::vector<std::thread> th;
-  for (int i = 0; i < kStreams; i++) th.emplace_back(Stream, upload, deadline, &bytes, go);
+  for (int i = 0; i < kStreams; i++) th.emplace_back(Stream, upload, deadline, &bytes, go, host);
   for (auto& t : th) t.join();
   double dt = std::chrono::duration<double>(Clock::now() - t0).count();
   // A run shorter than a second is all connection setup and TCP slow start, so
@@ -68,11 +81,16 @@ double Run(bool upload, int seconds, const std::atomic<bool>* go) {
 
 }  // namespace
 
-Result Measure(int seconds, const std::atomic<bool>* go) {
+Result Measure(int seconds, const std::atomic<bool>* go, const std::string& host, std::atomic<int>* phase) {
   Result r;
   seconds = std::clamp(seconds, 3, 15);
-  r.downBps = Run(false, seconds, go);
-  if (!go || go->load()) r.upBps = Run(true, seconds, go);
+  const std::wstring w = Wide(host);
+  if (phase) phase->store(1);
+  r.downBps = Run(false, seconds, go, w);
+  if (!go || go->load()) {
+    if (phase) phase->store(2);
+    r.upBps = Run(true, seconds, go, w);
+  }
   r.ok = r.downBps > 0 || r.upBps > 0;
   return r;
 }

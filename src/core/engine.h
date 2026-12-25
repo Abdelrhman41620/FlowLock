@@ -34,6 +34,17 @@ struct ProcRow {
   int level = 2;  // priority level 0..3
 };
 
+// The speed test as the window draws it. Every field comes from a run that
+// actually happened: `phase` says which, and the two numbers stay 0 until that
+// run measured them. `failCode` says why a run produced nothing, so the screen
+// can name the failure instead of leaving an older number standing.
+struct LineTestInfo {
+  int phase = 0;  // 0 never run, 1 download, 2 upload, 3 finished, 4 failed
+  double downBps = 0, upBps = 0;
+  double atUnix = 0;  // when the run that produced these numbers finished
+  int failCode = 0;   // 1 = nothing came back from the endpoint
+};
+
 // True for Windows and security-product processes that must never be blocked
 // and are hidden from the apps table by default. Name is a lowercase exe name.
 bool IsEssentialName(const std::string& name);
@@ -127,6 +138,9 @@ class Engine {
   // Starts a measurement now (the Measure button). False when one is already running.
   bool measureLineNow();
   bool measuringLine() const { return measuring_; }
+  // The speed test's own state, and the endpoint it measures against.
+  LineTestInfo lineTest() const;
+  std::string lineTestHost();
   // Quotas: usage per quota, events to show the user, manual reset.
   std::vector<quota::Status> quotaStatus();
   std::vector<quota::Event> takeQuotaEvents();
@@ -320,6 +334,9 @@ class Engine {
   std::chrono::steady_clock::time_point lastLineDecay_{};
   std::atomic<bool> prioClamp_{false};
   std::atomic<bool> measuring_{false};
+  // The speed test as the window sees it: written by the measure thread only.
+  std::atomic<int> ltPhase_{0}, ltFail_{0};
+  std::atomic<double> ltDown_{0}, ltUp_{0}, ltAt_{0};
   std::thread measureThread_;
   std::thread hookThread_;
   unsigned long hookTid_ = 0;  // the hook thread's id, so stop can post it WM_QUIT

@@ -67,6 +67,10 @@ struct Config {
   std::vector<quota::Def> quotas;          // data quotas (stage 3)
   std::vector<connlimit::Rule> connRules;  // per-connection limits (stage 4)
   std::string pingTarget = "1.1.1.1";
+  // The speed test's endpoint. Cloudflare's by default, and changeable because
+  // an address that is blocked or filtered here would leave the test unable to
+  // run at all.
+  std::string lineTestHost = "speed.cloudflare.com";
   int pingThreshold = 15;                  // ms above baseline
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting
   std::atomic<bool> dirty{false};

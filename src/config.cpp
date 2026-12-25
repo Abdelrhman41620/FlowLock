@@ -123,6 +123,7 @@ void Config::loadText(const std::string& text) {
       }
     }
     pingTarget = j.value("pingTarget", pingTarget);
+    lineTestHost = j.value("lineTestHost", lineTestHost);
     pingThreshold = j.value("pingThreshold", pingThreshold);
     bgLimitKB = j.value("bgLimitKB", bgLimitKB);
     strictCut = j.value("strictCut", strictCut);
@@ -201,6 +202,7 @@ std::string Config::saveText() {
       j["connRules"] = ca;
     }
     j["pingTarget"] = pingTarget;
+    j["lineTestHost"] = lineTestHost;
     j["pingThreshold"] = pingThreshold;
     j["bgLimitKB"] = bgLimitKB;
     j["strictCut"] = strictCut;

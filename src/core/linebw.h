@@ -18,6 +18,9 @@ struct Result {
 
 // Blocks for about 2 x seconds. Safe to call from a worker thread.
 // keepGoing: when it turns false the run stops early (the app is quitting).
-Result Measure(int seconds = 6, const std::atomic<bool>* keepGoing = nullptr);
+// host: the endpoint to measure against; empty means Cloudflare's own.
+// phase, when given: 1 while the download runs, 2 while the upload runs.
+Result Measure(int seconds = 6, const std::atomic<bool>* keepGoing = nullptr,
+               const std::string& host = std::string(), std::atomic<int>* phase = nullptr);
 
 }  // namespace linebw
