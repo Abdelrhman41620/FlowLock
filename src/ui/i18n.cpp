@@ -324,6 +324,7 @@ const Entry kEntries[] = {
     {"osd_tl", "Top left", "فوق يسار"}, {"osd_tr", "Top right", "فوق يمين"}, {"osd_bl", "Bottom left", "تحت يسار"}, {"osd_br", "Bottom right", "تحت يمين"},
     {"osd_th0", "Soft", "هادي"}, {"osd_th1", "Mono", "أحادي"}, {"osd_th2", "Neon", "نيون"}, {"osd_th3", "Warm", "دافي"},
     {"games_list", "Games to watch for", "الألعاب اللي يراقبها"},
+    {"list_empty", "Nothing here yet.", "لسه مفيش حاجة هنا."},
     {"gm_hotkey", "Ctrl + Alt + G enters and exits game mode", "Ctrl + Alt + G لدخول وخروج وضع الألعاب"},
     {"ping_toggle", "Smart Ping Guard", "حارس البينج الذكي"},
     {"ping_hint", "If ping rises or packets start dropping, the apps that are sending are slowed until it settles. When the problem is not your apps, nothing of yours is touched and the tab says so.",

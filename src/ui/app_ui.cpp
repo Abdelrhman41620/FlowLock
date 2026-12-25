@@ -718,8 +718,11 @@ static std::vector<CardFrame> g_cardStack;
 
 // A pane of glass: rounded, hairline border, and a 1px light line along its top
 // edge so the surface reads as lit from above instead of as a flat rectangle.
-void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale, bool scroll = false) {
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
+void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale, bool scroll = false,
+               ImVec4 tint = ImVec4(0, 0, 0, 0), float tintAmt = 0.f) {
+  // A card that carries a verdict tints its own surface instead of nesting a
+  // second pane inside it: two frames for one statement read as a bug.
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, tintAmt > 0.f ? Mix(t.card, tint, tintAmt) : t.card);
   // The mock's card is not a stroke of the theme colour: it is a 2.8% white
   // hairline, which reads as soft glass on any palette. The 1px white line
   // along the top edge is gone: that specular streak is what made every pane
@@ -817,7 +820,8 @@ void CardEnd() {
 
 // The segmented choice, defined further down with the other controls: the
 // Game screen uses it before its definition.
-bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const* labels, int n);
+bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const* labels, int n,
+            bool quiet = false);
 
 // The mono face the mock sets every number in. The free helpers below cannot
 // reach the class member, so the handle is mirrored at file scope when the
@@ -2659,6 +2663,102 @@ void UiRuntime::drawGame() {
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##gmgames", cardW, t, scale_);
+  // Both lists are the same object twice: an inset surface of its own, one
+  // quiet Remove at the far end of each row, and an add row whose field sits
+  // at the reading edge. In Arabic that is the right edge, where a reader
+  // looks for the thing they are meant to fill. The old row grew left to
+  // right in both languages and clustered all three controls at the wrong end.
+  auto quietRemove = [&](const char* suffix) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Mix(t.cardHi, t.text, 0.10f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Mix(t.cardHi, t.text, 0.16f));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    const bool hit = ImGui::SmallButton(Lbl("remove", lang, suffix).c_str());
+    ImGui::PopStyleColor(4);
+    return hit;
+  };
+  const float rowPitch = ImGui::GetFrameHeightWithSpacing();
+  // The surface is a whole number of rows tall plus its own padding: a height
+  // that ignores the padding clips the last row through the middle.
+  auto nameList = [&](const char* id, std::vector<std::string>& v, int rows, bool scrollBar) {
+    const float h = rowPitch * (float)rows + ImGui::GetStyle().WindowPadding.y * 2 + 8;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, Mix(t.cardHi, t.dim, 0.10f));
+    ImGui::PushStyleColor(ImGuiCol_Border, Mix(t.card, t.text, 0.07f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12 * scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * scale_, 8 * scale_));
+    ImGui::BeginChild(id, ImVec2(0, h),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
+                      scrollBar ? ImGuiWindowFlags_AlwaysVerticalScrollbar : ImGuiWindowFlags_None);
+    int rm = -1;
+    for (size_t i = 0; i < v.size(); i++) {
+      if (i) RowSep(scale_);
+      ImGui::PushID((int)i);
+      ImGui::AlignTextToFramePadding();
+      const float nameW = ImGui::GetContentRegionAvail().x - 96 * scale_;
+      // Arabic draws the row from the right, so Remove sits at the far end and
+      // the exe name against the reading edge.
+      if (gRtl) {
+        if (quietRemove("r")) rm = (int)i;
+        ImGui::SameLine();
+        TxtEnd(FitName(v[i], nameW).c_str());
+      } else {
+        Txt(FitName(v[i], nameW).c_str());
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
+        if (quietRemove("r")) rm = (int)i;
+      }
+      ImGui::PopID();
+    }
+    if (v.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtWrap(Tr("list_empty", lang));
+      ImGui::PopStyleColor();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+    return rm;
+  };
+  auto addRow = [&](const char* comboId, const char* fieldId, const char* addSuffix, char* buf,
+                    size_t bufLen, std::vector<std::string>& list) {
+    const float comboW = 230 * scale_, fieldW = 250 * scale_, g2 = 8 * scale_;
+    const std::string addLbl = Lbl("add", lang, addSuffix);
+    const float btnW = ImGui::CalcTextSize(addLbl.c_str()).x + ImGui::GetStyle().FramePadding.x * 2;
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    const float minX = ImGui::GetWindowContentRegionMin().x;
+    const float total = comboW + fieldW + btnW + 2 * g2;
+    float xCombo = ImGui::GetCursorPosX(), xField, xBtn;
+    if (gRtl && minX + total <= maxX) {
+      xField = maxX - fieldW;
+      xBtn = xField - g2 - btnW;
+      xCombo = xBtn - g2 - comboW;
+    } else {
+      xField = xCombo + comboW + g2;
+      xBtn = xField + fieldW + g2;
+    }
+    ImGui::SetCursorPosX(xCombo);
+    ImGui::SetNextItemWidth(comboW);
+    if (ImGui::BeginCombo(comboId, Tr("add_running", lang))) {
+      for (auto& r : rows_) {
+        if (std::find(list.begin(), list.end(), r.name) != list.end()) continue;
+        if (ImGui::Selectable(r.name.c_str())) {
+          list.push_back(r.name);
+          changed = true;
+        }
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SameLine(xField);
+    ImGui::SetNextItemWidth(fieldW);
+    ImGui::InputTextWithHint(fieldId, Tr("add_manual", lang), buf, bufLen);
+    ImGui::SameLine(xBtn);
+    if (ImGui::Button(addLbl.c_str()) && buf[0]) {
+      std::string n = Lower(buf);
+      if (std::find(list.begin(), list.end(), n) == list.end()) list.push_back(n);
+      buf[0] = 0;
+      changed = true;
+    }
+  };
+
   Txt(Tr("allow_list", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("allow_hint", lang));
@@ -2666,89 +2766,18 @@ void UiRuntime::drawGame() {
   // A list must never end in a row cut through the middle: the region is a
   // whole number of rows tall, and when there is more to scroll the bar is
   // always drawn, so a cut row cannot read as a broken list.
-  const float rowPitch = ImGui::GetFrameHeightWithSpacing();
-  const int fitRows = std::max(2, (int)((110 * scale_) / (rowPitch > 0 ? rowPitch : 1)));
-  const bool allowMore = (int)allow.size() > fitRows;
-  ImGui::BeginChild("##allow", ImVec2(0, rowPitch * fitRows + 6 * scale_), ImGuiChildFlags_Borders,
-                    allowMore ? ImGuiWindowFlags_AlwaysVerticalScrollbar : ImGuiWindowFlags_None);
-  int rmAllow = -1;
-  for (size_t i = 0; i < allow.size(); i++) {
-    ImGui::PushID((int)(1000 + i));
-    ImGui::AlignTextToFramePadding();
-    const float nameW = ImGui::GetContentRegionAvail().x - 96 * scale_;
-    if (gRtl) {
-      if (ImGui::SmallButton(Lbl("remove", lang, "rma").c_str())) rmAllow = (int)i;
-      ImGui::SameLine();
-      TxtEnd(FitName(allow[i], nameW).c_str());
-    } else {
-      Txt(FitName(allow[i], nameW).c_str());
-      ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
-      if (ImGui::SmallButton(Lbl("remove", lang, "rma").c_str())) rmAllow = (int)i;
-    }
-    ImGui::PopID();
-  }
-  ImGui::EndChild();
-  ImGui::SetNextItemWidth(240 * scale_);
-  if (ImGui::BeginCombo("##runallow", Tr("add_running", lang))) {
-    for (auto& r : rows_) {
-      if (std::find(allow.begin(), allow.end(), r.name) != allow.end()) continue;
-      if (ImGui::Selectable(r.name.c_str())) { allow.push_back(r.name); changed = true; }
-    }
-    ImGui::EndCombo();
-  }
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(240 * scale_);
-  ImGui::InputTextWithHint("##manallow", Tr("add_manual", lang), manualAllow_, sizeof manualAllow_);
-  ImGui::SameLine();
-  if (ImGui::Button(Lbl("add", lang, "addallow").c_str()) && manualAllow_[0]) {
-    std::string n = Lower(manualAllow_);
-    if (std::find(allow.begin(), allow.end(), n) == allow.end()) allow.push_back(n);
-    manualAllow_[0] = 0;
-    changed = true;
-  }
+  const int fitRows = std::min(3, std::max(2, (int)allow.size()));
+  const int rmAllow = nameList("##allow", allow, fitRows, (int)allow.size() > fitRows);
+  ImGui::Dummy(ImVec2(0, 6));
+  addRow("##runallow", "##manallow", "addallow", manualAllow_, sizeof manualAllow_, allow);
   if (rmAllow >= 0) { allow.erase(allow.begin() + rmAllow); changed = true; }
 
   ImGui::Dummy(ImVec2(0, 8));
   Txt(Tr("games_list", lang));
-  ImGui::BeginChild("##games", ImVec2(0, 150 * scale_), ImGuiChildFlags_Borders);
-  int removeIdx = -1;
-  for (size_t i = 0; i < games.size(); i++) {
-    ImGui::PushID((int)i);
-    ImGui::AlignTextToFramePadding();
-    const float nameW = ImGui::GetContentRegionAvail().x - 96 * scale_;
-    // Arabic draws the row from the right, so Remove sits at the far end and
-    // the exe name against the reading edge. The old SameLine(avail - 90) had
-    // no branch for it and put the button on top of the name.
-    if (gRtl) {
-      if (ImGui::SmallButton(Lbl("remove", lang, "rm").c_str())) removeIdx = (int)i;
-      ImGui::SameLine();
-      TxtEnd(FitName(games[i], nameW).c_str());
-    } else {
-      Txt(FitName(games[i], nameW).c_str());
-      ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
-      if (ImGui::SmallButton(Lbl("remove", lang, "rm").c_str())) removeIdx = (int)i;
-    }
-    ImGui::PopID();
-  }
-  ImGui::EndChild();
-  ImGui::SetNextItemWidth(240 * scale_);
-  if (ImGui::BeginCombo("##running", Tr("add_running", lang))) {
-    for (auto& r : rows_) {
-      if (std::find(games.begin(), games.end(), r.name) != games.end()) continue;
-      if (ImGui::Selectable(r.name.c_str())) { games.push_back(r.name); changed = true; }
-    }
-    ImGui::EndCombo();
-  }
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(240 * scale_);
-  ImGui::InputTextWithHint("##manual", Tr("add_manual", lang), manualGame_, sizeof manualGame_);
-  ImGui::SameLine();
-  if (ImGui::Button(Lbl("add", lang, "addbtn").c_str()) && manualGame_[0]) {
-    std::string n = Lower(manualGame_);
-    if (std::find(games.begin(), games.end(), n) == games.end()) games.push_back(n);
-    manualGame_[0] = 0;
-    changed = true;
-  }
+  const int gameRows = std::min(4, std::max(3, (int)games.size()));
+  int removeIdx = nameList("##games", games, gameRows, (int)games.size() > gameRows);
+  ImGui::Dummy(ImVec2(0, 6));
+  addRow("##running", "##manual", "addbtn", manualGame_, sizeof manualGame_, games);
   if (removeIdx >= 0) { games.erase(games.begin() + removeIdx); changed = true; }
   CardEnd();
 
@@ -2959,15 +2988,13 @@ void UiRuntime::drawDoctor() {
   const float pathH = ImGui::GetCursorScreenPos().y - docTop;
   ImGui::Dummy(ImVec2(0, gap));
   // ---- verdict card ----
-  CardBegin("##docverdict", ImVec2(availW, std::max(120 * scale_, availH - pathH - gap)), t, scale_);
   Verdict v = s.verdict;
   const char* vk = VerdictKey(v);
   ImVec4 vc = (v == Verdict::Healthy) ? t.good
               : (v == Verdict::LocalWifi || v == Verdict::LocalWired || v == Verdict::RouterOrIsp) ? t.danger
               : (v == Verdict::None || v == Verdict::TooShort) ? t.dim : warn;
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, Mix(t.card, vc, 0.16f));
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * scale_);
-  ImGui::BeginChild("##verdict", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+  CardBegin("##docverdict", ImVec2(availW, std::max(120 * scale_, availH - pathH - gap)), t, scale_, false, vc,
+            0.10f);
   std::string tk = std::string(vk) + "_t", dk = std::string(vk) + "_d";
   ImGui::PushStyleColor(ImGuiCol_Text, vc);
   SetSize(20.f / 15.f);
@@ -2986,9 +3013,6 @@ void UiRuntime::drawDoctor() {
   ImGui::Dummy(ImVec2(0, 2));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("doc_footer", lang));
-  ImGui::PopStyleColor();
-  ImGui::EndChild();
-  ImGui::PopStyleVar();
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 6));
   // ---- numbers ----
@@ -3185,32 +3209,43 @@ std::string LowerName(std::string s) {
   for (char& c : s) c = (char)std::tolower((unsigned char)c);
   return s;
 }
-bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const* labels, int n) {
+bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const* labels, int n,
+          bool quiet) {
   bool changed = false;
   ImGui::PushID(id);
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4 * scale, 4 * scale));
+  // Quiet: an unselected choice is a hairline, not a filled block. Twenty of
+  // these stacked down a list of rows have to read as one calm control, and
+  // the filled blocks read as twenty separate statements.
+  const ImVec4 hair = Mix(t.cardHi, t.text, 0.16f);
+  if (quiet) ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
   for (int k = 0; k < n; k++) {
     // Reading order, not left-to-right: in Arabic Critical is the rightmost of
     // the four, the way the row already runs.
     const int i = gRtl ? n - 1 - k : k;
     if (k) ImGui::SameLine();
     const bool sel = *v == i;
-    ImGui::PushStyleColor(ImGuiCol_Button, sel ? t.accent : Mix(t.cardHi, t.dim, 0.18f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, sel ? t.accent : Mix(t.cardHi, t.dim, 0.30f));
+    if (quiet) ImGui::PushStyleColor(ImGuiCol_Border, sel ? t.accent : hair);
+    ImGui::PushStyleColor(ImGuiCol_Button,
+                          sel ? t.accent : (quiet ? ImVec4(0, 0, 0, 0) : Mix(t.cardHi, t.dim, 0.18f)));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                          sel ? t.accent : (quiet ? Mix(t.cardHi, t.text, 0.10f) : Mix(t.cardHi, t.dim, 0.30f)));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.accent);
-    ImGui::PushStyleColor(ImGuiCol_Text, sel ? ImVec4(1, 1, 1, 1) : t.text);
+    ImGui::PushStyleColor(ImGuiCol_Text, sel ? ImVec4(1, 1, 1, 1) : (quiet ? t.dim : t.text));
     if (ImGui::Button(labels[i], ImVec2(0, ImGui::GetFrameHeight() * 0.86f))) {
       *v = i;
       changed = true;
     }
-    ImGui::PopStyleColor(4);
+    ImGui::PopStyleColor(quiet ? 5 : 4);
   }
+  if (quiet) ImGui::PopStyleVar();
   ImGui::PopStyleVar();
   ImGui::PopID();
   return changed;
 }
-bool Seg4(const char* id, int* v, const Theme& t, float scale, const char* const labels[4]) {
-  return SegN(id, v, t, scale, labels, 4);
+bool Seg4(const char* id, int* v, const Theme& t, float scale, const char* const labels[4],
+          bool quiet = false) {
+  return SegN(id, v, t, scale, labels, 4, quiet);
 }
 void QuotaBar(double used, double limit, const Theme& t, float w, float h) {
   ImVec2 p = ImGui::GetCursorScreenPos();
@@ -3337,7 +3372,7 @@ void UiRuntime::drawLimits() {
       const bool room = gRtl ? (minX + cw + 8 * scale_ <= pairLeft)
                              : (maxX - cw > ImGui::GetCursorPosX() + 8);
       if (room) ImGui::SameLine(gRtl ? minX : maxX - cw);
-      if (Seg4("lv", &lvl, t, scale_, labels)) {
+      if (Seg4("lv", &lvl, t, scale_, labels, true)) {
         std::lock_guard<std::mutex> lk(cfg.m);
         cfg.prioOn = true;
         if (lvl == 2) cfg.prio.erase(r.name);
