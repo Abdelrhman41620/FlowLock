@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
   }
 
   for (int f = 0; f < frames; f++) {
-    g_harnessTime = (double)f / 60.0;
+    g_harnessTime = 30.0 + (double)f / 60.0;
     ImGui::NewFrame();
     if (caption) {
       // A caption strip for the review set: the same shaped Arabic and the same

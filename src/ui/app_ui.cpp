@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <string>
 #include <cfloat>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2269,10 +2270,26 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     {
       const float iy = rp.y + rowH2 * 0.5f - iconS * 0.5f;
       void* appIcon = AppIconFor(r.name, dev_, (int)(iconS + 0.5f));
-      if (appIcon)
+      if (appIcon) {
         dl->AddImage((ImTextureID)appIcon, ImVec2(iconP.x, iy), ImVec2(iconP.x + iconS, iy + iconS));
-      else
-        DrawAppMark(dl, ImVec2(iconP.x, iy), iconS, t, scale_);
+      } else {
+        unsigned rgb = 0;
+        if (AppIconStandIn(r.name, &rgb)) {
+          // Review harness only: a coloured tile with the app's initial stands
+          // in until the Windows build supplies the icon itself.
+          dl->AddRectFilled(ImVec2(iconP.x, iy), ImVec2(iconP.x + iconS, iy + iconS),
+                            IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255),
+                            5 * scale_);
+          char initial[2] = {(char)std::toupper((unsigned char)r.name[0]), 0};
+          SetSize(13.f / 15.f);
+          const ImVec2 ts = ImGui::CalcTextSize(initial);
+          dl->AddText(ImVec2(iconP.x + (iconS - ts.x) * 0.5f, iy + (iconS - ts.y) * 0.5f),
+                      IM_COL32(255, 255, 255, 240), initial);
+          SetSize(1.0f);
+        } else {
+          DrawAppMark(dl, ImVec2(iconP.x, iy), iconS, t, scale_);
+        }
+      }
     }
     const char* tag = nullptr;
     ImVec4 tagCol = t.dim;
