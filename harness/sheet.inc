@@ -305,6 +305,7 @@ void DrawSheetPage(const Theme& t, float scale, int mode) {
   SetSize(20.f / 15.f);
   const std::string titleS = mode == 1 ? ShapeArabicUtf8("المكوّنات · الحاويات")
                               : mode == 2 ? ShapeArabicUtf8("المكوّنات · العناصر")
+                              : mode == 4 ? ShapeArabicUtf8("إثبات الخط")
                                           : ShapeArabicUtf8("الطبقة داخل اللعبة");
   const char* title = titleS.c_str();
   const float tw = ImGui::CalcTextSize(title).x;
@@ -312,6 +313,7 @@ void DrawSheetPage(const Theme& t, float scale, int mode) {
               ImGui::ColorConvertFloat4ToU32(t.text), title);
   SetSize(12.f / 15.f);
   const std::string subS = mode == 3 ? ShapeArabicUtf8("مقترح · لم يُنفَّذ بعد · يُرسم فوق اللعبة")
+                          : mode == 4 ? ShapeArabicUtf8("المقاسات الثلاثة · العربية تحت الإنجليزية")
                                      : ShapeArabicUtf8("زجاج هادئ · كل عنصر بحالته الفعلية");
   const char* sub = subS.c_str();
   const float sw = ImGui::CalcTextSize(sub).x;
@@ -328,6 +330,39 @@ void DrawSheetPage(const Theme& t, float scale, int mode) {
 
   if (mode == 3) {
     DrawOverlaySheet(t, scale, ImVec2(vp->Pos.x, vp->Pos.y), vp->Size);
+    ImGui::End();
+    return;
+  }
+  if (mode == 4) {
+    // Type proof: the three sizes the interface uses, each set in both
+    // scripts one above the other, so the Arabic and the Latin can be judged
+    // against each other instead of against a description.
+    struct Proof { const char* cap; const char* key; float s; };
+    const Proof pf[3] = {{"عنوان · 20", "game", 20.f / 15.f},
+                         {"نص · 15", "allow_hint", 1.0f},
+                         {"تعليق · 12", "games_list", 12.f / 15.f}};
+    const char* lat[3] = {"Game Mode",
+                          "Discord is allowed by default. Add anything else that has to stay online while you play.",
+                          "Games to watch for"};
+    float y = top;
+    for (int i = 0; i < 3; i++) {
+      SetSize(12.f / 15.f);
+      const std::string capS = ShapeArabicUtf8(pf[i].cap);
+      dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                  ImVec2(right - ImGui::CalcTextSize(capS.c_str()).x, y),
+                  ImGui::ColorConvertFloat4ToU32(t.dim), capS.c_str());
+      y += ImGui::GetTextLineHeight() + 8 * scale;
+      SetSize(pf[i].s);
+      const char* ar = Tr(pf[i].key, 1);
+      dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                  ImVec2(right - ImGui::CalcTextSize(ar).x, y),
+                  ImGui::ColorConvertFloat4ToU32(t.text), ar);
+      y += ImGui::GetTextLineHeight() + 6 * scale;
+      dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(left, y),
+                  ImGui::ColorConvertFloat4ToU32(t.text), lat[i]);
+      y += ImGui::GetTextLineHeight() + 26 * scale;
+      SetSize(1.0f);
+    }
     ImGui::End();
     return;
   }

@@ -678,8 +678,12 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
     SetSize((compact ? (12.f / 15.f) : 1.0f) * room / ts.x);
     ts = ImGui::CalcTextSize(label);
   }
-  const float labelX = rtl ? (p.x + w - pad - ts.x) : (p.x + pad);
-  const float iconX = rtl ? (p.x + w - pad - ts.x - iconGap - iconR) : (p.x + pad + ts.x + iconGap + iconR);
+  // The icon holds the reading edge and the word follows it, in both
+  // directions: a sidebar whose icon trails the label reads as a list of
+  // sentences, and in Arabic the trailing icon wandered with every label
+  // width instead of standing in one column.
+  const float iconX = rtl ? (p.x + w - pad - iconR) : (p.x + pad + iconR);
+  const float labelX = rtl ? (iconX - iconGap - ts.x) : (iconX + iconR + iconGap);
   const ImVec4 txtc = sel ? t.text : Mix(t.dim, t.text, 0.35f + 0.4f * a);
   const ImVec4 iconc = sel ? t.accent : Mix(t.dim, t.text, 0.15f + 0.35f * a);
   DrawIcon(dl, ImVec2(iconX, p.y + h * 0.5f), iconR, icon, ImGui::ColorConvertFloat4ToU32(iconc),
@@ -1010,9 +1014,14 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
     ImFont* f = file ? io.Fonts->AddFontFromFileTTF(file, px, nullptr, io.Fonts->GetGlyphRangesDefault()) : nullptr;
     if (!f) f = io.Fonts->AddFontDefault();
     if (arFace) {
+      // Arabic sits smaller than Latin at the same nominal size in every face
+      // we ship: measured on screen, its ink came out at two thirds of the
+      // Latin cap height. The merge is the only place that can be corrected,
+      // so the Arabic face is rasterised a step larger and the two scripts
+      // then hold the same optical size.
       ImFontConfig mc;
       mc.MergeMode = true;
-      io.Fonts->AddFontFromFileTTF(arFace, px, &mc, arRanges);
+      io.Fonts->AddFontFromFileTTF(arFace, px * 1.15f, &mc, arRanges);
     }
     return f;
   };
