@@ -407,24 +407,20 @@ bool ButtonStart(const char* label) {
 // switch immediately beside it. Drawn as a pair, not as a switch at one edge
 // and a label pushed to the other, which left a card-wide gap between them.
 bool ToggleRow(const char* id, bool* v, const char* label, const Theme& t, float scale) {
-  const float minX = ImGui::GetWindowContentRegionMin().x;
   const float maxX = ImGui::GetWindowContentRegionMax().x;
   const float lw = ImGui::CalcTextSize(label).x;
   const float tw = ImGui::GetFrameHeight() * 0.78f * 1.85f;
   const float gap = 12 * scale;
-  // The label and its switch are one unit, centred in the card: a pair at
-  // opposite edges reads as two things, and a pair pinned to one edge leaves a
-  // card of nothing beside it.
-  const float groupW = lw + gap + tw;
-  const float startX = minX + std::max(0.f, (maxX - minX - groupW) * 0.5f);
+  // The label holds the reading edge and its own switch sits immediately beside
+  // it: one control, at the edge the eye starts from.
   if (gRtl) {
+    const float labelX = maxX - lw;
     ImGui::AlignTextToFramePadding();
-    if (startX + groupW - lw > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(startX + groupW - lw);
+    if (labelX > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(labelX);
     ImGui::TextUnformatted(label);
-    ImGui::SameLine(startX);
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), labelX - gap - tw));
     return Toggle(id, v, t);
   }
-  if (startX > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(startX);
   const bool changed = Toggle(id, v, t);
   ImGui::SameLine(0, gap);
   ImGui::AlignTextToFramePadding();
@@ -3128,12 +3124,36 @@ void UiRuntime::drawSettings() {
   const Theme& t = GetTheme(theme);
   bool changed = false;
   // The three cards are taller than a short window, so the whole page scrolls.
-  const float cardW = ImGui::GetContentRegionAvail().x;
+  const float availW = ImGui::GetContentRegionAvail().x;
+  const float edgeX = ImGui::GetWindowContentRegionMax().x;
   const float gap = 8 * scale_;
+  // A card is as wide as what it holds, not as wide as the window: one dropdown
+  // and two buttons do not need a thousand pixels. Cards sit at the reading
+  // edge, where the text starts.
+  auto placeCard = [&](float want) {
+    const float w = std::min(availW, want * scale_);
+    if (gRtl) ImGui::SetCursorPosX(edgeX - w);
+    return w;
+  };
+  // The page is taller than the window, so it scrolls; what it must not do is
+  // cut a card in half at the edge. A card whose whole height will not fit
+  // starts below the fold instead, and the scroll brings it in whole.
+  static float cardH[3] = {0, 0, 0};
+  auto cardFits = [&](int i) {
+    if (cardH[i] <= 0.f) return true;
+    const float top = ImGui::GetCursorScreenPos().y;
+    const float bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - 6 * scale_;
+    return top + cardH[i] <= bottom;
+  };
+  int cardIndex = 0;
   // The page has more to say than the window has height, so the vertical
   // rhythm is tighter here: the type is bigger, the air between lines is not.
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 5 * scale_));
-  CardBeginAuto("##setlook", cardW, t, scale_);
+  const float lookW = placeCard(360);
+  const bool lookShown = cardFits(cardIndex);
+  const float lookTop = ImGui::GetCursorPosY();
+  if (!lookShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
+  CardBeginAuto("##setlook", lookW, t, scale_);
   Txt(Tr("theme", lang));
   ImGui::SetNextItemWidth(300 * scale_);
   // The two glass palettes are named in the interface's own language. The
@@ -3160,8 +3180,15 @@ void UiRuntime::drawSettings() {
   if (langHit == 0) { lang = 0; changed = true; }
   else if (langHit == 1) { lang = 1; changed = true; }
   CardEnd();
+  cardH[cardIndex] = ImGui::GetCursorPosY() - lookTop;
+  if (!lookShown) ImGui::PopClipRect();
+  cardIndex++;
   ImGui::Dummy(ImVec2(0, gap));
-  CardBeginAuto("##setstart", cardW, t, scale_);
+  const float setW = placeCard(620);
+  const bool setShown = cardFits(cardIndex);
+  const float setTop = ImGui::GetCursorPosY();
+  if (!setShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
+  CardBeginAuto("##setstart", setW, t, scale_);
   ImGui::AlignTextToFramePadding();
   if (ToggleRow("##as", &auto_, Tr("autostart", lang), t, scale_)) {
     changed = true;
@@ -3184,16 +3211,26 @@ void UiRuntime::drawSettings() {
   }
   TxtBody(Tr("vpn_http_mirrors_hint", lang));
   CardEnd();
+  cardH[cardIndex] = ImGui::GetCursorPosY() - setTop;
+  if (!setShown) ImGui::PopClipRect();
+  cardIndex++;
   ImGui::Dummy(ImVec2(0, gap));
-  CardBeginAuto("##setpanic", cardW, t, scale_);
+  const float panicW = placeCard(520);
+  const bool panicShown = cardFits(cardIndex);
+  const float panicTop = ImGui::GetCursorPosY();
+  if (!panicShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
+  CardBeginAuto("##setpanic", panicW, t, scale_);
   bool panic = st_->eng->panic();
   if (ToggleRow("##panic", &panic, Tr("panic_btn", lang), t, scale_)) st_->eng->setPanic(panic);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtEnd(Tr("hotkey", lang));
-  ImGui::Dummy(ImVec2(0, 6));
-  TxtWrap(Tr("tray_hint", lang));
   ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 6));
+  TxtBody(Tr("tray_hint", lang));
   CardEnd();
+  cardH[cardIndex] = ImGui::GetCursorPosY() - panicTop;
+  if (!panicShown) ImGui::PopClipRect();
+  cardIndex++;
   ImGui::PopStyleVar();
   if (changed) {
     lk.lock();
