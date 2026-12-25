@@ -83,8 +83,12 @@ std::vector<ProcRow> Backend::snapshot() {
   return rows;
 }
 
-double Backend::totalDownBps() const { return 14.9 * 1048576; }
-double Backend::totalUpBps() const { return 508.0 * 1024; }
+double Backend::totalDownBps() const {
+  return (13.2 + 1.9 * std::sin(g_harnessTime * 0.55) + 0.5 * std::sin(g_harnessTime * 2.3)) * 1048576;
+}
+double Backend::totalUpBps() const {
+  return (470.0 + 90.0 * std::sin(g_harnessTime * 0.7 + 1.1) + 22.0 * std::sin(g_harnessTime * 3.1)) * 1024;
+}
 double Backend::lineDownBps() const { return 30.0 * 1048576; }
 double Backend::lineUpBps() const { return 5.0 * 1048576; }
 bool Backend::prioClamping() const { return false; }

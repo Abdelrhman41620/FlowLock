@@ -710,7 +710,7 @@ static std::vector<CardFrame> g_cardStack;
 
 // A pane of glass: rounded, hairline border, and a 1px light line along its top
 // edge so the surface reads as lit from above instead of as a flat rectangle.
-void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
+void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale, bool scroll = false) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, t.card);
   // The mock's card is not a stroke of the theme colour: it is a 2.8% white
   // hairline, which reads as soft glass on any palette. The 1px white line
@@ -723,7 +723,7 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale) {
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * scale, 20 * scale));
   ImGui::BeginChild(id, size, ImGuiChildFlags_AlwaysUseWindowPadding,
-                    gRtl ? ImGuiWindowFlags_NoScrollbar : 0);
+                    (scroll || !gRtl) ? 0 : ImGuiWindowFlags_NoScrollbar);
   ImVec2 p = ImGui::GetWindowPos();
   const float w = ImGui::GetWindowWidth();
   g_cardStack.push_back({p, ImVec2(p.x + w, p.y + ImGui::GetWindowHeight()), edge, rad, scale});
@@ -1954,9 +1954,91 @@ void DrawTrace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float v, double t, ImU32 co
   }
 }
 
+// The two totals at the top of the Apps screen: one moving area per direction,
+// the reading in the corner and the minute's low, average and peak under it.
+struct TotalRing {
+  float v[120] = {0};
+  int n = 0, head = 0;
+  double at = -1;
+  void push(float x) {
+    v[head] = x;
+    head = (head + 1) % 120;
+    if (n < 120) n++;
+  }
+};
+TotalRing g_totalDown, g_totalUp;
+
+void TotalCard(const char* id, float w, float h, bool down, const Theme& t, float scale, int lang,
+               double bps, double nowT) {
+  TotalRing& ring = down ? g_totalDown : g_totalUp;
+  if (nowT - ring.at > 0.25) {
+    ring.push((float)bps);
+    ring.at = nowT;
+  }
+  CardBegin(id, ImVec2(w, h), t, scale);
+  const ImVec4 accent = down ? t.accent : t.accent2;
+  CardTitle(Tr(down ? "total_down" : "total_up", lang), nullptr, t, scale);
+  ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, accent, 0.2f));
+  SetSize(1.75f);
+  Txt(Rate(bps).c_str());
+  SetSize(1.0f);
+  ImGui::PopStyleColor();
+  {
+    float mn = 1e9f, mx = 0.f;
+    double sum = 0;
+    int n = 0;
+    for (int i = 0; i < ring.n; i++) {
+      const float v = ring.v[(ring.head - 1 - i + 240) % 120];
+      mn = std::min(mn, v);
+      mx = std::max(mx, v);
+      sum += v;
+      n++;
+    }
+    if (!n) mn = 0.f;
+    char b[160];
+    std::snprintf(b, sizeof b, "%s %s   %s %s   %s %s", Tr("min", lang), Rate(mn).c_str(), Tr("avg", lang),
+                  Rate(n ? sum / n : 0).c_str(), Tr("max", lang), Rate(mx).c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    SetSize(11.f / 15.f);
+    Txt(b);
+    SetSize(1.0f);
+    ImGui::PopStyleColor();
+  }
+  {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float pw = ImGui::GetContentRegionAvail().x;
+    const float ph = std::max(60 * scale, ImGui::GetContentRegionAvail().y - 4 * scale);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float peak = 1024.0f;
+    for (int i = 0; i < ring.n; i++) peak = std::max(peak, ring.v[i]);
+    peak *= 1.12f;
+    const int N = 120;
+    std::vector<ImVec2> pts;
+    pts.reserve(N);
+    for (int i = 0; i < N; i++) {
+      const int idx = (ring.head - N + i + 240) % 120;
+      const float v = (i < N - ring.n) ? 0.f : ring.v[idx];
+      const float x = p.x + pw * (float)i / (N - 1);
+      const float y = p.y + ph - (v / peak) * (ph - 6 * scale);
+      pts.push_back(ImVec2(x, y));
+    }
+    ImVec4 fill = accent;
+    fill.w = IsLight(t) ? 0.14f : 0.10f;
+    for (int i = 0; i + 1 < (int)pts.size(); i++) {
+      dl->AddQuadFilled(ImVec2(pts[i].x, pts[i].y), ImVec2(pts[i + 1].x, pts[i + 1].y),
+                        ImVec2(pts[i + 1].x, p.y + ph), ImVec2(pts[i].x, p.y + ph),
+                        ImGui::ColorConvertFloat4ToU32(fill));
+    }
+    for (int i = 0; i + 1 < (int)pts.size(); i++)
+      dl->AddLine(pts[i], pts[i + 1], ImGui::ColorConvertFloat4ToU32(accent), 1.8f * scale);
+    ImGui::Dummy(ImVec2(pw, ph));
+  }
+  CardEnd();
+}
+
 void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, float h, float rowH) {
   Config& cfg = *st_->cfg;
-  CardBegin("##appscard", ImVec2(w, h), t, scale_);
+  CardBegin("##appscard", ImVec2(w, h), t, scale_, true);
   if (st_->lightMode && st_->engineOk) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     TxtWrap(Tr("light_note", lang));
@@ -2021,9 +2103,11 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       visible++;
     }
   }
-  // Rows share what the card has: never fewer than 44px, never more than 68.
-  const float rowH2 = std::clamp(room2 / std::max(1, visible), 44 * scale_, 68 * scale_);
+  // One row height, and the card scrolls when the list is longer than it: a
+  // row that is silently dropped is worse than one that is a scroll away.
+  const float rowH2 = std::clamp(room2 / std::max(1, visible), 46 * scale_, 64 * scale_);
   const int fit = std::max(1, (int)std::floor(room2 / rowH2));
+  (void)fit;
   double mx = 100 * 1024;
   for (auto& r : rows_) mx = std::max(mx, std::max(r.downBps, r.upBps));
   const bool stale = st_->eng->remote() && !st_->eng->connected();
@@ -2031,7 +2115,6 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   const double nowT = ImGui::GetTime();
   int drawn = 0;
   for (auto& r : rows_) {
-    if (drawn >= fit) break;
     Rule rule;
     bool hasRule = false;
     {
@@ -2100,24 +2183,33 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     else if (r.allowed && st_->eng->engaged()) { tag = Tr("st_allowed", lang); tagCol = t.good; }
     else if (essential) { tag = Tr("st_system", lang); tagCol = t.dim; }
     {
+      // The name and its one tag share the line, the tag at the far end of the
+      // name column, so nothing is ever drawn across the row's separator.
+      float tagW = 0.f;
+      SetSize(11.f / 15.f);
+      if (tag) tagW = ImGui::CalcTextSize(tag).x + 14 * scale_;
+      SetSize(1.0f);
+      const float room3 = nameW - (tag ? tagW + 8 * scale_ : 0.f);
       std::string shown = r.name;
-      if (ImGui::CalcTextSize(shown.c_str()).x > nameW) {
-        while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > nameW) shown.pop_back();
+      if (ImGui::CalcTextSize(shown.c_str()).x > room3) {
+        while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > room3) shown.pop_back();
         shown += "...";
       }
-      dl->AddText(ImVec2(nameP.x, rp.y + 12 * scale_),
+      const float nameY = rp.y + rowH2 * 0.5f - ImGui::GetTextLineHeight() * 0.5f;
+      dl->AddText(ImVec2(nameP.x, nameY),
                   ImGui::ColorConvertFloat4ToU32(r.isGame ? t.accent : Mix(t.text, t.dim, 0.12f)),
                   shown.c_str());
       if (tag) {
         SetSize(11.f / 15.f);
         const ImVec2 ts = ImGui::CalcTextSize(tag);
-        const ImVec2 tp(nameP.x, rp.y + 32 * scale_);
+        const float chipH = ts.y + 6 * scale_;
+        const float chipX = nameP.x + nameW - tagW;
+        const ImVec2 tp(chipX, rp.y + rowH2 * 0.5f - chipH * 0.5f);
         ImVec4 chip = tagCol;
-        chip.w = 0.12f;
-        dl->AddRectFilled(tp, ImVec2(tp.x + ts.x + 14 * scale_, tp.y + ts.y + 4 * scale_),
-                          ImGui::ColorConvertFloat4ToU32(chip), (ts.y + 4 * scale_) * 0.5f);
-        dl->AddText(ImVec2(tp.x + 7 * scale_, tp.y + 2 * scale_), ImGui::ColorConvertFloat4ToU32(tagCol),
-                    tag);
+        chip.w = 0.14f;
+        dl->AddRectFilled(tp, ImVec2(tp.x + tagW, tp.y + chipH), ImGui::ColorConvertFloat4ToU32(chip),
+                          chipH * 0.5f);
+        dl->AddText(ImVec2(tp.x + 7 * scale_, tp.y + 3 * scale_), ImGui::ColorConvertFloat4ToU32(tagCol), tag);
         SetSize(1.0f);
       }
     }
@@ -2126,7 +2218,8 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     // width of the row.
     const ImVec2 t0(traceP.x + 6 * scale_, traceP.y + 10 * scale_);
     const ImVec2 t1(traceP.x + traceW - 6 * scale_, traceP.y + rowH2 - 10 * scale_);
-    ImVec4 line = r.blocked ? Mix(t.dim, t.bg, 0.25f) : (r.isGame ? t.accent : Mix(t.accent, t.text, 0.25f));
+    ImVec4 line = r.blocked ? Mix(t.dim, t.bg, 0.25f)
+                  : ((r.isGame || IsLight(t)) ? t.accent : Mix(t.accent, t.text, 0.25f));
     if (r.throttled) line = t.accent2;
     if (r.allowed && st_->eng->engaged()) line = t.good;
     DrawTrace(dl, t0, t1, (float)std::min(1.0, std::max(r.downBps, r.upBps) / mx), nowT,
@@ -2273,16 +2366,33 @@ void UiRuntime::drawApps() {
   // 150px of dead air under the last one read as a layout bug.
   float rowH = rowBase;
   if (shown > 0 && cardH > tableNat) rowH = std::min(56 * scale_, rowBase + (cardH - tableNat) / (float)shown);
+  // The design puts the two totals in a band across the top, with the traces
+  // under them at full width. The reading card that used to share the row with
+  // the table has a tab of its own, so it is not repeated here.
+  (void)pingW;
+  (void)tableW;
+  (void)cardH;
+  (void)rowH;
+  const float bandH = std::min(180 * scale_, availH * 0.32f);
+  const float halfW = (availW - gap) * 0.5f;
+  const double nowT = ImGui::GetTime();
+  const double dTot = st_->eng->totalDownBps(), uTot = st_->eng->totalUpBps();
   if (lang == 1) {
-    drawPingHero(t, lang, pingW, cardH, threshold);
+    TotalCard("##totd", halfW, bandH, true, t, scale_, lang, dTot, nowT);
     ImGui::SameLine(0, gap);
-    drawAppsTable(t, lang, showAll, tableW, cardH, rowH);
+    TotalCard("##totu", halfW, bandH, false, t, scale_, lang, uTot, nowT);
   } else {
-    drawAppsTable(t, lang, showAll, tableW, cardH, rowH);
+    TotalCard("##totu", halfW, bandH, false, t, scale_, lang, uTot, nowT);
     ImGui::SameLine(0, gap);
-    drawPingHero(t, lang, pingW, cardH, threshold);
+    TotalCard("##totd", halfW, bandH, true, t, scale_, lang, dTot, nowT);
   }
+  ImGui::Dummy(ImVec2(0, gap));
+  // Whatever the band left is the card's height, measured after the band is on
+  // screen so no spacing rule can push it past the window edge.
+  const float tracesH = std::max(160 * scale_, ImGui::GetContentRegionAvail().y - 22 * scale_);
+  drawAppsTable(t, lang, showAll, availW, tracesH, rowH);
 }
+
 
 // A long exe name must never run under the Remove button, in either direction:
 // Arabic draws the row from the right and a name that does not fit used to be
