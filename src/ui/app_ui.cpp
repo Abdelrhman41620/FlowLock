@@ -625,6 +625,21 @@ void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) 
   }
 }
 
+// The mark an app row carries before its name. A rounded tile in the row's own
+// surface with a small window glyph: it reads as "this is an application" and
+// carries no lettering, so it never competes with the name beside it.
+void DrawAppMark(ImDrawList* dl, ImVec2 p, float s, const Theme& t, float scale) {
+  const Tok k = Tokens(t);
+  ImVec4 fill = k.chip;
+  fill.w *= 1.45f;
+  dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s), ImGui::ColorConvertFloat4ToU32(fill), 5 * scale);
+  dl->AddRect(p, ImVec2(p.x + s, p.y + s), ImGui::ColorConvertFloat4ToU32(k.line2), 5 * scale, 0, 1.0f);
+  const ImU32 ink = ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.62f));
+  const float bx = p.x + s * 0.26f, by = p.y + s * 0.30f, bw = s * 0.48f, bh = s * 0.40f;
+  dl->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), ink, 1.5f * scale, 0, 1.3f * scale);
+  dl->AddLine(ImVec2(bx, by + bh * 0.34f), ImVec2(bx + bw, by + bh * 0.34f), ink, 1.2f * scale);
+}
+
 // One row of the nav rail. Drawn by hand instead of with ImGui::Button so the
 // label can hug the reading edge (right in Arabic), which is what makes the rail
 // read as mirrored rather than translated.
@@ -2222,22 +2237,38 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
                 ImGui::ColorConvertFloat4ToU32(k.line), 1.0f);
 
     const float pad = 10 * scale_;
-    const float nameW = std::min(190 * scale_, rowW * 0.26f);
+    const float nameW = std::min(206 * scale_, rowW * 0.28f);
     const float ctlW = 148 * scale_;
     const float numW = 128 * scale_;
     // The trace takes what is left after the name, the numbers and the
     // controls, so the row can never overrun the card on a narrow window.
-    const float traceW = std::max(70 * scale_, rowW - (nameW + numW + ctlW + 58 * scale_));
+    // Each app carries its own icon at the reading edge, one size for every
+    // row so the column of icons is even and the name starts at the same x on
+    // every line.
+    const float iconS = 18 * scale_, iconGap = 8 * scale_;
+    const float traceW =
+        std::max(70 * scale_, rowW - (nameW + numW + ctlW + 58 * scale_ + iconS + iconGap));
     // RTL: the name at the reading edge, then the trace, then the numbers, then
     // the controls at the far end. LTR is the mirror of the same chain.
     auto place = [&](float offset, float width) {
       return ImVec2(rtl ? (rp.x + rowW - offset - width) : (rp.x + offset), rp.y);
     };
-    const ImVec2 nameP = place(pad, nameW);
-    const ImVec2 traceP = place(pad + nameW + 14 * scale_, traceW);
-    const ImVec2 numP = place(pad + nameW + 14 * scale_ + traceW + 14 * scale_, numW);
-    const ImVec2 ctlP = place(pad + nameW + 14 * scale_ + traceW + 14 * scale_ + numW + 10 * scale_, ctlW);
+    const float iconOff = pad;
+    const float nameOff = pad + iconS + iconGap;
+    const ImVec2 iconP = place(iconOff, iconS);
+    const ImVec2 nameP = place(nameOff, nameW);
+    const ImVec2 traceP = place(nameOff + nameW + 14 * scale_, traceW);
+    const ImVec2 numP = place(nameOff + nameW + 14 * scale_ + traceW + 14 * scale_, numW);
+    const ImVec2 ctlP =
+        place(nameOff + nameW + 14 * scale_ + traceW + 14 * scale_ + numW + 10 * scale_, ctlW);
 
+    // The app's own icon. On Windows it comes from the exe; until that texture
+    // exists (or when extraction fails for a system or packaged app) the row
+    // draws the same neutral mark, so no row is ever a letter badge.
+    {
+      const float iy = rp.y + rowH2 * 0.5f - iconS * 0.5f;
+      DrawAppMark(dl, ImVec2(iconP.x, iy), iconS, t, scale_);
+    }
     const char* tag = nullptr;
     ImVec4 tagCol = t.dim;
     if (r.blocked) { tag = Tr("st_blocked", lang); tagCol = t.danger; }
