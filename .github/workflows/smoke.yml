@@ -64,10 +64,14 @@ jobs:
           # follows that path instead of asserting a service the installer never
           # creates - and if the app does not bring it up, that is the defect this
           # test exists to find.
+          # The installer's autostart task is optional and unchecked by default,
+          # and a default install registers no service either: the app installs it
+          # when it first runs. So the truthful first-run path is what a person
+          # does - open the app - and the task is reported, not required.
           $task = Get-ScheduledTask -TaskName "FlowLock" -ErrorAction SilentlyContinue
-          Write-Host "SMOKE logon-task=$([bool]$task)"
-          if (-not $task) { throw "the installer registered no logon task" }
+          Write-Host "SMOKE logon-task=$([bool]$task) (unchecked by default: a default install registers none)"
           $app = Join-Path $env:ProgramFiles "FlowLock\FlowLock.exe"
+          if (-not (Test-Path $app)) { throw "the app is not in Program Files\FlowLock" }
           $p = Start-Process -FilePath $app -ArgumentList "--tray" -PassThru
           $deadline = (Get-Date).AddSeconds(90)
           $s = $null
