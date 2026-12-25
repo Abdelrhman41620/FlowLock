@@ -23,9 +23,9 @@ namespace {
 // the release machine: an update that is not signed with it is refused, so a
 // compromised web host or GitHub account cannot push code to an install.
 const char* kPubX =
-    "3caf4d0794721bbfcf86e049ceab43741ff1d9a0dfc0c139c318ea702b9b0248";
+    "1d6916d3cdd0a7e51f08812ba8a1b4ea2d7150ea9cf071f0b4dc6d10eae982af";
 const char* kPubY =
-    "c1dc642c1b7a8fb075f9b90257a2eb8aa6bfe31611e17fa5afbe5ac33bb01ca8";
+    "38a9f00263d2a1b96501700f66eb0079c7c0e4b32ac42662b22f0fff5cc94779";
 
 const wchar_t* kDefaultBase = L"https://vyron-gg.web.app/flowlock/";
 
