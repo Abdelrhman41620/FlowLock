@@ -343,7 +343,9 @@ void DrawReadingScrollbar(float scale) {
   // ScrollMaxY is only settled after EndChild. Arming the invisible button on
   // the content height alone left a 10px strip down the reading edge that ate
   // clicks before the page could scroll at all.
-  if (over <= 1.0f || maxY <= 1.0f) return;
+  // A page that misses the viewport by a few pixels is not a page that
+  // scrolls: the bar for it reads as a stray mark on the background.
+  if (over <= 24 * scale || maxY <= 1.0f) return;
   const ImVec2 wp = ImGui::GetWindowPos();
   const float barW = 8 * scale;
   const float inset = 2 * scale;
@@ -396,6 +398,29 @@ bool ButtonStart(const char* label) {
     if (maxX - w > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - w);
   }
   return ImGui::Button(label);
+}
+
+// A setting row reads as one control: the label at the reading edge and its
+// switch immediately beside it. Drawn as a pair, not as a switch at one edge
+// and a label pushed to the other, which left a card-wide gap between them.
+bool ToggleRow(const char* id, bool* v, const char* label, const Theme& t, float scale) {
+  const float maxX = ImGui::GetWindowContentRegionMax().x;
+  const float lw = ImGui::CalcTextSize(label).x;
+  const float tw = ImGui::GetFrameHeight() * 0.78f * 1.85f;
+  const float gap = 12 * scale;
+  if (gRtl) {
+    const float x = maxX - lw;
+    ImGui::AlignTextToFramePadding();
+    if (x > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(x);
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), x - gap - tw));
+    return Toggle(id, v, t);
+  }
+  const bool changed = Toggle(id, v, t);
+  ImGui::SameLine(0, gap);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(label);
+  return changed;
 }
 
 // Wraps a paragraph by hand so every line can be placed against the right
@@ -630,17 +655,6 @@ void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) 
 // The mark an app row carries before its name. A rounded tile in the row's own
 // surface with a small window glyph: it reads as "this is an application" and
 // carries no lettering, so it never competes with the name beside it.
-void DrawAppMark(ImDrawList* dl, ImVec2 p, float s, const Theme& t, float scale) {
-  const Tok k = Tokens(t);
-  ImVec4 fill = k.chip;
-  fill.w *= 1.45f;
-  dl->AddRectFilled(p, ImVec2(p.x + s, p.y + s), ImGui::ColorConvertFloat4ToU32(fill), 5 * scale);
-  dl->AddRect(p, ImVec2(p.x + s, p.y + s), ImGui::ColorConvertFloat4ToU32(k.line2), 5 * scale, 0, 1.0f);
-  const ImU32 ink = ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.62f));
-  const float bx = p.x + s * 0.26f, by = p.y + s * 0.30f, bw = s * 0.48f, bh = s * 0.40f;
-  dl->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), ink, 1.5f * scale, 0, 1.3f * scale);
-  dl->AddLine(ImVec2(bx, by + bh * 0.34f), ImVec2(bx + bw, by + bh * 0.34f), ink, 1.2f * scale);
-}
 
 // One row of the nav rail. Drawn by hand instead of with ImGui::Button so the
 // label can hug the reading edge (right in Arabic), which is what makes the rail
@@ -2270,14 +2284,11 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     {
       const float iy = rp.y + rowH2 * 0.5f - iconS * 0.5f;
       void* appIcon = AppIconFor(r.name, dev_, (int)(iconS + 0.5f));
-      if (appIcon) {
+      // The app's own icon, bare on the row: no plate, no ring, no tinted
+      // container behind it, and its own alpha respected. An exe that gives no
+      // icon leaves the slot empty rather than filling it with a stand-in.
+      if (appIcon)
         dl->AddImage((ImTextureID)appIcon, ImVec2(iconP.x, iy), ImVec2(iconP.x + iconS, iy + iconS));
-      } else {
-        // No icon, no row decoration: the shipped build draws the neutral mark
-        // only when the exe genuinely has no icon to give, and review renders
-        // are not sent until the Windows build can supply the real ones.
-        DrawAppMark(dl, ImVec2(iconP.x, iy), iconS, t, scale_);
-      }
     }
     const char* tag = nullptr;
     ImVec4 tagCol = t.dim;
@@ -3153,41 +3164,29 @@ void UiRuntime::drawSettings() {
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##setstart", cardW, t, scale_);
   ImGui::AlignTextToFramePadding();
-  if (Toggle("##as", &auto_, t)) { changed = true; SetAutostart(auto_); }
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("autostart", lang));
-  if (Toggle("##osd", &osd, t)) changed = true;
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("osd", lang));
-  if (Toggle("##light", &lightOn, t)) {
+  if (ToggleRow("##as", &auto_, Tr("autostart", lang), t, scale_)) {
+    changed = true;
+    SetAutostart(auto_);
+  }
+  if (ToggleRow("##osd", &osd, Tr("osd", lang), t, scale_)) changed = true;
+  if (ToggleRow("##light", &lightOn, Tr("light", lang), t, scale_)) {
     changed = true;
     if (lightOn) noDrv = false;
   }
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("light", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("light_hint", lang));
   ImGui::PopStyleColor();
-  if (Toggle("##nodrv", &noDrv, t)) {
+  if (ToggleRow("##nodrv", &noDrv, Tr("nodrv", lang), t, scale_)) {
     changed = true;
     if (noDrv) lightOn = false;
   }
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("nodrv", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("nodrv_hint", lang));
   ImGui::PopStyleColor();
-  if (Toggle("##vpnhttps", &allowHttp, t)) {
+  if (ToggleRow("##vpnhttps", &allowHttp, Tr("vpn_http_mirrors", lang), t, scale_)) {
     changed = true;
     relays::SetHttpsOnly(!allowHttp);
   }
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("vpn_http_mirrors", lang));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("vpn_http_mirrors_hint", lang));
   ImGui::PopStyleColor();
@@ -3196,10 +3195,7 @@ void UiRuntime::drawSettings() {
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##setpanic", cardW, t, scale_);
   bool panic = st_->eng->panic();
-  if (Toggle("##panic", &panic, t)) st_->eng->setPanic(panic);
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("panic_btn", lang));
+  if (ToggleRow("##panic", &panic, Tr("panic_btn", lang), t, scale_)) st_->eng->setPanic(panic);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtEnd(Tr("hotkey", lang));
   ImGui::Dummy(ImVec2(0, 6));
@@ -3972,8 +3968,8 @@ void UiRuntime::drawHistory() {
                             ImGui::ColorConvertFloat4ToU32(Mix(t.accent, t.card, 0.25f)), 3 * scale_);
       }
       ImGui::Dummy(ImVec2(availW, h));
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      SetSize(12.f / 15.f);
+      ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.55f));
+      SetSize(13.f / 15.f);
       Txt(histDays_.size() > 1
                                  ? (stats::DayText(histDays_.front().day) + "  ..  " + stats::DayText(histDays_.back().day)).c_str()
                                  : stats::DayText(histDays_.back().day).c_str());
@@ -3994,8 +3990,8 @@ void UiRuntime::drawHistory() {
       if (first) ImGui::SetCursorPosX(x); else ImGui::SameLine(x);
       ImGui::TextUnformatted(txt);
     };
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    SetSize(12.f / 15.f);
+    ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.55f));
+    SetSize(13.f / 15.f);
     cellAt(Tr("h_date", lang), colDay, true);
     cellAt(Tr("h_down", lang), colDown, false);
     cellAt(Tr("h_up", lang), colUp, false);
