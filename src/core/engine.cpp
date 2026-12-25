@@ -2161,7 +2161,20 @@ void Engine::pingLoop() {
       threshold = cfg_.pingThreshold;
       enabled = cfg_.pingGuard;
     }
-    if (want != target || addr == 0) {
+    // What the guard measures: the server the game is actually on while a game
+    // is engaged, the configured target otherwise. Reacting to a resolver's
+    // round trip instead of the match server's is why the guard could not fix
+    // his ping. matchping already finds the server from the game's busiest
+    // flow, so the guard consumes that endpoint instead of inventing one.
+    const uint32_t srv = gamePid_.load() ? matchping::Endpoint() : 0;
+    if (srv) {
+      const IPAddr a = htonl(srv);
+      if (a != addr) {
+        addr = a;
+        target = "match server";
+        guard_.reset();  // a different line: the old baseline and window mean nothing
+      }
+    } else if (want != target || addr == 0) {
       target = want;
       addr = 0;
       in_addr ia;
@@ -2175,7 +2188,9 @@ void Engine::pingLoop() {
           freeaddrinfo(res);
         }
       }
+      guard_.reset();  // relearn the normal level for the new target
     }
+    pingOnServer_ = srv != 0 && addr != 0;
     double ms = -1;
     if (icmp != INVALID_HANDLE_VALUE && addr != 0) {
       char payload[32] = "FlowLockPingPayload0123456789";

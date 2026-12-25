@@ -136,6 +136,7 @@ json StatusJson(Engine& eng, Config& cfg) {
   j["pingJitterMs"] = eng.pingJitterMs();
   j["pingGuardState"] = eng.pingState();
   j["pingGuardActive"] = eng.pingGuardActive();
+  j["pingTargetServer"] = eng.pingOnServer();  // true while the guard measures the game's server
   j["pingHistory"] = eng.pingHistory();
   j["detectedGame"] = eng.detectedGame();
   j["detectedForeground"] = eng.detectedForeground();

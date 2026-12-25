@@ -106,6 +106,7 @@ class Engine {
   // What the guard sees and what it decided: 0 watching, 1 slowing background
   // apps, 2 the line (nothing of ours is sending, so slowing cannot help).
   int pingState() const { return pingState_; }
+  bool pingOnServer() const { return pingOnServer_.load(); }  // measuring the match server, not the set target
   double pingLossPct() const { return pingLoss_; }
   double pingJitterMs() const { return pingJitter_; }
   // Test hook (--ping-force): pin the guard's decision so a measurement can
@@ -275,6 +276,7 @@ class Engine {
   std::atomic<bool> pingActive_{false};
   std::atomic<double> pingMs_{0}, pingBase_{0};
   std::atomic<double> pingLoss_{0}, pingJitter_{0};
+  std::atomic<bool> pingOnServer_{false};
   std::atomic<int> pingState_{0};
   std::atomic<bool> forceGuard_{false};
   PingGuard guard_;

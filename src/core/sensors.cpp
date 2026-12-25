@@ -314,6 +314,17 @@ ULONG g_startRc = 0;
 ULONG g_enableRc[3] = {0, 0, 0};
 std::atomic<long long> g_events{0};    // every event the enabled providers sent
 std::atomic<long long> g_presents{0};  // events matched as "a frame reached the screen"
+// PresentMon's shape for the same job: a session buffer measured in tens of
+// kilobytes, and a keyword mask per provider so the kernel stops sending what
+// we would only throw away. The masks here are learned, not guessed: a present
+// is identified by the event's own metadata (task and opcode), not by a
+// build-specific id, so the keywords that carried one are collected from the
+// events that passed that test, and a provider is narrowed to them. If a
+// narrowed provider then sends no present for a while it is widened back, so a
+// wrong mask can cost frames for half a minute, never for the session.
+std::atomic<uint64_t> g_presentKw[3];   // keywords a present has been seen under
+std::atomic<uint64_t> g_appliedKw[3];   // the mask the provider is enabled with now
+std::atomic<unsigned long long> g_lastPresent[3];
 
 int ProviderIndex(const GUID& g) {
   for (int i = 0; i < 3; i++)
@@ -452,17 +463,58 @@ void WINAPI OnEvent(PEVENT_RECORD ev) {
   if (g_invOn.load(std::memory_order_relaxed)) RecordInv(prov, ev, present);
   if (!present) return;
   g_presents.fetch_add(1, std::memory_order_relaxed);
+  g_presentKw[prov].fetch_or(ev->EventHeader.EventDescriptor.Keyword, std::memory_order_relaxed);
+  g_lastPresent[prov].store(GetTickCount64(), std::memory_order_relaxed);
   const uint32_t pid = ev->EventHeader.ProcessId;
   std::lock_guard<std::mutex> lk(g_pcMu);
   g_pc[prov][pid] += 1;
 }
 
-ULONG WINAPI OnBuffer(PEVENT_TRACE_LOGFILE) { return g_stop.load() ? 0 : 1; }
+// Enable one provider at one keyword mask. Level stays at information: a
+// present is an information event, and lowering the level would drop it.
+ULONG EnableProvider(int i, uint64_t keywords) {
+  ENABLE_TRACE_PARAMETERS etp{};
+  etp.Version = ENABLE_TRACE_PARAMETERS_VERSION_2;
+  return EnableTraceEx2(g_session, kProviders[i], EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_INFORMATION,
+                        keywords, 0, 0, &etp);
+}
+
+// Runs about once a second on the consumer thread: apply a learned mask, or
+// widen one that has gone quiet. Never both in the same pass.
+void TuneKeywords() {
+  static unsigned long long lastRun = 0;
+  const unsigned long long now = GetTickCount64();
+  if (lastRun && now - lastRun < 5000) return;
+  lastRun = now;
+  for (int i = 0; i < 3; i++) {
+    if (g_enableRc[i] != ERROR_SUCCESS) continue;
+    const uint64_t want = g_presentKw[i].load(std::memory_order_relaxed);
+    const uint64_t have = g_appliedKw[i].load(std::memory_order_relaxed);
+    if (want && want != have) {
+      if (EnableProvider(i, want) == ERROR_SUCCESS) {
+        g_appliedKw[i].store(want, std::memory_order_relaxed);
+        g_lastPresent[i].store(now, std::memory_order_relaxed);
+      }
+    } else if (have && now - g_lastPresent[i].load(std::memory_order_relaxed) > 30000) {
+      if (EnableProvider(i, 0) == ERROR_SUCCESS) g_appliedKw[i].store(0, std::memory_order_relaxed);
+    }
+  }
+}
+
+ULONG WINAPI OnBuffer(PEVENT_TRACE_LOGFILE) {
+  if (g_stop.load()) return 0;
+  TuneKeywords();
+  return 1;
+}
 
 void ConsumerLoop() {
   EVENT_TRACE_LOGFILE lf{};
   lf.LoggerName = const_cast<LPWSTR>(L"FlowLockFrames");
-  lf.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+  // Raw timestamps: the consumer keeps the event time the provider stamped
+  // instead of the time the record reached us, so a frame is placed where it
+  // happened even when a buffer is delivered late. Same as PresentMon.
+  lf.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD |
+                        PROCESS_TRACE_MODE_RAW_TIMESTAMP;
   lf.EventRecordCallback = OnEvent;
   TRACEHANDLE h = OpenTrace(&lf);
   if (h == INVALID_PROCESSTRACE_HANDLE) return;
@@ -565,6 +617,12 @@ bool StartFrameTiming() {
   g_props->Wnode.ClientContext = 1;  // QPC
   g_props->LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
   g_props->LoggerNameOffset = sizeof(EVENT_TRACE_PROPERTIES);
+  // PresentMon's buffer shape: enough room to absorb a burst without the
+  // consumer falling behind, and a ceiling so a stalled consumer cannot grow
+  // the session's memory without end.
+  g_props->BufferSize = 64 * 1024;
+  g_props->MinimumBuffers = 32;
+  g_props->MaximumBuffers = 1024;
   // A session name of our own, so a failure never disturbs PresentMon or the
   // system's own sessions.
   ULONG rc = StartTraceW(&g_session, L"FlowLockFrames", g_props);
@@ -591,10 +649,11 @@ bool StartFrameTiming() {
   }
   bool anyOn = false;
   for (int i = 0; i < 3; i++) {
-    ENABLE_TRACE_PARAMETERS etp{};
-    etp.Version = ENABLE_TRACE_PARAMETERS_VERSION_2;
-    g_enableRc[i] = EnableTraceEx2(g_session, kProviders[i], EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-                                   TRACE_LEVEL_INFORMATION, 0, 0, 0, &etp);
+    // Open wide at start, so the first presents are certainly seen; TuneKeywords
+    // narrows to the keywords that actually carried one, from that evidence.
+    g_enableRc[i] = EnableProvider(i, 0);
+    g_appliedKw[i].store(0, std::memory_order_relaxed);
+    g_lastPresent[i].store(GetTickCount64(), std::memory_order_relaxed);
     if (g_enableRc[i] == ERROR_SUCCESS) anyOn = true;
   }
   if (!anyOn) {
