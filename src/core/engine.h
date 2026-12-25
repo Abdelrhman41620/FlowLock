@@ -322,7 +322,7 @@ class Engine {
   std::atomic<bool> measuring_{false};
   std::thread measureThread_;
   std::thread hookThread_;
-  DWORD hookTid_ = 0;
+  unsigned long hookTid_ = 0;  // the hook thread's id, so stop can post it WM_QUIT
   // The process list detection reads, refreshed when the window in front changes
   // or every five seconds, instead of a full snapshot on every control cycle.
   std::unordered_set<uint32_t> detAlive_;
