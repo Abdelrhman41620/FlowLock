@@ -109,6 +109,9 @@ bool Toggle(const char* id, bool* v, const Theme& t) {
 // helpers keeps every call site readable: Txt for a line, TxtWrap for a
 // paragraph, TxtCell for text inside a table cell.
 bool gRtl = false;
+// The theme the current page is drawn in, for the helpers that style body text
+// without being handed one.
+const Theme* gBodyTheme = nullptr;
 
 // The four faces the design is set in, loaded at their own sizes: a 12px
 // caption produced by shrinking a 15px atlas is what read harsh and blurry.
@@ -404,18 +407,24 @@ bool ButtonStart(const char* label) {
 // switch immediately beside it. Drawn as a pair, not as a switch at one edge
 // and a label pushed to the other, which left a card-wide gap between them.
 bool ToggleRow(const char* id, bool* v, const char* label, const Theme& t, float scale) {
+  const float minX = ImGui::GetWindowContentRegionMin().x;
   const float maxX = ImGui::GetWindowContentRegionMax().x;
   const float lw = ImGui::CalcTextSize(label).x;
   const float tw = ImGui::GetFrameHeight() * 0.78f * 1.85f;
   const float gap = 12 * scale;
+  // The label and its switch are one unit, centred in the card: a pair at
+  // opposite edges reads as two things, and a pair pinned to one edge leaves a
+  // card of nothing beside it.
+  const float groupW = lw + gap + tw;
+  const float startX = minX + std::max(0.f, (maxX - minX - groupW) * 0.5f);
   if (gRtl) {
-    const float x = maxX - lw;
     ImGui::AlignTextToFramePadding();
-    if (x > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(x);
+    if (startX + groupW - lw > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(startX + groupW - lw);
     ImGui::TextUnformatted(label);
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), x - gap - tw));
+    ImGui::SameLine(startX);
     return Toggle(id, v, t);
   }
+  if (startX > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(startX);
   const bool changed = Toggle(id, v, t);
   ImGui::SameLine(0, gap);
   ImGui::AlignTextToFramePadding();
@@ -498,6 +507,18 @@ void TxtWrap(const char* s) {
     if (firstOnLine && maxX - w > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - w);
     ImGui::TextUnformatted(vis.c_str());
   }
+}
+
+// Body text: the explanatory paragraphs, notes and hints. A step up in size and
+// lifted off the dim tone, because a paragraph set small and grey in Arabic is
+// the thing that reads as unfinished.
+void TxtBody(const char* s) {
+  SetSize(13.5f / 15.f);
+  const ImVec4 body = gBodyTheme ? Mix(gBodyTheme->text, gBodyTheme->dim, 0.62f) : ImVec4(0.8f, 0.8f, 0.8f, 1);
+  ImGui::PushStyleColor(ImGuiCol_Text, body);
+  TxtWrap(s);
+  ImGui::PopStyleColor();
+  SetSize(1.0f);
 }
 
 // Inside a table cell the container is the cell, not the window.
@@ -767,7 +788,7 @@ void CardBegin(const char* id, ImVec2 size, const Theme& t, float scale, bool sc
   const float rad = 16 * scale;
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, rad);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * scale, 20 * scale));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * scale, 16 * scale));
   ImGui::BeginChild(id, size, ImGuiChildFlags_AlwaysUseWindowPadding,
                     (scroll || !gRtl) ? 0 : ImGuiWindowFlags_NoScrollbar);
   ImVec2 p = ImGui::GetWindowPos();
@@ -800,13 +821,13 @@ void CardTitle(const char* title, const char* meta, const Theme& t, float scale)
   const bool hasMeta = meta && *meta;
   float metaW = 0.f, metaH = 0.f;
   if (hasMeta) {
-    SetSize(12.f / 15.f);
+    SetSize(12.5f / 15.f);
     metaW = ImGui::CalcTextSize(meta).x;
     metaH = ImGui::GetTextLineHeight();
     SetSize(1.0f);
   }
-  HeaderRow(title, 13.f / 15.f, metaW, metaH, 12 * scale, Mix(t.text, t.dim, 0.25f), [&]() {
-    SetSize(12.f / 15.f);
+  HeaderRow(title, 14.f / 15.f, metaW, metaH, 12 * scale, Mix(t.text, t.dim, 0.25f), [&]() {
+    SetSize(12.5f / 15.f);
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextUnformatted(meta);
     ImGui::PopStyleColor();
@@ -1298,6 +1319,7 @@ void UiRuntime::draw() {
     lang = st_->cfg->lang;
     theme = st_->cfg->theme;
   }
+  gBodyTheme = &GetTheme(theme);
   const Theme& t = GetTheme(theme);
   gRtl = (lang == 1);
   ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -1445,9 +1467,7 @@ void UiRuntime::draw() {
     ImGui::PopStyleColor();
     SetSize(1.0f);
     ImGui::Dummy(ImVec2(0, 8 * scale_));
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr("fr_body", lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr("fr_body", lang));
     ImGui::Dummy(ImVec2(0, 10 * scale_));
     const char* bullets[3] = {Tr("fr_b1", lang), Tr("fr_b2", lang), Tr("fr_b3", lang)};
     for (int i = 0; i < 3; i++) {
@@ -2134,13 +2154,9 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
   Config& cfg = *st_->cfg;
   CardBegin("##appscard", ImVec2(w, h), t, scale_, true);
   if (st_->lightMode && st_->engineOk) {
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr("light_note", lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr("light_note", lang));
   } else if (st_->driverOff) {
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr("drv_off_note", lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr("drv_off_note", lang));
     CardEnd();
     return;
   }
@@ -2301,7 +2317,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       // The name and its one tag share the line, the tag at the far end of the
       // name column, so nothing is ever drawn across the row's separator.
       float tagW = 0.f;
-      SetSize(11.f / 15.f);
+      SetSize(12.f / 15.f);
       if (tag) tagW = ImGui::CalcTextSize(tag).x + 14 * scale_;
       SetSize(1.0f);
       const float room3 = nameW - (tag ? tagW + 8 * scale_ : 0.f);
@@ -2581,9 +2597,7 @@ void UiRuntime::drawGame() {
     else
       Pill(Tr("no_game", lang), t.cardHi, t.dim);
   }
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("game_hint", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("game_hint", lang));
 
   ImGui::Dummy(ImVec2(0, 6));
   if (gRtl && det.empty()) {
@@ -2681,17 +2695,13 @@ void UiRuntime::drawGame() {
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   TxtEnd(Tr("autogm_btn", lang));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("autogm_hint", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("autogm_hint", lang));
   ImGui::Dummy(ImVec2(0, 6));
   if (Toggle("##osdin", &osdIn, t)) changed = true;
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   TxtEnd(Tr("osd_btn", lang));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("osd_hint", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("osd_hint", lang));
   {
     const char* lay[3] = {"osd_row", "osd_stack", "osd_grid"};
     const char* cor[4] = {"osd_tl", "osd_tr", "osd_bl", "osd_br"};
@@ -2774,9 +2784,7 @@ void UiRuntime::drawGame() {
       ImGui::PopID();
     }
     if (v.empty()) {
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      TxtWrap(Tr("list_empty", lang));
-      ImGui::PopStyleColor();
+      TxtBody(Tr("list_empty", lang));
     }
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
@@ -2825,9 +2833,7 @@ void UiRuntime::drawGame() {
   };
 
   Txt(Tr("allow_list", lang));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("allow_hint", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("allow_hint", lang));
   // A list must never end in a row cut through the middle: the region is a
   // whole number of rows tall, and when there is more to scroll the bar is
   // always drawn, so a cut row cannot read as a broken list.
@@ -2908,9 +2914,7 @@ void UiRuntime::drawPing() {
     ImGui::SameLine(0, 16 * scale_);
     if (Toggle("##pg", &on, t)) changed = true;
   }
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("ping_hint", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("ping_hint", lang));
   ImGui::Dummy(ImVec2(0, 4 * scale_));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   Txt(Tr("ping_target", lang));
@@ -2924,9 +2928,7 @@ void UiRuntime::drawPing() {
   ImGui::SetNextItemWidth(320 * scale_);
   ItemRight(320 * scale_);
   if (ImGui::SliderInt("##th", &th, 5, 100, "+%d ms")) changed = true;
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("ping_chart_hint", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("ping_chart_hint", lang));
   CardEnd();
   if (changed) {
     std::lock_guard<std::mutex> lk(cfg.m);
@@ -2959,9 +2961,7 @@ void UiRuntime::drawDoctor() {
   const float docTop = ImGui::GetCursorScreenPos().y;
   CardBeginAuto("##docpath", availW, t, scale_);
 
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("doc_intro", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("doc_intro", lang));
   if (s.demo) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.93f, 0.70f, 0.25f, 1.f));
     Txt("DEMO DATA (screenshot test, not a real measurement)");
@@ -3071,14 +3071,10 @@ void UiRuntime::drawDoctor() {
     ImGui::Dummy(ImVec2(0, 4));
     const char* ctx = st_->driverOff || st_->lightMode || !st_->engineOk ? "doc_ctx_off"
                       : (pg || st_->eng->blockedApps() + st_->eng->throttledApps() > 0) ? "doc_ctx_on" : "doc_ctx_idle";
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr(ctx, lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr(ctx, lang));
   }
   ImGui::Dummy(ImVec2(0, 2));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("doc_footer", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("doc_footer", lang));
   ImGui::Dummy(ImVec2(0, 6));
   // ---- numbers ----
   if (hasData) {
@@ -3133,7 +3129,10 @@ void UiRuntime::drawSettings() {
   bool changed = false;
   // The three cards are taller than a short window, so the whole page scrolls.
   const float cardW = ImGui::GetContentRegionAvail().x;
-  const float gap = 12 * scale_;
+  const float gap = 8 * scale_;
+  // The page has more to say than the window has height, so the vertical
+  // rhythm is tighter here: the type is bigger, the air between lines is not.
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 5 * scale_));
   CardBeginAuto("##setlook", cardW, t, scale_);
   Txt(Tr("theme", lang));
   ImGui::SetNextItemWidth(300 * scale_);
@@ -3173,24 +3172,17 @@ void UiRuntime::drawSettings() {
     changed = true;
     if (lightOn) noDrv = false;
   }
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("light_hint", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("light_hint", lang));
   if (ToggleRow("##nodrv", &noDrv, Tr("nodrv", lang), t, scale_)) {
     changed = true;
     if (noDrv) lightOn = false;
   }
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("nodrv_hint", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("nodrv_hint", lang));
   if (ToggleRow("##vpnhttps", &allowHttp, Tr("vpn_http_mirrors", lang), t, scale_)) {
     changed = true;
     relays::SetHttpsOnly(!allowHttp);
   }
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("vpn_http_mirrors_hint", lang));
-  ImGui::PopStyleColor();
-  ImGui::Dummy(ImVec2(0, 10));
+  TxtBody(Tr("vpn_http_mirrors_hint", lang));
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##setpanic", cardW, t, scale_);
@@ -3202,6 +3194,7 @@ void UiRuntime::drawSettings() {
   TxtWrap(Tr("tray_hint", lang));
   ImGui::PopStyleColor();
   CardEnd();
+  ImGui::PopStyleVar();
   if (changed) {
     lk.lock();
     cfg.theme = theme;
@@ -3229,9 +3222,7 @@ void UiRuntime::drawFeatures() {
   const float cardW = ImGui::GetContentRegionAvail().x;
   CardBeginAuto("##feat", cardW, t, scale_);
   CardTitle(Tr("feat_head", lang), nullptr, t, scale_);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("feat_sub", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("feat_sub", lang));
   for (int i = 1; i <= 9; i++) {
     char tk[16], dk[16];
     std::snprintf(tk, sizeof tk, "feat_%d_t", i);
@@ -3435,9 +3426,7 @@ void UiRuntime::drawLimits() {
       EmptyState(Tr("em_prio_t", lang), Tr("lim_prio_empty", lang), t, scale_);
     }
     RowSep(scale_);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr("lim_prio_note", lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr("lim_prio_note", lang));
     CardEnd();
   } else if (limitsPill_ == 1) {
     CardBeginAuto("##quota", cardW, t, scale_);
@@ -3606,9 +3595,7 @@ void UiRuntime::drawLimits() {
     if (rules.empty()) {
       EmptyState(Tr("em_f_t", lang), Tr("f_empty", lang), t, scale_);
     } else {
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      TxtWrap(Tr("f_order_note", lang));
-      ImGui::PopStyleColor();
+      TxtBody(Tr("f_order_note", lang));
     }
     int moveFrom = -1, moveTo = -1;
     for (size_t i = 0; i < rules.size(); i++) {
@@ -3827,9 +3814,7 @@ void UiRuntime::drawLimits() {
       }
     }
     RowSep(scale_);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr("f_domain_note", lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr("f_domain_note", lang));
     CardEnd();
   }
 }
@@ -4050,9 +4035,7 @@ void UiRuntime::drawHistory() {
   RowSep(scale_);
   int shown = 0;
   if (connRows_.empty()) {
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr("h_conn_empty", lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr("h_conn_empty", lang));
   }
   for (size_t i = 0; i < connRows_.size(); i++) {
     const stats::Entry& e = connRows_[i];
@@ -4196,9 +4179,7 @@ void UiRuntime::drawAbout() {
   ImGui::SameLine();
   if (ImGui::SmallButton("copy###copyrepo")) ImGui::SetClipboardText("https://github.com/Abdelrhman41620/FlowLock");
   ImGui::Dummy(ImVec2(0, 8 * scale_));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("support_hint", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("support_hint", lang));
   if (ImGui::Button(Lbl("support_whatsapp", lang, "wa").c_str()))
     ShellExecuteW(hwnd_, L"open", L"https://wa.me/201013881428", nullptr, nullptr, SW_SHOWNORMAL);
   ImGui::SameLine();
@@ -4226,9 +4207,7 @@ void UiRuntime::drawAbout() {
       Pill(fill(Tr("upd_ready", lang), u.version).c_str(), Mix(t.card, t.accent, 0.35f), t.text);
       ImGui::Dummy(ImVec2(0, 6));
       Txt(fill(Tr("upd_size_fmt", lang), mb).c_str());
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      TxtWrap(Tr(u.appOnly ? "upd_app_note" : "upd_installer_note", lang));
-      ImGui::PopStyleColor();
+      TxtBody(Tr(u.appOnly ? "upd_app_note" : "upd_installer_note", lang));
       ImGui::Dummy(ImVec2(0, 6));
       if (ButtonStart(Lbl("upd_install", lang, "updinst").c_str())) updater::StartInstall();
     } else if (u.phase == updater::Phase::Downloading) {
@@ -4334,9 +4313,7 @@ void UiRuntime::drawVpn() {
       }
     }
     ImGui::Dummy(ImVec2(0, 2));
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr(modeOvpn ? "vpn_mode_ovpn_note" : "vpn_mode_l2tp_note", lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr(modeOvpn ? "vpn_mode_ovpn_note" : "vpn_mode_l2tp_note", lang));
     CardEnd();
     ImGui::Dummy(ImVec2(0, 10));
   }
@@ -4418,9 +4395,7 @@ void UiRuntime::drawVpn() {
   if (ImGui::BeginPopup("##vpnlocpop")) {
     ImDrawList* pl = ImGui::GetWindowDrawList();
     if (rs.countries.empty()) {
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      TxtWrap(Tr("vpn_nolist", lang));
-      ImGui::PopStyleColor();
+      TxtBody(Tr("vpn_nolist", lang));
     }
     // In Arabic the list is ordered by the Arabic name, so it reads as a list
     // an Arabic speaker expects rather than one sorted by the English labels.
@@ -4457,9 +4432,7 @@ void UiRuntime::drawVpn() {
       ImGui::PopID();
     }
     if (rs.stale) {
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      TxtWrap(Tr("vpn_stale", lang));
-      ImGui::PopStyleColor();
+      TxtBody(Tr("vpn_stale", lang));
     }
     ImGui::EndPopup();
   }
@@ -4492,9 +4465,7 @@ void UiRuntime::drawVpn() {
     ImGui::PopStyleVar(2);
   } else if (fetchHost.rfind("http://", 0) == 0) {
     ImGui::Dummy(ImVec2(0, 6));
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr("vpn_mirror", lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr("vpn_mirror", lang));
   }
 
   ImGui::Dummy(ImVec2(0, 10));
@@ -4558,9 +4529,7 @@ void UiRuntime::drawVpn() {
     if (stg != vpn::Stage::Verifying && vpn::StageTransport() == std::string("sstp"))
       line += "  SSTP";
     ImGui::Dummy(ImVec2(0, 6));
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(line.c_str());
-    ImGui::PopStyleColor();
+    TxtBody(line.c_str());
   }
 
   // Connected names the server, not only the country: the relays are other
@@ -4706,9 +4675,7 @@ void UiRuntime::drawVoiceFix() {
   CardTitle(Tr("vf_head", lang), nullptr, t, scale_);
   TxtWrap(Tr("vf_desc", lang));
   ImGui::Dummy(ImVec2(0, 6 * scale_));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("vf_honest", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("vf_honest", lang));
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##vfstate", cardW, t, scale_);
@@ -4749,9 +4716,7 @@ void UiRuntime::drawVoiceFix() {
                       SW_SHOWNORMAL);
     }
     ImGui::Dummy(ImVec2(0, 4));
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr("vf_get_hint", lang));
-    ImGui::PopStyleColor();
+    TxtBody(Tr("vf_get_hint", lang));
   } else if (dl == VfDl::Fetching || dl == VfDl::Downloading || dl == VfDl::Verifying) {
     const char* key = dl == VfDl::Fetching ? "vf_fetching" : dl == VfDl::Downloading ? "vf_downloading" : "vf_verifying";
     Txt(Tr(key, lang));
@@ -4808,9 +4773,7 @@ void UiRuntime::drawVoiceFix() {
       e = g_vfErr;
     }
     if (!e.empty()) {
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      TxtWrap(e.c_str());
-      ImGui::PopStyleColor();
+      TxtBody(e.c_str());
     }
     ImGui::Dummy(ImVec2(0, 4));
     {
