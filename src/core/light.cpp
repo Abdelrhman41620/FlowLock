@@ -252,14 +252,38 @@ bool LightRules::dropQos(const std::string& path, std::string& err) {
 }
 
 int LightRules::setThrottled(const std::map<std::string, long long>& bits, std::string& err) {
+  // One PowerShell launch for the whole set. Launching once per policy meant a
+  // click that changed five apps spawned five shells, each of which could sit
+  // there until its timeout, and the last failure hid every earlier one. Each
+  // policy is removed before it is created, so re-running the same set after a
+  // failure is harmless.
+  std::wstring script;
+  int changes = 0;
   for (const auto& kv : bits) {
     auto it = throttled_.find(kv.first);
-    if (it == throttled_.end() || it->second != kv.second) applyQos(kv.first, kv.second, err);
+    if (it != throttled_.end() && it->second == kv.second) continue;
+    const std::wstring name = PsQuote(QosName(kv.first));
+    script += L"Remove-NetQosPolicy -Name " + name +
+              L" -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue | Out-Null; ";
+    script += L"New-NetQosPolicy -Name " + name + L" -AppPathNameMatchCondition " + PsQuote(Widen(kv.first)) +
+              L" -ThrottleRateActionBitsPerSecond " + std::to_wstring(kv.second) +
+              L" -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null; ";
+    changes++;
   }
-  std::vector<std::string> gone;
-  for (const auto& kv : throttled_)
-    if (!bits.count(kv.first)) gone.push_back(kv.first);
-  for (const auto& p : gone) dropQos(p, err);
+  for (const auto& kv : throttled_) {
+    if (bits.count(kv.first)) continue;
+    script += L"Remove-NetQosPolicy -Name " + PsQuote(QosName(kv.first)) +
+              L" -PolicyStore ActiveStore -Confirm:$false -ErrorAction SilentlyContinue | Out-Null; ";
+    changes++;
+  }
+  if (changes == 0) return (int)throttled_.size();
+  if (RunPs(script) != 0) {
+    // The map is left as it was, so the next tick retries the whole set instead
+    // of believing a limit that Windows never took.
+    err = "Windows QoS refused the upload limits";
+    return (int)throttled_.size();
+  }
+  throttled_ = bits;
   return (int)throttled_.size();
 }
 
