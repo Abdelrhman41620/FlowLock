@@ -2103,8 +2103,8 @@ void TotalCard(const char* id, float w, float h, bool down, const Theme& t, floa
     char b[160];
     std::snprintf(b, sizeof b, "%s %s   %s %s   %s %s", Tr("min", lang), Rate(mn).c_str(), Tr("avg", lang),
                   Rate(n ? sum / n : 0).c_str(), Tr("max", lang), Rate(mx).c_str());
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    SetSize(11.f / 15.f);
+    ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.55f));
+    SetSize(12.5f / 15.f);
     Txt(b);
     SetSize(1.0f);
     ImGui::PopStyleColor();
@@ -2331,7 +2331,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
                   ImGui::ColorConvertFloat4ToU32(r.isGame ? t.accent : Mix(t.text, t.dim, 0.12f)),
                   shown.c_str());
       if (tag) {
-        SetSize(11.f / 15.f);
+        SetSize(12.f / 15.f);
         const ImVec2 ts = ImGui::CalcTextSize(tag);
         const float chipH = ts.y + 6 * scale_;
         const float chipX = rtl ? nameP.x : (nameP.x + nameW - tagW);
@@ -3082,10 +3082,12 @@ void UiRuntime::drawDoctor() {
       const DoctorTarget* rows[3] = {&in.gw, &in.net[0], &in.net[1]};
       const char* rk[3] = {"doc_r_router", "doc_r_cf", "doc_r_g"};
       ImGui::TableNextRow();
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.55f));
+      SetSize(13.f / 15.f);
       ImGui::TableSetColumnIndex(1); TxtCell(Tr("doc_col_loss", lang));
       ImGui::TableSetColumnIndex(2); TxtCell(Tr("doc_col_ping", lang));
       ImGui::TableSetColumnIndex(3); TxtCell(Tr("doc_col_jit", lang));
+      SetSize(1.0f);
       ImGui::PopStyleColor();
       for (int i = 0; i < 3; i++) {
         if (i == 0 && !in.haveGateway) continue;
@@ -4179,7 +4181,7 @@ void UiRuntime::drawAbout() {
   Txt("FlowLock");
   ImGui::PopStyleColor();
   SetSize(1.0f);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.55f));
   Txt(Tr("about_by", lang));
   Txt(Tr("about_tag", lang));
   char ver[64];
@@ -4192,12 +4194,10 @@ void UiRuntime::drawAbout() {
   CardBeginAuto("##abouttext", cardW, t, scale_);
   TxtWrap(Tr("about_desc", lang));
   ImGui::Dummy(ImVec2(0, 6 * scale_));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("about_engine", lang));
-  TxtWrap(Tr("about_license", lang));
-  TxtWrap(Tr("about_keys", lang));
-  TxtWrap(Tr("about_thanks", lang));
-  ImGui::PopStyleColor();
+  TxtBody(Tr("about_engine", lang));
+  TxtBody(Tr("about_license", lang));
+  TxtBody(Tr("about_keys", lang));
+  TxtBody(Tr("about_thanks", lang));
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##aboutlinks", cardW, t, scale_);
