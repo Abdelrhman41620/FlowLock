@@ -1431,6 +1431,19 @@ jobs:
           '{"rules":{"pwsh.exe":{"downKB":200,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 6
+          # With a rule in force the intercept is open, so this is where the queue
+          # time the driver actually applied can be read: WinDivert refuses
+          # anything under its floor without saying so, which is how the shaping
+          # queue sat at the 2000 ms default while the code believed 40.
+          $qOut = Join-Path $env:TEMP "queue-probe.txt"
+          $qp = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--service-probe" -PassThru -Wait -RedirectStandardOutput $qOut
+          $qRaw = Get-Content $qOut -Raw -ErrorAction SilentlyContinue
+          $q = (($qRaw -replace '^probe:\s*','') | ConvertFrom-Json -ErrorAction SilentlyContinue)
+          if ($q -and $q.interceptOn) {
+            Write-Host "TEST queue-time applied=$($q.memQueueTimeMs) intercept=$($q.interceptOn) (driver floor is 100)"
+          } else {
+            Write-Host "TEST queue-time unread: intercept was not up in this probe"
+          }
           $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\b.bin -TimeoutSec 45 } catch { Write-Host "TEST limited download error: $_" }
           $lim = ((Get-Date) - $t0).TotalSeconds
           Write-Host "TEST limited seconds=$lim size=$((Get-Item $env:TEMP\b.bin -ErrorAction SilentlyContinue).Length) expected about 15s at 200KB/s"
