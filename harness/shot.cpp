@@ -19,6 +19,7 @@
 #include "core/doctor.h"
 #include "core/stats.h"
 #include "imgui.h"
+#include "ui/arabic.h"
 #include "ui/theme.h"
 #include "windows.h"
 
@@ -29,6 +30,7 @@
 void HarnessSetFonts(ImFont* caption, ImFont* title, ImFont* mono, ImFont* hero);
 void HarnessSetup(UiRuntime& ui, AppState* st, float scale, int tab, int theme);
 void HarnessDraw(UiRuntime& ui);
+void HarnessSheetMode(int mode);
 
 extern double g_harnessTime;
 
@@ -57,9 +59,10 @@ ImFont* AddFace(const char* latin, const char* arabic, float px, bool mergeArabi
 int main(int argc, char** argv) {
   int tab = 0, theme = 0, lang = 1, scale = 2, frames = 90, w = 1040, h = 680;
   const char* out = "/tmp/shot.png";
+  const char* caption = nullptr;
   const char* latin = "assets/fonts/Inter-Regular.ttf";
   const char* arabic = "assets/fonts/NotoSansArabic-Regular.ttf";
-  int limitsPill = 0, vpnDemo = 0, bannerDemo = 0, doctorDemo = 0, vfPreview = 0;
+  int sheet = 0, limitsPill = 0, vpnDemo = 0, bannerDemo = 0, doctorDemo = 0, vfPreview = 0;
   bool firstRun = false, showAll = true, emptyRows = false;
   for (int i = 1; i < argc; i++) {
     auto val = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
@@ -81,6 +84,8 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--first-run")) firstRun = true;
     else if (!std::strcmp(argv[i], "--hide-system")) showAll = false;
     else if (!std::strcmp(argv[i], "--empty")) emptyRows = true;
+    else if (!std::strcmp(argv[i], "--sheet")) sheet = std::atoi(val());
+    else if (!std::strcmp(argv[i], "--caption")) caption = val();
   }
 
   Config cfg;
@@ -146,6 +151,7 @@ int main(int argc, char** argv) {
   ApplyTheme(theme, s);
 
   HarnessSetFonts(cap, title, mono, hero);
+  HarnessSheetMode(sheet);
   UiRuntime ui;
   HarnessSetup(ui, &st, s, tab, theme);
 
@@ -165,7 +171,20 @@ int main(int argc, char** argv) {
   for (int f = 0; f < frames; f++) {
     g_harnessTime = (double)f / 60.0;
     ImGui::NewFrame();
-    HarnessDraw(ui);
+    if (caption) {
+      // A caption strip for the review set: the same shaped Arabic and the same
+      // faces the interface uses, so the lettering matches the screens.
+      ImDrawList* dl = ImGui::GetForegroundDrawList();
+      dl->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(10, 15, 22, 255));
+      const std::string shaped = ShapeArabicUtf8(caption);
+      const float fs2 = 34.0f * s;
+      const ImVec2 ts = base->CalcTextSizeA(fs2, FLT_MAX, 0, shaped.c_str());
+      dl->AddText(base, fs2,
+                  ImVec2(io.DisplaySize.x - 32 * s - ts.x, (io.DisplaySize.y - ts.y) * 0.5f),
+                  IM_COL32(127, 227, 192, 255), shaped.c_str());
+    } else {
+      HarnessDraw(ui);
+    }
     ImGui::Render();
     if (f == frames - 1) RasterizeDrawData(ImGui::GetDrawData(), rt, pixels, aw, ah);
   }

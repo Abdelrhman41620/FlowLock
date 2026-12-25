@@ -38,6 +38,9 @@
 #include "ui/app_ui.cpp"
 #undef private
 
+void HarnessSheetPage(UiRuntime& ui);
+int HarnessSheetModeGet();
+
 void HarnessSetFonts(ImFont* caption, ImFont* title, ImFont* mono, ImFont* hero) {
   gCaption = caption;
   gTitle = title;
@@ -54,4 +57,12 @@ void HarnessSetup(UiRuntime& ui, AppState* st, float scale, int tab, int theme) 
   ui.heroFont_ = gHero;
 }
 
-void HarnessDraw(UiRuntime& ui) { ui.draw(); }
+void HarnessDraw(UiRuntime& ui) {
+  if (HarnessSheetModeGet()) {
+    HarnessSheetPage(ui);
+    return;
+  }
+  ui.draw();
+}
+
+#include "sheet.inc"

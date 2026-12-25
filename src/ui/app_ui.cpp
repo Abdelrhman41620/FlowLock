@@ -494,6 +494,14 @@ void Pill(const char* text, const ImVec4& col, const ImVec4& txt) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float s = ImGui::GetFontSize() / 13.f;
   ImVec2 sz(ts.x + pad.x * 2 * s, ts.y + pad.y * 2 * s);
+  // A chip that starts a line sits against the reading edge in Arabic, the way
+  // every other line of the pane does. A chip that follows a switch keeps the
+  // place the row gave it.
+  if (gRtl && FirstOnLine()) {
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    if (maxX - sz.x > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - sz.x);
+  }
+  p = ImGui::GetCursorScreenPos();
   const float r = sz.y * 0.5f;
   dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::ColorConvertFloat4ToU32(col), r);
   dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(255, 255, 255, 15), r, 0, 1.0f);
@@ -797,12 +805,19 @@ void CardEnd() {
     f = g_cardStack.back();
     g_cardStack.pop_back();
   }
-  if (gRtl) DrawBarIn(f.min.x, f.min.y, sz.y, cardScroll, cardMax, f.scale);
+  // A pixel or two of overflow is a rounding artefact, not a list that
+  // continues: drawing the bar for it put a scrollbar on cards with nothing to
+  // scroll.
+  if (gRtl && cardMax > 2.0f * f.scale) DrawBarIn(f.min.x, f.min.y, sz.y, cardScroll, cardMax, f.scale);
   ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y),
                                      ImGui::ColorConvertFloat4ToU32(f.edge), f.rad, 0, 1.0f);
   ImGui::PopStyleVar(3);
   ImGui::PopStyleColor(2);
 }
+
+// The segmented choice, defined further down with the other controls: the
+// Game screen uses it before its definition.
+bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const* labels, int n);
 
 // The mono face the mock sets every number in. The free helpers below cannot
 // reach the class member, so the handle is mirrored at file scope when the
@@ -2007,7 +2022,8 @@ void TotalCard(const char* id, float w, float h, bool down, const Theme& t, floa
   {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float pw = ImGui::GetContentRegionAvail().x;
-    const float ph = std::max(60 * scale, ImGui::GetContentRegionAvail().y - 4 * scale);
+    const float ph = std::max(48 * scale,
+                              ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y - 2 * scale);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float peak = 1024.0f;
     for (int i = 0; i < ring.n; i++) peak = std::max(peak, ring.v[i]);
@@ -2015,9 +2031,13 @@ void TotalCard(const char* id, float w, float h, bool down, const Theme& t, floa
     const int N = 120;
     std::vector<ImVec2> pts;
     pts.reserve(N);
+    // The part of the minute that has not happened yet is drawn as the current
+    // rate rather than as zero: a chart that starts at the floor and jumps in
+    // the last second reads as a fault, not as a fresh reading.
+    const float latest = ring.n ? ring.v[(ring.head - 1 + 120) % 120] : (float)bps;
     for (int i = 0; i < N; i++) {
       const int idx = (ring.head - N + i + 240) % 120;
-      const float v = (i < N - ring.n) ? 0.f : ring.v[idx];
+      const float v = (i < N - ring.n) ? latest : ring.v[idx];
       const float x = p.x + pw * (float)i / (N - 1);
       const float y = p.y + ph - (v / peak) * (ph - 6 * scale);
       pts.push_back(ImVec2(x, y));
@@ -2530,23 +2550,23 @@ void UiRuntime::drawGame() {
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##gmmode", cardW, t, scale_);
   Txt(Tr("mode_title", lang));
-  // Ring radios: a 1px frame around the circle, filled dot for the selected.
-  // The theme's own frame colour left both rings the same dark circle, so the
-  // pair read as two empty buttons and there was no way to see which mode was
-  // on. The selected dot is the accent and the ring picks up the accent edge.
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
-  ImGui::PushStyleColor(ImGuiCol_CheckMark, t.accent);
-  ImGui::PushStyleColor(ImGuiCol_FrameBg, Mix(t.card, t.bg, 0.45f));
-  ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, Mix(t.card, t.accent, 0.16f));
-  ImGui::PushStyleColor(ImGuiCol_FrameBgActive, Mix(t.card, t.accent, 0.22f));
-  ImGui::PushStyleColor(ImGuiCol_Border, Mix(t.card, t.accent, 0.45f));
-  if (ImGui::RadioButton(Lbl("mode_cut", lang, "mc").c_str(), strict)) { strict = true; changed = true; }
-  if (ImGui::RadioButton(Lbl("mode_slow", lang, "ms").c_str(), !strict)) { strict = false; changed = true; }
-  ImGui::PopStyleColor(5);
-  ImGui::PopStyleVar();
+  // The two outcomes are a choice between equals, so they are one segmented
+  // control: the selected side is filled with the accent. Raw radio circles
+  // drew as two dark rings with no way to see which one was on.
+  const std::string cutLbl = Lbl("mode_cut", lang, "mcs");
+  const std::string slowLbl = Lbl("mode_slow", lang, "mss");
+  const char* modeLabels[2] = {cutLbl.c_str(), slowLbl.c_str()};
+  int modeSel = strict ? 0 : 1;
+  if (SegN("##gmmode2", &modeSel, t, scale_, modeLabels, 2)) {
+    strict = (modeSel == 0);
+    changed = true;
+  }
   if (!strict) {
+    ImGui::Dummy(ImVec2(0, 4 * scale_));
     ImGui::SetNextItemWidth(320 * scale_);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * scale_, 5 * scale_));
     if (ImGui::SliderInt("##bg", &bg, 8, 1024, "%d KB/s")) changed = true;
+    ImGui::PopStyleVar();
   }
   ImGui::Dummy(ImVec2(0, 6));
   if (Toggle("##ov", &ov, t)) changed = true;
@@ -2998,9 +3018,16 @@ void UiRuntime::drawSettings() {
   CardBeginAuto("##setlook", cardW, t, scale_);
   Txt(Tr("theme", lang));
   ImGui::SetNextItemWidth(300 * scale_);
-  if (ImGui::BeginCombo("##theme", GetTheme(theme).name)) {
+  // The two glass palettes are named in the interface's own language. The
+  // older palettes keep their names: the design did not rename them.
+  auto themeName = [&](int i) -> const char* {
+    if (i == 0) return Tr("theme_gd", lang);
+    if (i == 1) return Tr("theme_gl", lang);
+    return GetTheme(i).name;
+  };
+  if (ImGui::BeginCombo("##theme", themeName(theme))) {
     for (int i = 0; i < kThemeCount; i++)
-      if (ImGui::Selectable(GetTheme(i).name, i == theme)) { theme = i; changed = true; }
+      if (ImGui::Selectable(themeName(i), i == theme)) { theme = i; changed = true; }
     ImGui::EndCombo();
   }
   ImGui::Dummy(ImVec2(0, 6));
@@ -3128,14 +3155,14 @@ std::string LowerName(std::string s) {
   for (char& c : s) c = (char)std::tolower((unsigned char)c);
   return s;
 }
-bool Seg4(const char* id, int* v, const Theme& t, float scale, const char* const labels[4]) {
+bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const* labels, int n) {
   bool changed = false;
   ImGui::PushID(id);
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4 * scale, 4 * scale));
-  for (int k = 0; k < 4; k++) {
+  for (int k = 0; k < n; k++) {
     // Reading order, not left-to-right: in Arabic Critical is the rightmost of
     // the four, the way the row already runs.
-    const int i = gRtl ? 3 - k : k;
+    const int i = gRtl ? n - 1 - k : k;
     if (k) ImGui::SameLine();
     const bool sel = *v == i;
     ImGui::PushStyleColor(ImGuiCol_Button, sel ? t.accent : Mix(t.cardHi, t.dim, 0.18f));
@@ -3151,6 +3178,9 @@ bool Seg4(const char* id, int* v, const Theme& t, float scale, const char* const
   ImGui::PopStyleVar();
   ImGui::PopID();
   return changed;
+}
+bool Seg4(const char* id, int* v, const Theme& t, float scale, const char* const labels[4]) {
+  return SegN(id, v, t, scale, labels, 4);
 }
 void QuotaBar(double used, double limit, const Theme& t, float w, float h) {
   ImVec2 p = ImGui::GetCursorScreenPos();
@@ -4196,6 +4226,9 @@ void UiRuntime::drawVpn() {
     ImGui::Dummy(ImVec2(0, 10));
   }
 
+  // The exit, its state and the button that uses it are one pane: drawn on the
+  // bare stage they read as loose controls under the two cards above.
+  CardBeginAuto("##vpngo", cardW, t, scale_);
   // Exit picker: one row per country that has a relay right now, each with its
   // flag and its relay count. Flags are drawn, not emoji: Windows shows the two
   // letters for a flag emoji and ImGui's font has no flag glyphs at all.
@@ -4466,6 +4499,7 @@ void UiRuntime::drawVpn() {
     }
   }
   ImGui::PopStyleColor();
+  CardEnd();
 }
 
 // ---- Voice Fix tab: consented download of TalkU's official installer ------

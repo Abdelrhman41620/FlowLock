@@ -345,6 +345,8 @@ const Entry kEntries[] = {
     {"ping_now", "Ping", "البينج"},
     {"ping_base", "Normal level", "المستوى الطبيعي"},
     {"theme", "Theme", "المظهر"},
+    {"theme_gd", "Glass Dark", "زجاج داكن"},
+    {"theme_gl", "Glass Light", "زجاج فاتح"},
     {"language", "Language", "اللغة"},
     {"autostart", "Start with Windows (silent, in tray)", "التشغيل مع ويندوز (بصمت في الدرج)"},
     {"osd", "In-game performance overlay", "عدّاد الأداء فوق اللعبة"},
