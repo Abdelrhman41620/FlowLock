@@ -20,6 +20,7 @@
 #include "core/stats.h"
 #include "imgui.h"
 #include "ui/arabic.h"
+#include "ui/appicons.h"
 #include "ui/theme.h"
 #include "windows.h"
 
@@ -86,6 +87,7 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--empty")) emptyRows = true;
     else if (!std::strcmp(argv[i], "--sheet")) sheet = std::atoi(val());
     else if (!std::strcmp(argv[i], "--caption")) caption = val();
+    else if (!std::strcmp(argv[i], "--iconpx")) g_appIconPx = std::atoi(val());
   }
 
   Config cfg;

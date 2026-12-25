@@ -7,11 +7,11 @@ screenshots come from CI on Windows.
 
     g++ -std=c++20 -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -o /tmp/shot \
       harness/shot.cpp harness/raster.cpp harness/fakes.cpp harness/app_ui_tu.cpp \
-      src/ui/theme.cpp src/ui/i18n.cpp src/ui/arabic.cpp src/ui/flags.cpp \
+      src/ui/appicons.cpp src/ui/theme.cpp src/ui/i18n.cpp src/ui/arabic.cpp src/ui/flags.cpp \
       third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp \
       third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp \
       -I src -I /tmp/gen -I third_party/imgui -I third_party/imgui/backends \
-      -I harness/stub -I harness
+      -DFLOWLOCK_NO_WINICONS -I harness/stub -I harness
 
     /tmp/shot --tab 0 --theme 0 --lang 1 --scale 2 --frames 90 --out /tmp/apps-dark.png
 
