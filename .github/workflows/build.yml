@@ -283,6 +283,40 @@ jobs:
           if (-not (Test-Path $exe)) { throw "TEST the installed app is not on disk" }
           if ($log -match 'restarted after the install') { Write-Host "UPDATEE2E setup restarted the installed app, which found nothing left to do" }
 
+      - name: Sign the self-update fixture with the release key
+        shell: pwsh
+        env:
+          RELEASE_KEY: ${{ secrets.FLOWLOCK_RELEASE_KEY }}
+        run: |
+          # The fixture carries a signature, and the app verifies it against the
+          # public key compiled into this build. A checked-in signature goes stale
+          # the moment that key changes, which is exactly what happened when the
+          # release key was replaced - so the fixture is signed here, with the
+          # same key the release feed is signed with.
+          $feedPath = "tests/update-feed/version.json"
+          if (-not $env:RELEASE_KEY) {
+            Write-Host "SIGN fixture not signed: FLOWLOCK_RELEASE_KEY is not set on this repository."
+            Write-Host "SIGN the checked-in fixture was signed with a key this build does not trust."
+            exit 0
+          }
+          $ErrorActionPreference = 'Stop'
+          function HexToBytes([string]$hex) {
+            $b = New-Object byte[] ($hex.Length / 2)
+            for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }
+            return $b
+          }
+          $sha = (Get-FileHash "tests/update-feed/fixture.bin" -Algorithm SHA256).Hash.ToLower()
+          $cng = [System.Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($env:RELEASE_KEY.Trim()),
+                  [System.Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob)
+          $ecdsa = New-Object System.Security.Cryptography.ECDsaCng $cng
+          $sig = $ecdsa.SignHash((HexToBytes $sha))
+          $sigHex = ($sig | ForEach-Object { $_.ToString('x2') }) -join ''
+          $feed = Get-Content $feedPath -Raw | ConvertFrom-Json
+          $feed.sha256 = $sha
+          $feed | Add-Member -NotePropertyName sig -NotePropertyValue $sigHex -Force
+          $feed | ConvertTo-Json -Depth 4 | Set-Content $feedPath -Encoding utf8
+          Write-Host "SIGN fixture signed sha256=$sha siglen=$($sigHex.Length)"
+
       - name: Self-update test (feed, download, hash, signature)
         shell: pwsh
         timeout-minutes: 10
