@@ -294,7 +294,7 @@ const Entry kEntries[] = {
     {"engine_off", "Engine offline", "المحرك متوقف"},
     {"game_toggle", "Game Mode", "وضع الألعاب"},
     {"game_hint", "Nothing changes on its own. When a game from the list runs, the game-mode button appears on screen. The network only narrows after you press it.",
-     "مفيش أي حاجة بتتغير لوحدها. لما لعبة من القائمة تشتغل، زرار وضع الألعاب يظهر على الشاشة. النت بيتظبط بس لما تضغطه."},
+     "مفيش حاجة بتتغير لوحدها: لما تشغّل لعبة من القائمة، زرار وضع الألعاب بيظهر على الشاشة، والنت مش بيتظبط غير لما تدوس عليه."},
     {"detected", "Detected game", "اللعبة المكتشفة"},
     {"no_game", "No game running", "مفيش لعبة شغالة"},
     {"launcher", "Launcher running, waiting for the game", "اللانشر شغال، مستني اللعبة"},
