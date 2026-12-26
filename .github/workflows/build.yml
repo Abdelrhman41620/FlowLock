@@ -1556,7 +1556,7 @@ jobs:
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
       - name: Throttle test (real traffic through WinDivert)
         shell: pwsh
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           $url = "https://speed.cloudflare.com/__down?bytes=3000000"
           $t0 = Get-Date; Invoke-WebRequest $url -OutFile $env:TEMP\a.bin -TimeoutSec 120; $base = ((Get-Date) - $t0).TotalSeconds
@@ -1576,9 +1576,21 @@ jobs:
           } else {
             Write-Host "TEST queue-time unread: intercept was not up in this probe"
           }
-          $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\b.bin -TimeoutSec 45 } catch { Write-Host "TEST limited download error: $_" }
+          # Measured, not hung on: 500 KB at a 200 KB/s cap should take about
+          # 2.5 seconds. The old version asked for 3 MB and waited, so a cap that
+          # applied far less than asked for looked like a timeout instead of a
+          # number, and the step had no way to say which it was.
+          $small = "https://speed.cloudflare.com/__down?bytes=500000"
+          $t0 = Get-Date; try { Invoke-WebRequest $small -OutFile $env:TEMP\b.bin -TimeoutSec 60 } catch { Write-Host "TEST limited download error: $_" }
           $lim = ((Get-Date) - $t0).TotalSeconds
-          Write-Host "TEST limited seconds=$lim size=$((Get-Item $env:TEMP\b.bin -ErrorAction SilentlyContinue).Length) expected about 15s at 200KB/s"
+          $limSize = (Get-Item $env:TEMP\b.bin -ErrorAction SilentlyContinue).Length
+          $rateKB = if ($lim -gt 0) { [math]::Round($limSize / 1024 / $lim, 1) } else { 0 }
+          Write-Host "TEST limited seconds=$lim size=$limSize rate=$rateKB KB/s at a 200 KB/s cap"
+          # A cap that lands within half to double of what was asked for is the
+          # cap working; anything else is the app and this number says so.
+          if ($limSize -lt 400000) { throw "the limited download did not finish: $limSize bytes in $lim s ($rateKB KB/s)" }
+          if ($rateKB -lt 100 -or $rateKB -gt 400) { throw "the 200 KB/s cap measured $rateKB KB/s" }
+          Write-Host "TEST throttle applied: $rateKB KB/s against a 200 KB/s cap"
           '{"rules":{"pwsh.exe":{"downKB":0,"upKB":0,"block":true}}}' | Set-Content (Join-Path $dir "config.json")
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
