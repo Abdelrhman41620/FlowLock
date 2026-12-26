@@ -607,7 +607,9 @@ static int SelfTestLight() {
   std::string target = "c:\\flowlock-test\\notepad.exe";
   std::set<std::string> one{target};
   lr.setBlocked(one, err);
-  check("firewall-rule-added", lr.countRules() == 1, "rules=" + std::to_string(lr.countRules()) + " " + err);
+  // Two rules per blocked app now: one outbound and one inbound, so the toggle
+  // means the same thing in light mode as it does through the driver.
+  check("firewall-rule-added", lr.countRules() == 2, "rules=" + std::to_string(lr.countRules()) + " " + err);
   lr.setBlocked({}, err);
   check("firewall-rule-removed", lr.countRules() == 0, "rules=" + std::to_string(lr.countRules()) + " " + err);
   std::map<std::string, long long> up{{target, 512 * 1024}};

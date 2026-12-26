@@ -112,6 +112,16 @@ begin
   Result := ExpandConstant('{app}\.flowlock-driver-owned');
 end;
 
+// Inno has no ServiceExists of its own; sc query answers the same question and
+// returns non-zero when the service is not there.
+function ServicePresent(Name: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\sc.exe'), 'query "' + Name + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+            and (ResultCode = 0);
+end;
+
 function OwnsDriver(): Boolean;
 var
   ResultCode: Integer;
