@@ -150,5 +150,8 @@ end;
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
 ; Settings and logs live in the user's AppData. Uninstalling now takes them too,
-; so nothing of FlowLock is left on the machine.
+; so nothing of FlowLock is left on the machine. The service's own copy of the
+; rules lives in ProgramData and goes with it: the smoke test found that folder
+; still there after an uninstall.
 Type: filesandordirs; Name: "{userappdata}\FlowLock"
+Type: filesandordirs; Name: "{commonappdata}\FlowLock"
