@@ -574,6 +574,28 @@ jobs:
             Write-Host "TEST light rules-left = $($null -ne $left)"
             Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
           }
+      - name: Install recognisable apps for the icon shot
+        shell: pwsh
+        timeout-minutes: 12
+        continue-on-error: true
+        run: |
+          # The icon shot needs apps a person recognises. winget only. Valorant
+          # is not attempted: Vanguard needs a real GPU and a reboot, which a
+          # runner cannot give it.
+          foreach ($id in @('Valve.Steam','Discord.Discord')) {
+            Write-Host "APPS install $id"
+            winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Select-Object -Last 4
+          }
+          # The Apps list is built from live processes, so the apps have to be
+          # running for their rows (and their own icons) to exist.
+          $cand = @()
+          $cand += (Join-Path ${env:ProgramFiles(x86)} 'Steam\steam.exe')
+          $cand += (Join-Path $env:ProgramFiles 'Steam\steam.exe')
+          $cand += (Get-ChildItem "$env:LOCALAPPDATA\Discord" -Filter 'Discord.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
+          $cand += (Get-ChildItem "$env:LOCALAPPDATA\Discord" -Filter 'Update.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
+          foreach ($c in $cand) { if ($c -and (Test-Path $c)) { Write-Host "APPS start $c"; Start-Process $c -ErrorAction SilentlyContinue } }
+          Start-Sleep -Seconds 25
+          Get-Process steam,Discord,DiscordPTB -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "APPS running $($_.ProcessName) -> $($_.Path)" }
       - name: Screenshot tour
         shell: pwsh
         timeout-minutes: 10
@@ -706,6 +728,67 @@ jobs:
             }
             if ($best) { Write-Host "TOUR crash-symbol rva=0x$($off.ToString('x')) nearest=$($best.sym)+0x$(($off - $best.rva).ToString('x'))" }
           }
+      - name: Apps screen at 200% scale
+        shell: pwsh
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          # Crispness has to be shown, not claimed: same Apps tab, UI scale 2.0.
+          # The desktop is 1024x768, which cannot hold a 200% window whole, so
+          # raise the display mode first; if the driver refuses, the capture
+          # still shows the top of the window at 200%.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Disp200 {
+            [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Ansi)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string dmDeviceName;
+              public short dmSpecVersion; public short dmDriverVersion; public short dmSize; public short dmDriverExtra;
+              public int dmFields;
+              public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput;
+              public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string dmFormName;
+              public short dmLogPixels;
+              public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight;
+              public int dmDisplayFlags; public int dmDisplayFrequency;
+              public int dmICMMethod; public int dmICMIntent; public int dmMediaType; public int dmDitherType;
+              public int dmReserved1; public int dmReserved2; public int dmPanningWidth; public int dmPanningHeight;
+            }
+            [DllImport("user32.dll")] public static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);
+            [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+          }
+          "@
+          $best = $null
+          $dm = New-Object Disp200+DEVMODE
+          $dm.dmSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][Disp200+DEVMODE])
+          $i = 0
+          while ([Disp200]::EnumDisplaySettings($null, $i, [ref]$dm)) {
+            if ($dm.dmBitsPerPel -eq 32 -and ($null -eq $best -or ($dm.dmPelsWidth * $dm.dmPelsHeight) -gt ($best.dmPelsWidth * $best.dmPelsHeight))) {
+              $c = New-Object Disp200+DEVMODE
+              $c.dmSize = $dm.dmSize; $c.dmPelsWidth = $dm.dmPelsWidth; $c.dmPelsHeight = $dm.dmPelsHeight; $c.dmBitsPerPel = 32
+              $c.dmFields = 0x80000 -bor 0x100000 -bor 0x40000
+              $best = $c
+            }
+            $i++
+          }
+          if ($best) {
+            $r = [Disp200]::ChangeDisplaySettings([ref]$best, 0)
+            Write-Host "APPS200 mode $($best.dmPelsWidth)x$($best.dmPelsHeight) -> $r (0 = applied)"
+            Start-Sleep -Seconds 3
+          } else { Write-Host "APPS200 no 32bpp mode enumerated" }
+          $env:FLOWLOCK_UI_SCALE = "2.0"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0 --theme=0 --lang=0 --no-firstrun" -PassThru
+          Start-Sleep -Seconds 30
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          Write-Host "APPS200 desktop $($b.Width)x$($b.Height) alive=$(-not $p.HasExited) scale=$env:FLOWLOCK_UI_SCALE"
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("dist/shots/apps-200.png")
+          Write-Host "APPS200 saved dist/shots/apps-200.png"
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
       - name: Fetch the relay seed for the installer
         shell: pwsh
         continue-on-error: true
