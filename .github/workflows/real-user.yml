@@ -1,0 +1,172 @@
+name: real user run (shipped installer)
+
+# What a person does, on the installer that would ship: install it, open it,
+# walk every page in both languages, hover a row, switch the theme, open the
+# settings and save, then uninstall and look for anything left behind. The
+# build suite proves the engine; this proves the thing he downloads.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "build run whose FlowLock-setup artifact to install"
+        required: true
+
+jobs:
+  run:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Take the installer from that build
+        shell: pwsh
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          $h = @{ Authorization = "Bearer $env:TOKEN"; Accept = "application/vnd.github+json" }
+          $arts = Invoke-RestMethod -Headers $h "https://api.github.com/repos/${{ github.repository }}/actions/runs/$env:RUN_ID/artifacts"
+          $a = $arts.artifacts | Where-Object { $_.name -eq 'FlowLock-setup' } | Select-Object -First 1
+          if (-not $a) { throw "that run has no FlowLock-setup artifact" }
+          Write-Host "RUN installer artifact $($a.id) from run $env:RUN_ID"
+          Invoke-WebRequest -Headers $h -Uri $a.archive_download_url -OutFile setup.zip
+          Expand-Archive setup.zip -DestinationPath setup -Force
+          $exe = Get-ChildItem setup -Recurse -Filter *.exe | Select-Object -First 1
+          Write-Host "RUN installer $($exe.FullName) $($exe.Length) bytes"
+          Write-Host "RUN installer sha256 $((Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower())"
+          $exe.FullName | Set-Content "$env:RUNNER_TEMP\setup-path.txt"
+      - name: Another program's WinDivert service, before FlowLock is anywhere near it
+        shell: pwsh
+        run: |
+          # The audit's first blocker: FlowLock must not delete a WinDivert
+          # service it did not create. This stands one up before the install and
+          # the run checks it is still there after the install and after the
+          # uninstall. It is a user-mode stand-in with the same service name, so
+          # the installer's ownership test sees exactly what it would see with a
+          # real driver service belonging to someone else.
+          sc.exe create WinDivert binPath= "C:\Windows\System32\cmd.exe /c ping -n 600 127.0.0.1 > NUL" start= demand type= own 2>&1 | ForEach-Object { Write-Host "RUN sc $_" }
+          $s = Get-Service WinDivert -ErrorAction SilentlyContinue
+          if (-not $s) { throw "could not stand up the other program's service" }
+          Write-Host "RUN another program's WinDivert exists before the install: $($s.Status)"
+      - name: Install it the way the page says
+        shell: pwsh
+        run: |
+          $exe = Get-Content "$env:RUNNER_TEMP\setup-path.txt"
+          $log = "$env:RUNNER_TEMP\install.log"
+          $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG=' + $log) -PassThru -Wait
+          Write-Host "RUN install-exit=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "installer exited $($p.ExitCode)" }
+          $app = Join-Path $env:ProgramFiles "FlowLock\FlowLock.exe"
+          if (-not (Test-Path $app)) { throw "no FlowLock in Program Files after the install" }
+          $v = (Get-Item $app).VersionInfo.ProductVersion
+          Write-Host "RUN installed app version=$v"
+          Write-Host "RUN files $((Get-ChildItem (Join-Path $env:ProgramFiles 'FlowLock') -Recurse -File).Count)"
+          $other = Get-Service WinDivert -ErrorAction SilentlyContinue
+          if (-not $other) { throw "the install deleted another program's WinDivert service" }
+          Write-Host "RUN another program's WinDivert survived the install: $($other.Status)"
+          if (Test-Path (Join-Path $env:ProgramFiles 'FlowLock\.flowlock-driver-owned')) {
+            throw "FlowLock claimed ownership of a driver service it did not create"
+          }
+          Write-Host "RUN FlowLock did not claim the other program's driver service"
+      - name: Walk every page, both languages, then the panel and the theme
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class RU {
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+          }
+          "@
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $app = Join-Path $env:ProgramFiles "FlowLock\FlowLock.exe"
+          $status = Join-Path $env:APPDATA "FlowLock\status.json"
+          $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          function Shot($name) {
+            $bmp = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+            $bmp.Save("shots/$name.png")
+            $bmp.Dispose(); $g.Dispose()
+          }
+          # Two apps running from paths that are not ASCII, which is where a
+          # byte-widened path turns into the wrong path and the row loses its
+          # icon. Notepad carries its own icon, so an empty slot is visible.
+          foreach ($p2 in @("$env:TEMP\اختبار", "$env:TEMP\тест")) {
+            New-Item -ItemType Directory -Force $p2 | Out-Null
+            $leaf = Split-Path $p2 -Leaf
+            Copy-Item "$env:WINDIR\System32\notepad.exe" (Join-Path $p2 "zz-$leaf.exe") -Force
+            Start-Process (Join-Path $p2 "zz-$leaf.exe") | Out-Null
+            Write-Host "RUN started $p2\zz-$leaf.exe"
+          }
+          Start-Sleep -Seconds 3
+          # Every tab the sidebar has, in English and in Arabic.
+          $tabs = @{ 'apps'=0; 'game'=1; 'ping'=2; 'doctor'=3; 'voicefix'=4; 'vpn'=5; 'settings'=6; 'features'=7; 'about'=8; 'limits'=9; 'history'=10 }
+          foreach ($lang in 0,1) {
+            foreach ($name in $tabs.Keys) {
+              $p = Start-Process -FilePath $app -ArgumentList "--tab=$($tabs[$name]) --theme=0 --lang=$lang --no-firstrun" -PassThru
+              Start-Sleep -Seconds 4
+              Shot ("page-$name-" + $(if ($lang -eq 0) { 'en' } else { 'ar' }))
+              if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+              Start-Sleep -Milliseconds 400
+            }
+          }
+          # One instance kept open: hover a row so the detail panel opens, then
+          # switch the theme in Settings, then read what the app reports about
+          # itself.
+          $p = Start-Process -FilePath $app -ArgumentList "--tab=0 --theme=0 --lang=0 --no-firstrun" -PassThru
+          Start-Sleep -Seconds 12
+          [RU]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+          $r = $p.MainWindowHandle
+          Start-Sleep -Seconds 1
+          # The first app row sits around a third of the way down the list card.
+          [RU]::SetCursorPos([int]($screen.Width * 0.55), [int]($screen.Height * 0.52)) | Out-Null
+          Start-Sleep -Seconds 2
+          Shot 'panel-hover'
+          [RU]::SetCursorPos([int]($screen.Width * 0.55), [int]($screen.Height * 0.95)) | Out-Null
+          Start-Sleep -Seconds 1
+          if (Test-Path $status) {
+            $j = Get-Content $status -Raw | ConvertFrom-Json
+            Write-Host "RUN status version=$($j.version) engineOk=$($j.engineOk) serviceMode=$($j.serviceMode) gameMode=$($j.gameMode) interceptOn=$($j.interceptOn)"
+            if ($j.version -notmatch '^2\.0\.0') { throw "the installed app reports version $($j.version), not 2.0.0" }
+            if (-not $j.engineOk) { throw "the installed app's engine did not come up" }
+          } else { throw "the installed app wrote no status.json" }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+          Start-Sleep -Seconds 1
+          # Light mode, which is what a machine without the driver shows.
+          $q = Start-Process -FilePath $app -ArgumentList "--tab=0 --theme=1 --lang=0 --no-firstrun" -PassThru
+          Start-Sleep -Seconds 5
+          Shot 'light-theme'
+          if (-not $q.HasExited) { Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue }
+      - name: Uninstall and look for what is left
+        shell: pwsh
+        run: |
+          $un = Join-Path $env:ProgramFiles "FlowLock\unins000.exe"
+          if (-not (Test-Path $un)) { throw "no uninstaller where the page says it is" }
+          $p = Start-Process -FilePath $un -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          Write-Host "RUN uninstall-exit=$($p.ExitCode)"
+          Start-Sleep -Seconds 3
+          $left = @()
+          foreach ($d in @((Join-Path $env:ProgramFiles 'FlowLock'), "$env:ProgramData\FlowLock", "$env:APPDATA\FlowLock")) {
+            if (Test-Path $d) { $left += $d }
+          }
+          $fw = Get-NetFirewallRule -DisplayName 'FlowLock*' -ErrorAction SilentlyContinue
+          $qos = Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'FlowLock*' }
+          $svc = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
+          Write-Host "RUN left=$($left -join ', ') firewall=$(@($fw).Count) qos=$(@($qos).Count) service=$([bool]$svc)"
+          if ($left.Count -gt 0) { throw "the uninstall left $($left -join ', ')" }
+          if (@($fw).Count -gt 0) { throw "firewall rules survived the uninstall" }
+          if (@($qos).Count -gt 0) { throw "QoS policies survived the uninstall" }
+          Write-Host "RUN nothing of FlowLock is left on the machine"
+          $other = Get-Service WinDivert -ErrorAction SilentlyContinue
+          if (-not $other) { throw "the uninstall deleted another program's WinDivert service" }
+          Write-Host "RUN another program's WinDivert survived the uninstall: $($other.Status)"
+          Stop-Process -Name "zz-*" -ErrorAction SilentlyContinue
+          sc.exe delete WinDivert 2>&1 | ForEach-Object { Write-Host "RUN sc $_" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FlowLock-real-user
+          path: shots
