@@ -210,6 +210,14 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   j["saverDoState"] = eng.saverDoState();
   j["saverDoKB"] = (long long)eng.saverDoKB();
   j["saverInFront"] = eng.saverInFront();
+  j["chokeOn"] = eng.chokeOn();
+  j["chokeCut"] = eng.chokeCut();
+  j["chokeUnattributed"] = eng.chokeUnattributed();
+  {
+    json ex = json::array();
+    for (auto& n : eng.chokeExempt()) ex.push_back(n);
+    j["chokeExempt"] = ex;
+  }
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
   j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
   {
@@ -229,8 +237,10 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   {
     nlohmann::json apps = nlohmann::json::array();
     for (const auto& r : eng.snapshot()) {
-      if (r.downBps + r.upBps < 1024.0 && !r.throttled) continue;
-      apps.push_back({{"name", r.name}, {"downBps", r.downBps}, {"upBps", r.upBps}, {"level", r.level}, {"throttled", r.throttled}, {"saver", r.saver}});
+      if (r.downBps + r.upBps < 1024.0 && !r.throttled && r.choke != 2) continue;
+      apps.push_back({{"name", r.name}, {"downBps", r.downBps}, {"upBps", r.upBps}, {"level", r.level},
+                      {"throttled", r.throttled}, {"saver", r.saver}, {"choke", r.choke},
+                      {"totalDown", (long long)r.totalDown}, {"totalUp", (long long)r.totalUp}});
     }
     j["apps"] = apps;
   }
@@ -879,6 +889,8 @@ static int ConfigRoundTrip() {
       c1.saverLevel = 2;
       c1.saverApp = "obs64.exe";
       c1.saverKeep = {"discord.exe", "steam.exe"};
+      c1.saverMode = 1;
+      c1.chokeKeep = {"obs64.exe"};
       c1.doPrior = "v:512";
     }
     c1.save();
@@ -911,6 +923,9 @@ static int ConfigRoundTrip() {
                                      c2.saverKeep[1] == "steam.exe",
           std::to_string(c2.saverKeep.size()) + " apps");
     check("saver-do-marker-survives", c2.doPrior == "v:512", c2.doPrior);
+    check("saver-mode-survives", c2.saverMode == 1, std::to_string(c2.saverMode));
+    check("choke-keep-survives", c2.chokeKeep.size() == 1 && c2.chokeKeep[0] == "obs64.exe",
+          std::to_string(c2.chokeKeep.size()) + " apps");
   }
   // Put the machine's own settings back, whatever happened above.
   if (hadFile) {
@@ -2248,6 +2263,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c.find(L"--vf-confirm") != std::wstring::npos) g_state.vfPreview = 2;
     if (c.find(L"--vf-downloading") != std::wstring::npos) g_state.vfPreview = 4;
     if (c.find(L"--vf-ready") != std::wstring::npos) g_state.vfPreview = 6;
+    // Screenshot and CI aid: start with Save Mode already on, in one of its two
+    // modes. The switch never comes back on by itself, so the tour has to ask
+    // for it the same way it asks for a pill.
+    if (c.find(L"--saver-mode=") != std::wstring::npos) g_cfg.saverMode = num(L"--saver-mode=", 0) == 1 ? 1 : 0;
+    if (c.find(L"--saver-on") != std::wstring::npos) g_cfg.saverOn = true;
     if (c.find(L"--no-driver") != std::wstring::npos) g_cfg.noDriver = true;
     if (c.find(L"--light") != std::wstring::npos) { g_cfg.lightMode = true; g_cfg.noDriver = false; }
     size_t ep = c.find(L"--engage=");

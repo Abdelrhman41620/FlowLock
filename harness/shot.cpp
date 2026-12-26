@@ -105,6 +105,9 @@ int main(int argc, char** argv) {
   // Save Mode, scripted so its page can be looked at in both languages: on,
   // holding everything back to 64 KB/s, with one program at full speed.
   cfg.saverOn = true;
+  // The second mode, so its page can be looked at in both languages too.
+  cfg.saverMode = std::getenv("FLOWLOCK_FAKE_CHOKE") ? 1 : 0;
+  cfg.chokeKeep = {"obs64.exe"};
   cfg.saverSlowKB = 64;
   cfg.saverLevel = 1;
   cfg.saverKeep = {"discord.exe"};

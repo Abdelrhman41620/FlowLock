@@ -17,6 +17,7 @@
 #include "core/pingguard.h"
 #include "core/priority.h"
 #include "core/quota.h"
+#include "core/choke.h"
 #include "core/connlimit.h"
 #include "core/stats.h"
 
@@ -40,6 +41,10 @@ struct ProcRow {
   // in front or one on the keep list), 3 cannot be limited. The page lists the
   // rows from this rather than inferring them from a rate.
   int saver = 0;
+  // Choke: 0 not in this mode, 1 getting through, 2 cut off. The page lists the
+  // ones getting through by name, because a choke the owner cannot read is a
+  // choke he cannot trust.
+  int choke = 0;
 };
 
 // The speed test as the window draws it. Every field comes from a run that
@@ -153,6 +158,14 @@ class Engine {
   // The process that owns the window in front, for the page to name. Empty when
   // it could not be read, in which case the page says nothing is exempt.
   std::string saverInFront() const;
+  // Choke: whether it is on, the names that are getting through right now, how
+  // many are cut off, and how many flows had no owner we could name (those are
+  // let through once their window is spent, and counted here rather than
+  // hidden).
+  bool chokeOn() const { return chokeOn_.load(); }
+  std::vector<std::string> chokeExempt();
+  int chokeCut();
+  int chokeUnattributed() const { return chokeUnattributed_.load(); }
   // The speed test's own state, and the endpoint it measures against.
   LineTestInfo lineTest() const;
   std::string lineTestHost();
@@ -206,6 +219,7 @@ class Engine {
     std::atomic<bool> blocked{false};
     bool throttled = false;
     int saver = 0;  // Save Mode verdict, see ProcRow::saver
+    std::atomic<int> choke{0};  // 0 not choking, 1 through, 2 cut off
     bool isGame = false;
     bool allowed = false;
     int level = 2;                                   // priority level, set by controlLoop
@@ -243,6 +257,9 @@ class Engine {
     std::string saverApp;   // an app he pinned as the exempt one; empty = in front
     std::string saverFg;    // the process that owns the window in front, this cycle
     std::unordered_set<std::string> saverKeep;
+    int saverMode = 0;  // 0 Soft, 1 Choke
+    std::unordered_set<std::string> chokeKeep;
+    std::unordered_set<uint32_t> chokeVisiblePids;  // processes with a window on screen
   };
 
   void netLoop();
@@ -376,6 +393,23 @@ class Engine {
   bool doApplied_ = false;
   int doAppliedKB_ = 0;
   mutable std::mutex saverMu_;
+  // Choke's one door: a flow with no owner is held for its window and then let
+  // through once, never twice. The queue is bounded, and a full queue fails
+  // open rather than dropping a packet nothing has judged.
+  choke::Grace chokeGrace_{40, 4096};
+  struct GracePkt {
+    std::vector<char> data;
+    unsigned char addr[96];
+    uint64_t due = 0;
+  };
+  std::mutex graceMu_;
+  std::deque<GracePkt> graceQ_;
+  void drainGrace();
+  std::atomic<int> chokeUnattributed_{0};
+  std::atomic<bool> chokeOn_{false};
+  mutable std::mutex chokeMu_;
+  std::vector<std::string> chokeExempt_;
+  std::vector<std::string> chokeCut_;
   std::string saverFg_;
   std::chrono::steady_clock::time_point lastSnap_{};
   std::string detGame_;   // the game exe the last snapshot listed, empty when none

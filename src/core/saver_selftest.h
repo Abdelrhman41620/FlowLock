@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 
+#include "core/choke.h"
 #include "core/saver.h"
 
 // --saver-selftest: the Save Mode decision, on a synthetic process table. It
@@ -87,6 +88,51 @@ inline bool RunSaverSelftest(std::string& report) {
   saver::DoPrior junk;
   expectRate("a malformed prior value is refused",
              !saver::DecodeDoPrior("v:12x", junk) && !saver::DecodeDoPrior("", junk));
+
+  // Choke: the same table, a harder decision, and the one door in it. The floor
+  // has to win over everything, and the grace window has to be spent once and
+  // never extended - a flow that can keep extending it is the choke not working.
+  auto wantChoke = [&](const char* what, saver::ChokeFacts f, saver::ChokeVerdict expect) {
+    const saver::ChokeVerdict got = saver::ChokeDecide(f);
+    checks++;
+    if (got != expect) {
+      bad++;
+      report += std::string("FAIL ") + what + " expected " + std::to_string((int)expect) + " got " +
+                std::to_string((int)got) + "\n";
+    } else {
+      report += std::string("ok   ") + what + "\n";
+    }
+  };
+  saver::ChokeFacts c0;
+  wantChoke("choke cuts an ordinary app", c0, saver::ChokeDeny);
+  saver::ChokeFacts c1; c1.floor = true;
+  wantChoke("choke never cuts the floor", c1, saver::ChokeAllow);
+  saver::ChokeFacts c2; c2.inFront = true;
+  wantChoke("choke lets the program in front through", c2, saver::ChokeAllow);
+  saver::ChokeFacts c3; c3.visible = true;
+  wantChoke("choke lets a program with a window through", c3, saver::ChokeAllow);
+  saver::ChokeFacts c4; c4.keep = true;
+  wantChoke("choke lets a program he added through", c4, saver::ChokeAllow);
+  saver::ChokeFacts c5; c5.floor = true; c5.keep = false; c5.visible = false;
+  wantChoke("the floor wins even with nothing else set", c5, saver::ChokeAllow);
+
+  choke::Grace g(40, 64);
+  choke::Key k{0x08080808u, 51000, 443, 6};
+  expectRate("an unnamed flow is held inside its window", g.OnUnknown(k, 1000) == choke::Hold);
+  expectRate("still held at the last millisecond", g.OnUnknown(k, 1039) == choke::Hold);
+  expectRate("the window is spent once", g.OnUnknown(k, 1040) == choke::Send);
+  expectRate("and never extended", g.OnUnknown(k, 1100) == choke::Send && g.OnUnknown(k, 60000) == choke::Send);
+  expectRate("a spent window fails open exactly once", g.failedOpen() == 1 && g.held() == 1);
+  choke::Key k2{0x01010101u, 51000, 443, 6};
+  expectRate("a different far end on the same ports is a new flow", g.OnUnknown(k2, 2000) == choke::Hold);
+  g.Resolved(k2);
+  expectRate("a resolved flow ends its window at once", g.OnUnknown(k2, 2001) == choke::Send);
+  choke::Grace tiny(40, 8);
+  for (int i = 0; i < 40; i++) {
+    choke::Key kk{(uint32_t)(i + 1), (uint16_t)(2000 + i), 443, 6};
+    tiny.OnUnknown(kk, 1000);
+  }
+  expectRate("a full table fails open instead of holding forever", tiny.failedOpen() > 0);
 
   report += bad == 0 ? "SAVER OK " : "SAVER FAILED ";
   report += std::to_string(checks) + " checks\n";

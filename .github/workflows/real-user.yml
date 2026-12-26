@@ -160,7 +160,7 @@ jobs:
           if (Test-Path $status) {
             $j = Get-Content $status -Raw | ConvertFrom-Json
             Write-Host "RUN status version=$($j.version) engineOk=$($j.engineOk) serviceMode=$($j.serviceMode) gameMode=$($j.gameMode) interceptOn=$($j.interceptOn)"
-            if ($j.version -notmatch '^2\.0\.0') { throw "the installed app reports version $($j.version), not 2.0.0" }
+            if ($j.version -notmatch '^2\.0\.1') { throw "the installed app reports version $($j.version), not 2.0.1" }
             if (-not $j.engineOk) { throw "the installed app's engine did not come up" }
           } else { throw "the installed app wrote no status.json" }
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }

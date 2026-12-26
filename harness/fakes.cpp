@@ -108,6 +108,28 @@ std::string Backend::saverInFront() const {
   if (m && std::string(m) == "none") return std::string();
   return kProcCount > 2 ? kProcs[2].name : std::string("chrome.exe");
 }
+bool Backend::chokeOn() const {
+  const char* m = std::getenv("FLOWLOCK_FAKE_CHOKE");
+  return m && std::string(m) != "0";
+}
+std::vector<std::string> Backend::chokeExempt() const {
+  const char* m = std::getenv("FLOWLOCK_FAKE_CHOKE");
+  if (!m || std::string(m) == "0") return {};
+  if (std::string(m) == "none") return {};
+  // The set a person would actually see: the program he is working in, a
+  // browser, and a game launcher, in the order the page prints them.
+  return {"chrome.exe", "discord.exe", "steam.exe", "valorant-win64-shipping.exe"};
+}
+int Backend::chokeCut() const {
+  const char* m = std::getenv("FLOWLOCK_FAKE_CHOKE");
+  if (!m || std::string(m) == "0") return 0;
+  return 14;
+}
+int Backend::chokeUnattributed() const {
+  const char* m = std::getenv("FLOWLOCK_FAKE_CHOKE");
+  if (!m || std::string(m) == "0") return 0;
+  return 3;
+}
 bool Backend::measureLineNow() { return true; }
 bool Backend::measuringLine() const { return false; }
 // Scripted so every state of the speed screen can be looked at: idle, both

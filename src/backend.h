@@ -53,6 +53,12 @@ class Backend {
   int saverDoState() const;
   uint32_t saverDoKB() const;
   std::string saverInFront() const;
+  // Choke: whether it is on, who is getting through by name, how many are cut
+  // off, and how many flows had no owner to name.
+  bool chokeOn() const;
+  std::vector<std::string> chokeExempt() const;
+  int chokeCut() const;
+  int chokeUnattributed() const;
   bool running() const;
   bool panic() const;
   void setPanic(bool on);
@@ -146,6 +152,10 @@ class Backend {
     int saverDoState = 0;
     uint32_t saverDoKB = 0;
     std::string saverInFront;
+    bool chokeOn = false;
+    std::vector<std::string> chokeExempt;
+    int chokeCut = 0;
+    int chokeUnattributed = 0;
     std::vector<quota::Status> quotas;
   };
 

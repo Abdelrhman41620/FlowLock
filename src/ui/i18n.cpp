@@ -315,6 +315,35 @@ const Entry kEntries[] = {
      "FlowLock restarts.",
      "مطفي افتراضيًا. وهو شغال، كل حاجة ينفع تتحدد بتمشي بالسرعة البطيئة اللي تحت، ما عدا البرنامج اللي بتشتغل "
      "عليه. بيقف لما تقفله، ومبيرجعش لوحده لما فلو لوك يفتح تاني."},
+    {"saver_soft", "Soft", "توفير"},
+    {"saver_choke", "Choke", "قطع"},
+    {"choke_word", "Choke", "قطع"},
+    {"saver_soft_what",
+     "Everything that can be limited runs at the slow rate below. The program you are working in keeps the "
+     "line.",
+     "كل حاجه ينفع تتحدد بتمشي بالسرعة البطيئة اللي تحت. والبرنامج اللي شغال عليه بياخد الخط."},
+    {"saver_choke_what",
+     "Everything that is not listed below gets nothing at all. The program you are working in, and every "
+     "program with a window open, keeps the internet.",
+     "كل حاجه مش في القايمة اللي تحت مبوصلهاش نت خالص. البرنامج اللي شغال عليه، وأي برنامج فاتح شباك، بياخد "
+     "النت."},
+    {"saver_choke_band", "Choke · everything not listed gets nothing", "قطع · كل اللي مش في القايمة مبوصلهوش نت"},
+    {"saver_stop", "Stop", "وقّف"},
+    {"saver_through", "Getting through right now", "اللي واصل له نت دلوقتي"},
+    {"saver_through_none", "Nothing yet. Open a program and it appears here.", "لسه مفيش حاجه. افتح برنامج "
+     "وهتلاقيه ظهر هنا."},
+    {"saver_cut_n", "%d programs are getting nothing.", "%d برنامج مبوصلهوش نت خالص."},
+    {"saver_floor",
+     "Windows, the resolver, DHCP, the security products, the tunnel and FlowLock always keep what they need, "
+     "whatever the list says.",
+     "ويندوز والريسولفر والـ DHCP وبرامج الحماية والتانل وFlowLock دايمًا بياخدوا اللي محتاجينه، مهما كانت "
+     "القايمة."},
+    {"saver_unattributed",
+     "%d connections had no program to name and were let through once rather than cut blind.",
+     "%d اتصال مكنش ليه برنامج نعرفه، وعدّى مرة واحدة بدل ما يتقطع من غير ما نعرف صاحبه."},
+    {"saver_tray_note",
+     "A program that only has a tray icon and no window is not detected automatically. Add it to the list.",
+     "البرنامج اللي ليه أيقونة في الشريط بس ومفيش له شباك مش بيتكشف لوحده. ضيفه في القايمة."},
     {"saver_slow_lbl", "Everything else (KB/s)", "كل الباقي (ك.ب/ث)"},
     {"saver_full_lbl", "Full speed for", "بسرعة كاملة لـ"},
     {"saver_in_front", "the window in front", "النافذة اللي قدامك"},

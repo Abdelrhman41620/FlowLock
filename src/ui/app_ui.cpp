@@ -1635,6 +1635,15 @@ void UiRuntime::drawTopBar() {
   else if (!st_->eng->detectedGame().empty()) { msg = Tr("game_detected", lang); col = Mix(t.card, t.accent, 0.3f); }
   else if (st_->eng->pingGuardActive()) { msg = Tr("ping_on", lang); col = Mix(t.card, t.accent2, 0.3f); }
   else msg = Tr("protected", lang);
+  // Choke on: the bar says so in the same pill that says what the app is doing,
+  // in the danger tint. A mode that only shows on the page it lives on is one he
+  // can forget he left on, and this one cuts programs off.
+  std::string chokeMsg;
+  if (st_->eng->chokeOn()) {
+    chokeMsg = std::string(Tr("choke_word", lang)) + "  ·  " + msg;
+    msg = chokeMsg.c_str();
+    col = Mix(t.card, t.danger, 0.35f);
+  }
   // Command bar: state and the two live counters group at the reading start,
   // one quiet action sits at the far end. In Arabic the whole order flips.
   // With the service gone these counters are the last thing it said. A frozen
@@ -3607,6 +3616,20 @@ bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const
   // the filled blocks read as twenty separate statements.
   const ImVec4 hair = Mix(t.cardHi, t.text, 0.16f);
   if (quiet) ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+  // The group starts at the reading edge, so in Arabic it sits at the right of
+  // the row like every other control on the page. The width it will occupy is
+  // measured from what was actually drawn on the previous frame rather than
+  // guessed from the font, because a guessed width left a gap that grew with
+  // the label.
+  static std::unordered_map<std::string, float> segW;
+  if (gRtl) {
+    auto it = segW.find(id);
+    if (it != segW.end()) {
+      const float maxX = ImGui::GetWindowContentRegionMax().x;
+      if (maxX - it->second > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - it->second);
+    }
+  }
+  const float segStartX = ImGui::GetCursorScreenPos().x;
   for (int k = 0; k < n; k++) {
     // Reading order, not left-to-right: in Arabic Critical is the rightmost of
     // the four, the way the row already runs.
@@ -3626,6 +3649,7 @@ bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const
     }
     ImGui::PopStyleColor(quiet ? 5 : 4);
   }
+  if (gRtl) segW[id] = ImGui::GetItemRectMax().x - segStartX;
   if (quiet) ImGui::PopStyleVar();
   ImGui::PopStyleVar();
   ImGui::PopID();
@@ -4179,9 +4203,9 @@ void UiRuntime::drawLimits() {
 void UiRuntime::drawSaveMode() {
   Config& cfg = *st_->cfg;
   Backend* eng = st_->eng;
-  int lang, theme, level, slow;
+  int lang, theme, level, slow, mode;
   bool on = false;
-  std::vector<std::string> keep;
+  std::vector<std::string> keep, ckeep;
   std::string pinned;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
@@ -4191,6 +4215,8 @@ void UiRuntime::drawSaveMode() {
     slow = cfg.saverSlowKB;
     level = cfg.saverLevel;
     keep = cfg.saverKeep;
+    ckeep = cfg.chokeKeep;
+    mode = cfg.saverMode == 1 ? 1 : 0;
     pinned = cfg.saverApp;
   }
   const Theme& t = GetTheme(theme);
@@ -4203,12 +4229,96 @@ void UiRuntime::drawSaveMode() {
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();
   TxtEnd(Tr("saver_lbl", lang));
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr("saver_off_note", lang));
-  ImGui::PopStyleColor();
+  if (!on || (mode == 0)) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("saver_off_note", lang));
+    ImGui::PopStyleColor();
+  }
 
   if (on) {
     RowSep(scale_);
+    // Which of the two modes this is. They are not two settings of one dial:
+    // one holds everything back to a slow rate and the other gives everything
+    // else nothing at all, so the control names the active one and the line
+    // under it is written in that mode's own colour. A person must never have
+    // to wonder which of the two he is looking at.
+    const char* modeLabels[2] = {Tr("saver_soft", lang), Tr("saver_choke", lang)};
+    if (SegN("##savermode", &mode, t, scale_, modeLabels, 2)) changed = true;
+    const bool choke = mode == 1;
+    if (choke) Pill(Tr("saver_choke_band", lang), Mix(t.card, t.danger, 0.55f), t.text);
+    ImGui::PushStyleColor(ImGuiCol_Text, choke ? t.danger : t.text);
+    TxtWrap(Tr(choke ? "saver_choke_what" : "saver_soft_what", lang));
+    ImGui::PopStyleColor();
+    if (choke) {
+      // The one control that has to be under his hand while this is on.
+      RowSep(scale_);
+      if (ImGui::Button(Tr("saver_stop", lang))) {
+        on = false;
+        changed = true;
+      }
+      // Who is getting through, live and by name: a choke he cannot read is a
+      // choke he cannot trust.
+      RowSep(scale_);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      Txt(Tr("saver_through", lang));
+      ImGui::PopStyleColor();
+      const std::vector<std::string> through = eng->chokeExempt();
+      if (through.empty()) {
+        TxtBody(Tr("saver_through_none", lang));
+      } else {
+        for (size_t i = 0; i < through.size(); i++) Txt(RtlText(through[i]).c_str());
+      }
+      // And how many are getting nothing, counted from the same verdicts the
+      // packets are dropped by rather than from a guess.
+      char cutLine[200];
+      std::snprintf(cutLine, sizeof cutLine, Tr("saver_cut_n", lang), eng->chokeCut());
+      TxtBody(cutLine);
+      // The floor, stated: these never lose the network whatever the list says.
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      TxtBody(Tr("saver_floor", lang));
+      const int unatt = eng->chokeUnattributed();
+      if (unatt > 0) {
+        char unLine[220];
+        std::snprintf(unLine, sizeof unLine, Tr("saver_unattributed", lang), unatt);
+        TxtBody(unLine);
+      }
+      // The honest limit of what can be read: a tray-only program has no window
+      // and no list entry, so it is not detected and can be added by hand.
+      TxtBody(Tr("saver_tray_note", lang));
+      ImGui::PopStyleColor();
+      // The same list control as Soft, over its own set.
+      RowSep(scale_);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      Txt(Tr("saver_keep", lang));
+      ImGui::PopStyleColor();
+      int rmc = -1;
+      for (size_t i = 0; i < ckeep.size(); i++) {
+        ImGui::PushID((int)i + 9000);
+        ImGui::AlignTextToFramePadding();
+        Txt(RtlText(ckeep[i]).c_str());
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 96 * scale_);
+        if (ImGui::Button(Tr("saver_remove", lang))) rmc = (int)i;
+        ImGui::PopID();
+      }
+      if (rmc >= 0) {
+        ckeep.erase(ckeep.begin() + rmc);
+        changed = true;
+      }
+      ImGui::SetNextItemWidth(240 * scale_);
+      if (ImGui::BeginCombo("##chokekeepadd", Tr("saver_add", lang))) {
+        for (const auto& r : rows_) {
+          if (std::find(ckeep.begin(), ckeep.end(), r.name) != ckeep.end()) continue;
+          const std::string shownName = RtlText(r.name);
+          ImGui::PushID(r.name.c_str());
+          if (ImGui::Selectable(shownName.c_str())) {
+            ckeep.push_back(r.name);
+            changed = true;
+          }
+          ImGui::PopID();
+        }
+        ImGui::EndCombo();
+      }
+    } else {
     // The slow rate, with its own label: the number means nothing on its own.
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     Txt(Tr("saver_slow_lbl", lang));
@@ -4317,6 +4427,7 @@ void UiRuntime::drawSaveMode() {
       ImGui::EndCombo();
     }
 
+    }
     RowSep(scale_);
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     TxtBody(Tr("saver_cannot", lang));
@@ -4339,6 +4450,8 @@ void UiRuntime::drawSaveMode() {
     cfg.saverSlowKB = std::clamp(slow, 8, 1024);
     cfg.saverLevel = std::clamp(level, 0, 2);
     cfg.saverKeep = keep;
+    cfg.chokeKeep = ckeep;
+    cfg.saverMode = mode == 1 ? 1 : 0;
     cfg.saverApp = pinned;
     cfg.dirty = true;
   }

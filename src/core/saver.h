@@ -40,6 +40,37 @@ inline Verdict Decide(const Facts& f) {
   return HeldBack;
 }
 
+// The two modes on the Save Mode page. Soft is the one that was built first:
+// everything that can be limited runs at the slow rate and the program in front
+// is exempt. Choke is the hard one: everything that is not exempt gets nothing
+// at all. They are separate decisions rather than a number on a slider, because
+// "slow" and "cut off" are not points on the same line.
+enum Mode {
+  Soft = 0,
+  Choke = 1,
+};
+
+// Choke's verdict for one process. The floor is not a preference: a choke that
+// can take out the resolver, DHCP, the security products or the tunnel leaves a
+// machine that cannot reach anything, which is the one thing this mode must
+// never do.
+enum ChokeVerdict {
+  ChokeAllow = 0,  // the floor, the program in front, an open window, or his list
+  ChokeDeny = 1,   // everything else gets nothing
+};
+
+struct ChokeFacts {
+  bool floor = false;    // system, security, tunnel, FlowLock, an unreadable path
+  bool inFront = false;  // the window he is working in
+  bool visible = false;  // it has a visible top-level window right now
+  bool keep = false;     // on his own list
+};
+
+inline ChokeVerdict ChokeDecide(const ChokeFacts& f) {
+  if (f.floor || f.inFront || f.visible || f.keep) return ChokeAllow;
+  return ChokeDeny;
+}
+
 // The rate an exempt program gets. High is what the line gives, Normal is a
 // share of it, Medium is below that but still well above the slow rate, so the
 // three words mean three numbers on the page rather than three labels.

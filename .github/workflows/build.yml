@@ -436,6 +436,117 @@ jobs:
           Write-Host "TEST saver-do-selftest exit=$($p.ExitCode)"
           Get-Content (Join-Path $env:APPDATA "FlowLock\saver-do-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST saverdo $_" }
           if ($p.ExitCode -ne 0) { throw "the update cap was not put back as it was" }
+      # The whole point of the hard mode: a program he opens AFTER the mode is
+      # on gets its internet within the interval, while something that was
+      # already running stays at zero. This is the machine doing it, not the
+      # decision function being tested again.
+      - name: Choke live test (an app opened after the mode is on gets through, one that is not stays at zero)
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $ErrorActionPreference = "Stop"
+          $log = New-Item -ItemType Directory -Force dist/choke | Select-Object -ExpandProperty FullName
+          $out = Join-Path $log "choke-live.txt"
+          function Say($m) { Write-Host "CHOKE $m"; Add-Content $out "CHOKE $m" }
+          Set-Content $out "choke live test $((Get-Date).ToString('s'))"
+          # A fresh profile: no keep list, no rules, so the only thing deciding
+          # is the mode itself.
+          $cfgDir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $cfgDir | Out-Null
+          Remove-Item (Join-Path $cfgDir "config.json") -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $cfgDir "status.json") -ErrorAction SilentlyContinue
+          $status = Join-Path $cfgDir "status.json"
+
+          # Traffic that must be cut: a hidden console app, so no window and no
+          # place on the exempt set.
+          $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
+          $a = Join-Path $env:TEMP "zz-choke-a.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $a -Force
+          $pa = Start-Process $a -ArgumentList "-s","-o","NUL","--max-time","150","--limit-rate","2000k",$url -WindowStyle Hidden -PassThru
+          Say "hidden traffic pid=$($pa.Id) name=zz-choke-a.exe"
+          Start-Sleep -Seconds 3
+
+          # Choke on, from the start, on the Save Mode page.
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--saver-on --saver-mode=1 --tab=9 --no-firstrun" -PassThru
+          Say "FlowLock pid=$($p.Id)"
+          Start-Sleep -Seconds 12
+          if ($p.HasExited) { throw "FlowLock exited during the choke run" }
+          $st = Get-Content $status -Raw | ConvertFrom-Json
+          if (-not $st.chokeOn) { throw "choke is not on in the app's own status" }
+          Say "chokeOn=$($st.chokeOn) exempt=[$($st.chokeExempt -join ',')] cut=$($st.chokeCut) unattributed=$($st.chokeUnattributed)"
+          $cutBefore = ($st.apps | Where-Object { $_.name -eq "zz-choke-a.exe" } | Select-Object -First 1).totalDown
+          if ($null -eq $cutBefore) { $cutBefore = 0 }
+          Say "cut app bytes after 12s: $cutBefore"
+
+          # The floor, measured rather than claimed: an address and a resolver
+          # while everything else is cut off.
+          $ip = Get-NetIPConfiguration | Where-Object { $_.IPv4Address -and $_.IPv4DefaultGateway } | Select-Object -First 1
+          if (-not $ip) { throw "the machine has no address or no gateway while choke is on" }
+          Say "address $($ip.IPv4Address.IPAddress) gateway $($ip.IPv4DefaultGateway.NextHop)"
+          $dns = Resolve-DnsName speed.cloudflare.com -ErrorAction Stop | Where-Object { $_.IPAddress } | Select-Object -First 1
+          if (-not $dns) { throw "the resolver answered nothing while choke is on" }
+          Say "resolver answered: speed.cloudflare.com -> $($dns.IPAddress)"
+
+          # A program opened from outside FlowLock, after the mode is on. Edge
+          # because it opens a window of its own and downloads on its own.
+          $edge = @("$env:ProgramFiles(x86)\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $edge) { throw "no browser to open after the mode is on" }
+          $t0 = Get-Date
+          $pb = Start-Process $edge -ArgumentList "--new-window","https://speed.cloudflare.com/__down?bytes=300000000" -PassThru
+          Say "opened after the mode was on: $edge pid=$($pb.Id)"
+          $appeared = $false
+          $gotBytes = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 1
+            try { $s2 = Get-Content $status -Raw | ConvertFrom-Json } catch { continue }
+            $ex = @($s2.chokeExempt)
+            if (-not $appeared -and ($ex -contains "msedge.exe")) {
+              $appeared = $true
+              Say "msedge.exe appeared in the exempt set after $([int]((Get-Date) - $t0).TotalSeconds)s"
+            }
+            $b = ($s2.apps | Where-Object { $_.name -eq "msedge.exe" } | Measure-Object -Property totalDown -Sum).Sum
+            if ($b -gt 500000) { $gotBytes = $true; Say "msedge.exe has downloaded $b bytes after $([int]((Get-Date) - $t0).TotalSeconds)s"; break }
+          }
+          if (-not $appeared) { throw "the program opened after the mode was on never became exempt" }
+          if (-not $gotBytes) { throw "the program opened after the mode was on got no traffic" }
+
+          # And the one that was running before is still at zero.
+          $st3 = Get-Content $status -Raw | ConvertFrom-Json
+          $cutAfter = ($st3.apps | Where-Object { $_.name -eq "zz-choke-a.exe" } | Select-Object -First 1).totalDown
+          if ($null -eq $cutAfter) { $cutAfter = 0 }
+          Say "cut app bytes at the end: $cutAfter"
+          if ($cutAfter -gt 200000) { throw "the app that was not exempt still moved $cutAfter bytes" }
+
+          # FlowLock itself: no internet sockets of its own while a mode is on.
+          $own = @(Get-NetTCPConnection -OwningProcess $p.Id -ErrorAction SilentlyContinue |
+                   Where-Object { $_.RemoteAddress -notin @("127.0.0.1", "::1", "0.0.0.0", "::") })
+          $ownU = @(Get-NetUDPEndpoint -OwningProcess $p.Id -ErrorAction SilentlyContinue |
+                    Where-Object { $_.LocalAddress -notin @("127.0.0.1", "::1") })
+          Say "FlowLock sockets: tcp=$($own.Count) udp=$($ownU.Count)"
+          if ($own.Count -gt 0) { throw "FlowLock has an internet connection of its own: $($own | ConvertTo-Json -Compress)" }
+
+          # A picture of the page with the live list on it.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save((Join-Path $log "choke-live.png"))
+          Say "saved choke-live.png"
+
+          Stop-Process -Id $pb.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $pa.Id -Force -ErrorAction SilentlyContinue
+          if (-not $p.HasExited) { $p.CloseMainWindow() | Out-Null; Start-Sleep -Seconds 3 }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Say "RESULT PASS"
+
+      - name: Upload the choke run (log and picture)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlowLock-choke
+          path: dist/choke
+
       - name: Priority scheduler self-test (synthetic traffic, no driver)
         shell: pwsh
         timeout-minutes: 2
@@ -657,13 +768,13 @@ jobs:
           }
           "@
           New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("speedtest-eye",11,0,0),@("limits-saver",9,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("voicefix-eye",4,0,0),@("vpn-eye",5,0,0),@("settings-eye",6,0,0),@("features-eye",7,0,0),@("about-eye",8,0,0),@("limits-eye",9,0,0),@("history-eye",10,0,0),@("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("speedtest-ar",11,0,1),@("limits-saver-ar",9,0,1),@("doctor-ar",3,0,1),@("voicefix-ar",4,0,1),@("voicefix-ready",4,0,0),@("vpn-ar",5,0,1),@("vpn-ready",5,0,0),@("vpn-connected",5,0,0),@("vpn-connected-ar",5,0,1),@("vpn-list",5,0,0),@("vpn-list-ar",5,0,1),@("settings-ar",6,0,1),@("features-ar",7,0,1),@("about-ar",8,0,1),@("limits-ar",9,0,1),@("history-ar",10,0,1),@("game-osd",1,0,0),@("game-osd-ar",1,0,1),@("state-engine",0,0,0),@("state-engine-ar",0,0,1),@("state-light",0,0,0),@("state-light-ar",0,0,1),@("state-vpn",2,0,0),@("state-vpn-ar",2,0,1),@("state-panic",0,0,0),@("state-panic-ar",0,0,1),@("state-firstrun",0,0,0),@("state-firstrun-ar",0,0,1)
+          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("speedtest-eye",11,0,0),@("limits-saver",9,0,0),@("limits-choke",9,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("voicefix-eye",4,0,0),@("vpn-eye",5,0,0),@("settings-eye",6,0,0),@("features-eye",7,0,0),@("about-eye",8,0,0),@("limits-eye",9,0,0),@("history-eye",10,0,0),@("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("speedtest-ar",11,0,1),@("limits-saver-ar",9,0,1),@("limits-choke-ar",9,0,1),@("doctor-ar",3,0,1),@("voicefix-ar",4,0,1),@("voicefix-ready",4,0,0),@("vpn-ar",5,0,1),@("vpn-ready",5,0,0),@("vpn-connected",5,0,0),@("vpn-connected-ar",5,0,1),@("vpn-list",5,0,0),@("vpn-list-ar",5,0,1),@("settings-ar",6,0,1),@("features-ar",7,0,1),@("about-ar",8,0,1),@("limits-ar",9,0,1),@("history-ar",10,0,1),@("game-osd",1,0,0),@("game-osd-ar",1,0,1),@("state-engine",0,0,0),@("state-engine-ar",0,0,1),@("state-light",0,0,0),@("state-light-ar",0,0,1),@("state-vpn",2,0,0),@("state-vpn-ar",2,0,1),@("state-panic",0,0,0),@("state-panic-ar",0,0,1),@("state-firstrun",0,0,0),@("state-firstrun-ar",0,0,1)
                     @("apps-light",0,1,0),@("about-light",8,1,0),@("apps-nebula",0,4,0),
                     @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1),
                     @("shell-apps",0,7,0),@("shell-game",1,7,0),@("shell-ping",2,7,0),@("shell-doctor",3,7,0),@("shell-voicefix",4,7,0),@("shell-vpn",5,7,0),@("shell-settings",6,7,0),@("shell-features",7,7,0),@("shell-about",8,7,0),
                     @("shell-apps-ar",0,7,1),@("shell-game-ar",1,7,1),@("shell-ping-ar",2,7,1),@("shell-doctor-ar",3,7,1),@("shell-voicefix-ar",4,7,1),@("shell-vpn-ar",5,7,1),@("shell-settings-ar",6,7,1),@("shell-features-ar",7,7,1),@("shell-about-ar",8,7,1))
           foreach ($t in $tour) {
-            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "game-osd*") { $extra = " --gamescroll=1" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" } if ($t[0] -like "limits-saver*") { $extra = " --limits=3" } if ($t[0] -like "voicefix-confirm") { $extra = " --vf-confirm" }; if ($t[0] -like "voicefix-ready") { $extra = " --vf-ready" }; if ($t[0] -like "vpn-connected*") { $extra = " --vpn-demo=3 --relay-demo" }; if ($t[0] -like "vpn-ready") { $extra = " --vpn-demo=1 --relay-demo" }; if ($t[0] -like "vpn-list*") { $extra = " --vpn-demo=1 --relay-demo --vpn-list=1" }
+            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "game-osd*") { $extra = " --gamescroll=1" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" } if ($t[0] -like "limits-saver*") { $extra = " --limits=3" }; if ($t[0] -like "limits-choke*") { $extra = " --limits=3 --saver-on --saver-mode=1" } if ($t[0] -like "voicefix-confirm") { $extra = " --vf-confirm" }; if ($t[0] -like "voicefix-ready") { $extra = " --vf-ready" }; if ($t[0] -like "vpn-connected*") { $extra = " --vpn-demo=3 --relay-demo" }; if ($t[0] -like "vpn-ready") { $extra = " --vpn-demo=1 --relay-demo" }; if ($t[0] -like "vpn-list*") { $extra = " --vpn-demo=1 --relay-demo --vpn-list=1" }
             if ($t[0] -like "state-engine*") { $extra = " --banner-demo=1" }
             if ($t[0] -like "state-light*") { $extra = " --banner-demo=2" }
             if ($t[0] -like "state-vpn*") { $extra = " --banner-demo=3" }

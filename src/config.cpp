@@ -135,6 +135,8 @@ bool Config::loadText(const std::string& text) {
     saverLevel = j.value("saverLevel", saverLevel);
     saverApp = j.value("saverApp", saverApp);
     saverKeep = j.value("saverKeep", saverKeep);
+    saverMode = j.value("saverMode", saverMode) == 1 ? 1 : 0;
+    chokeKeep = j.value("chokeKeep", chokeKeep);
     doPrior = j.value("doPrior", doPrior);
     // Save Mode never comes back on by itself: a limiter that outlives the
     // window it was switched on from is the thing that cannot be forgiven.
@@ -226,6 +228,8 @@ std::string Config::saveText() {
     j["saverLevel"] = saverLevel;
     j["saverApp"] = saverApp;
     j["saverKeep"] = saverKeep;
+    j["saverMode"] = saverMode;
+    j["chokeKeep"] = chokeKeep;
     j["doPrior"] = doPrior;
     j["strictCut"] = strictCut;
     j["overlay"] = overlay;

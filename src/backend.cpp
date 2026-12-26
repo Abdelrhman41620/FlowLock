@@ -180,6 +180,13 @@ void Backend::applyStatus(const std::string& text) {
   r.saverDoState = j.value("saverDoState", 0);
   r.saverDoKB = (uint32_t)j.value("saverDoKB", 0);
   r.saverInFront = j.value("saverInFront", std::string());
+  r.chokeOn = j.value("chokeOn", false);
+  r.chokeCut = j.value("chokeCut", 0);
+  r.chokeUnattributed = j.value("chokeUnattributed", 0);
+  r.chokeExempt.clear();
+  if (j.contains("chokeExempt") && j["chokeExempt"].is_array()) {
+    for (auto& v : j["chokeExempt"]) r.chokeExempt.push_back(v.get<std::string>());
+  }
   r.prioClamping = j.value("prioClamping", false);
   r.panic = j.value("panic", false);
   r.engaged = j.value("gameMode", false);
@@ -310,6 +317,30 @@ uint32_t Backend::saverDoKB() const {
   std::lock_guard<std::mutex> lk(mu_);
   return r_.saverDoKB;
 }
+bool Backend::chokeOn() const {
+  if (eng_) return eng_->chokeOn();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.chokeOn;
+}
+
+std::vector<std::string> Backend::chokeExempt() const {
+  if (eng_) return eng_->chokeExempt();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.chokeExempt;
+}
+
+int Backend::chokeCut() const {
+  if (eng_) return eng_->chokeCut();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.chokeCut;
+}
+
+int Backend::chokeUnattributed() const {
+  if (eng_) return eng_->chokeUnattributed();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.chokeUnattributed;
+}
+
 std::string Backend::saverInFront() const {
   if (eng_) return eng_->saverInFront();
   std::lock_guard<std::mutex> lk(mu_);
