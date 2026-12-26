@@ -28,8 +28,6 @@ jobs:
       - name: Configure
         # github.sha is substituted into the script before it runs: no shell quoting involved.
         run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_BUILD=${{ github.sha }}
-      - name: Build
-        run: cmake --build build
       - name: Glyph coverage (every character the interface draws is in the atlas)
         shell: pwsh
         run: |
@@ -39,6 +37,8 @@ jobs:
           # runs before the build so a missing glyph fails in seconds, naming
           # the character and the line.
           python scripts/glyph_coverage.py
+      - name: Build
+        run: cmake --build build
       - name: Package
         shell: pwsh
         run: |
