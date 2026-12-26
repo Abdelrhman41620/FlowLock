@@ -110,6 +110,23 @@ bool Toggle(const char* id, bool* v, const Theme& t) {
 // helpers keeps every call site readable: Txt for a line, TxtWrap for a
 // paragraph, TxtCell for text inside a table cell.
 bool gRtl = false;
+
+// Dear ImGui has neither shaping nor bidi of its own, so every Arabic string it
+// draws has to be shaped and reordered first. The interface's own literals go
+// through this in Tr(); a name that arrives at runtime - an app, a game's exe, a
+// rule's target - reaches the screen here instead, or it is drawn in logical
+// order with isolated letters and reads reversed.
+std::string RtlText(const std::string& logical) { return gRtl ? ShapeArabicUtf8(logical) : logical; }
+
+// Truncation has to take a whole character. A shaped Arabic glyph is three
+// bytes, and cutting one in half draws a box where a letter was.
+void PopUtf8(std::string& s) {
+  while (!s.empty()) {
+    const unsigned char c = (unsigned char)s.back();
+    s.pop_back();
+    if ((c & 0xC0) != 0x80) break;
+  }
+}
 // The theme the current page is drawn in, for the helpers that style body text
 // without being handed one.
 const Theme* gBodyTheme = nullptr;
@@ -2423,9 +2440,9 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       if (tag) tagW = ImGui::CalcTextSize(tag).x + 14 * scale_;
       SetSize(1.0f);
       const float room3 = nameW - (tag ? tagW + 8 * scale_ : 0.f);
-      std::string shown = r.name;
+      std::string shown = RtlText(r.name);
       if (ImGui::CalcTextSize(shown.c_str()).x > room3) {
-        while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > room3) shown.pop_back();
+        while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > room3) PopUtf8(shown);
         shown += "...";
       }
       const float nameY = rp.y + rowH2 * 0.5f - ImGui::GetTextLineHeight() * 0.5f;
@@ -2792,7 +2809,7 @@ void UiRuntime::drawApps() {
 static std::string FitName(const std::string& name, float maxW) {
   if (ImGui::CalcTextSize(name.c_str()).x <= maxW) return name;
   std::string out = name;
-  while (!out.empty() && ImGui::CalcTextSize((out + "...").c_str()).x > maxW) out.pop_back();
+  while (!out.empty() && ImGui::CalcTextSize((out + "...").c_str()).x > maxW) PopUtf8(out);
   return out + "...";
 }
 
@@ -2813,6 +2830,7 @@ void UiRuntime::drawGame() {
   lk.unlock();
   bool changed = false;
   std::string det = st_->eng->detectedGame();
+  const std::string detShown = RtlText(det);
   bool engaged = st_->eng->engaged();
 
   if (g_gameScrollDemo > 0) {
@@ -2878,7 +2896,7 @@ void UiRuntime::drawGame() {
     ImGui::SameLine(0, 18 * scale_);
     ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
     ImGui::AlignTextToFramePadding();
-    Txt(det.c_str());
+    Txt(detShown.c_str());
     ImGui::PopStyleColor();
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
@@ -2893,7 +2911,7 @@ void UiRuntime::drawGame() {
     if (!det.empty()) {
       ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
       ImGui::AlignTextToFramePadding();
-      Txt(det.c_str());
+      Txt(detShown.c_str());
       ImGui::PopStyleColor();
       ImGui::SameLine(0, 18 * scale_);
       if (engaged) {
@@ -3032,9 +3050,9 @@ void UiRuntime::drawGame() {
       if (gRtl) {
         if (quietRemove("r")) rm = (int)i;
         ImGui::SameLine();
-        TxtEnd(FitName(v[i], nameW).c_str());
+        TxtEnd(FitName(RtlText(v[i]), nameW).c_str());
       } else {
-        Txt(FitName(v[i], nameW).c_str());
+        Txt(FitName(RtlText(v[i]), nameW).c_str());
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 90 * scale_);
         if (quietRemove("r")) rm = (int)i;
       }
@@ -3070,10 +3088,13 @@ void UiRuntime::drawGame() {
     if (ImGui::BeginCombo(comboId, Tr("add_running", lang))) {
       for (auto& r : rows_) {
         if (std::find(list.begin(), list.end(), r.name) != list.end()) continue;
-        if (ImGui::Selectable(r.name.c_str())) {
+        const std::string shownName = RtlText(r.name);
+        ImGui::PushID(r.name.c_str());
+        if (ImGui::Selectable(shownName.c_str())) {
           list.push_back(r.name);
           changed = true;
         }
+        ImGui::PopID();
       }
       ImGui::EndCombo();
     }
@@ -3704,8 +3725,9 @@ void UiRuntime::drawLimits() {
       const float minX = ImGui::GetWindowContentRegionMin().x;
       // The four level pills sit at the reading end of the row, which is the
       // left edge in Arabic; the name and its rate stay against the right one.
+      const std::string prioName = RtlText(r.name);
       const float pairLeft =
-          TxtPairCol(r.name.c_str(), t.text, rateTxt.c_str(), t.dim, 10 * scale_, 12.f / 15.f);
+          TxtPairCol(prioName.c_str(), t.text, rateTxt.c_str(), t.dim, 10 * scale_, 12.f / 15.f);
       const bool room = gRtl ? (minX + cw + 8 * scale_ <= pairLeft)
                              : (maxX - cw > ImGui::GetCursorPosX() + 8);
       if (room) ImGui::SameLine(gRtl ? minX : maxX - cw);
@@ -3748,8 +3770,8 @@ void UiRuntime::drawLimits() {
       // Name and usage on one line, mirrored in Arabic and never run past the
       // card edge: it has to read whole in both directions.
       const std::string ut = BytesText(st.used) + " " + Tr("q_of", lang) + " " + BytesText(st.limit);
-      TxtPairCol(d.app == "*" ? Tr("q_machine", lang) : d.app.c_str(), t.text, ut.c_str(), t.dim,
-                 10 * scale_, 12.f / 15.f);
+      const std::string quotaApp = (d.app == "*") ? Tr("q_machine", lang) : RtlText(d.app);
+      TxtPairCol(quotaApp.c_str(), t.text, ut.c_str(), t.dim, 10 * scale_, 12.f / 15.f);
       QuotaBar((double)st.used, (double)st.limit, t, ImGui::GetContentRegionAvail().x, 6 * scale_);
       // The controls mirror with the reading direction, and the amount carries
       // its unit: a bare "0" beside a "Top up" button is a field he has to guess.
@@ -3901,7 +3923,8 @@ void UiRuntime::drawLimits() {
       // One rule, laid out in the reading direction: the handle that reorders it
       // sits at the reading start, the two rates carry their unit, and the two
       // switches and the delete sit at the reading end.
-      const char* nameTxt = r.app.empty() ? Tr("f_any", lang) : r.app.c_str();
+      const std::string ruleName = RtlText(r.app);
+      const char* nameTxt = r.app.empty() ? Tr("f_any", lang) : ruleName.c_str();
       char spec[128];
       if (r.prefixBits) {
         std::snprintf(spec, sizeof spec, "%s/%d  %u  %u  %s", connlimit::ToText(r.remoteV4).c_str(), (int)r.prefixBits,
@@ -4468,11 +4491,13 @@ void UiRuntime::drawHistory() {
     // Five pieces on one line, in reading order: the time at the reading start,
     // then the app, where it went, what was decided and by which rule. In
     // Arabic the same row runs right to left.
-    const char* appTxt = e.app.empty() ? "-" : e.app.c_str();
+    const std::string logApp = e.app.empty() ? std::string("-") : RtlText(e.app);
+    const char* appTxt = logApp.c_str();
     std::string rem = e.remote.empty() ? std::string("-") : e.remote;
     if (e.remotePort) rem += ":" + std::to_string(e.remotePort);
     const std::string verdictTxt = VerdictText(e.verdict, lang);
-    const char* ruleTxt = e.rule.empty() ? "-" : e.rule.c_str();
+    const std::string logRule = e.rule.empty() ? std::string("-") : RtlText(e.rule);
+    const char* ruleTxt = logRule.c_str();
     SetSize(12.f / 15.f);
     float lw[5] = {ImGui::CalcTextSize(when).x, 0.f, ImGui::CalcTextSize(rem.c_str()).x,
                    ImGui::CalcTextSize(verdictTxt.c_str()).x, ImGui::CalcTextSize(ruleTxt).x};
