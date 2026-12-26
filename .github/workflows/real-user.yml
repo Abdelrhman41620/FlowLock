@@ -71,22 +71,38 @@ jobs:
             $bmp.Save("shots/$name.png")
             $bmp.Dispose(); $g.Dispose()
           }
-          # Two apps running from paths that are not ASCII, which is where a
-          # byte-widened path turns into the wrong path and the row loses its
-          # icon. Notepad carries its own icon, so an empty slot is visible.
-          # A copy of curl, so the row has its own icon and real traffic: the Apps
-          # list only shows apps that are moving bytes, and an idle process would
-          # leave the very row this is meant to photograph out of the picture.
+          # A copy of curl carries its own icon and moves real traffic, which is
+          # what puts a row in the Apps list at all.
+          # The proof is an A/B on one exe: the same copy at an ASCII path and at
+          # a path that is not ASCII, both moving real traffic, so the two rows
+          # can be compared in one picture. If the Arabic row is missing or blank
+          # while the ASCII row is not, the path is what broke it.
           $traffic = "https://speed.cloudflare.com/__down?bytes=200000000"
-          foreach ($p2 in @("$env:SystemDrive\FlowLockTest\اختبار", "$env:SystemDrive\FlowLockTest\тест")) {
-            New-Item -ItemType Directory -Force $p2 | Out-Null
-            $leaf = Split-Path $p2 -Leaf
-            $marker = Join-Path $p2 "zz-$leaf.exe"
+          $markers = @(
+            @{ Dir = "$env:SystemDrive\FlowLockTest\ascii"; Name = 'zz-ascii.exe' },
+            @{ Dir = "$env:SystemDrive\FlowLockTest\اختبار"; Name = 'zz-اختبار.exe' }
+          )
+          $started = @()
+          foreach ($m in $markers) {
+            New-Item -ItemType Directory -Force $m.Dir | Out-Null
+            $marker = Join-Path $m.Dir $m.Name
             Copy-Item "$env:WINDIR\System32\curl.exe" $marker -Force
-            Start-Process $marker -ArgumentList "-s","-o","NUL","--max-time","240","--limit-rate","300k",$traffic -WindowStyle Hidden | Out-Null
-            Write-Host "RUN started $marker with a download"
+            $out = Join-Path $env:RUNNER_TEMP ("marker-" + $m.Name + ".out.txt")
+            $err = Join-Path $env:RUNNER_TEMP ("marker-" + $m.Name + ".err.txt")
+            $proc = Start-Process -FilePath $marker -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err -ArgumentList "-s","-o","NUL","--max-time","600","--limit-rate","400k",$traffic
+            $started += @{ Name = $m.Name; Proc = $proc; Out = $out; Err = $err; Marker = $marker }
+            Write-Host "RUN started $marker with a download, pid $($proc.Id)"
           }
-          Start-Sleep -Seconds 3
+          Start-Sleep -Seconds 8
+          foreach ($s in $started) {
+            if ($s.Proc.HasExited) {
+              $e = (Get-Content $s.Err -Raw -ErrorAction SilentlyContinue)
+              Write-Host "RUN marker $($s.Name) exited with code $($s.Proc.ExitCode), stderr: $e"
+            } else {
+              Write-Host "RUN marker $($s.Name) is still downloading, so it is moving bytes"
+            }
+          }
+          Start-Sleep -Seconds 2
           # Every tab the sidebar has, in English and in Arabic.
           $tabs = @{ 'apps'=0; 'game'=1; 'ping'=2; 'doctor'=3; 'voicefix'=4; 'vpn'=5; 'settings'=6; 'features'=7; 'about'=8; 'limits'=9; 'history'=10 }
           foreach ($lang in 0,1) {
