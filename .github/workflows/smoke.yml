@@ -56,38 +56,49 @@ jobs:
           if (-not (Test-Path $app)) { throw "the app is not in Program Files\FlowLock" }
           Write-Host "SMOKE app-present"
 
-      - name: First run brings the service up, the way a logon does
+      - name: First run brings its own engine up, the way opening the app does
         shell: pwsh
         run: |
-          # The installer registers no service on purpose: it registers a logon task
-          # that starts the tray, and the app installs the service itself. So this
-          # follows that path instead of asserting a service the installer never
-          # creates - and if the app does not bring it up, that is the defect this
-          # test exists to find.
-          # The installer's autostart task is optional and unchecked by default,
-          # and a default install registers no service either: the app installs it
-          # when it first runs. So the truthful first-run path is what a person
-          # does - open the app - and the task is reported, not required.
+          # What ships: the installer registers no service at any version, no
+          # path in the app creates one, and the window runs the engine itself
+          # when no service is there (main.cpp remote mode). So the first-run
+          # path a person takes is: open the app, and the app's own engine comes
+          # up. That is what this asserts. The service is reported, not required:
+          # only an explicit --service-install creates it, which is CI's job and
+          # not a user's.
           $task = Get-ScheduledTask -TaskName "FlowLock" -ErrorAction SilentlyContinue
           Write-Host "SMOKE logon-task=$([bool]$task) (unchecked by default: a default install registers none)"
+          $svc = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
+          Write-Host "SMOKE service-present=$([bool]$svc) (expected False: nothing in the product creates it)"
           $app = Join-Path $env:ProgramFiles "FlowLock\FlowLock.exe"
           if (-not (Test-Path $app)) { throw "the app is not in Program Files\FlowLock" }
+          $status = Join-Path $env:APPDATA "FlowLock\status.json"
+          Remove-Item $status -Force -ErrorAction SilentlyContinue
           $p = Start-Process -FilePath $app -ArgumentList "--tray" -PassThru
           $deadline = (Get-Date).AddSeconds(90)
-          $s = $null
+          $j = $null
           do {
             Start-Sleep -Milliseconds 750
-            $s = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
-          } while (-not $s -and (Get-Date) -lt $deadline)
-          if (-not $s) {
+            if (Test-Path $status) {
+              try { $j = Get-Content $status -Raw | ConvertFrom-Json } catch { $j = $null }
+            }
+          } while ((-not $j -or -not $j.engineOk) -and (Get-Date) -lt $deadline)
+          if (-not $j) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            throw "the first run installed no service"
+            throw "the first run wrote no status.json"
           }
-          do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
-          Write-Host "SMOKE service=$($s.Status)"
+          Write-Host "SMOKE status engineOk=$($j.engineOk) serviceMode=$($j.serviceMode) serviceConnected=$($j.serviceConnected) version=$($j.version)"
+          $alive = -not $p.HasExited
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
-          if ($s.Status -ne "Running") { throw "the service did not reach Running" }
+          if (-not $j.engineOk) {
+            throw "the first run's own engine never came up (engineOk=$($j.engineOk) serviceMode=$($j.serviceMode))"
+          }
+          if ($j.serviceMode) {
+            throw "the window ran as a client of a service on a machine that has none"
+          }
+          if (-not $alive) { throw "the app exited on first run" }
+          Write-Host "SMOKE first-run engine up, owned by the window"
 
       - name: First run writes its files
         shell: pwsh
