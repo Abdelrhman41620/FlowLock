@@ -76,7 +76,25 @@ jobs:
           # exe: the same copy at an ASCII path and at a path that is not ASCII,
           # so the two rows can be compared in one picture. If the Arabic row is
           # missing or blank while the ASCII row is not, the path is what broke it.
-          $script:traffic = "https://speed.cloudflare.com/__down?bytes=4000000000"
+          # Which download URL actually delivers a body on this runner is a fact
+          # about the runner, not about the app, so it is measured here and the
+          # first one that moves more than 2 MB is the one the markers use.
+          $candidates = @(
+            "https://speed.cloudflare.com/__down?bytes=200000000",
+            "https://speed.hetzner.de/100MB.bin",
+            "https://proof.ovh.net/files/100Mb.dat",
+            "https://ash-speed.hetzner.com/100MB.bin",
+            "http://ipv4.download.thinkbroadband.com/100MB.zip"
+          )
+          $script:traffic = $null
+          foreach ($u in $candidates) {
+            $r = & "$env:WINDIR\System32\curl.exe" -s -o NUL --max-time 8 --limit-rate 500k -w "%{http_code} %{size_download} %{time_total}" $u 2>&1
+            Write-Host "RUN probe $u -> exit=$LASTEXITCODE $r"
+            $f = ("$r".Trim() -split '\s+')
+            if (-not $script:traffic -and $LASTEXITCODE -eq 0 -and $f.Count -ge 2 -and [int64]$f[1] -gt 2000000) { $script:traffic = $u }
+          }
+          if (-not $script:traffic) { throw "no download URL delivered a body on this runner, so the icon proof cannot be set up" }
+          Write-Host "RUN markers will download $script:traffic"
           $markers = @(
             @{ Dir = "$env:SystemDrive\FlowLockTest\ascii"; Name = 'zz-ascii.exe' },
             @{ Dir = "$env:SystemDrive\FlowLockTest\اختبار"; Name = 'zz-اختبار.exe' }
