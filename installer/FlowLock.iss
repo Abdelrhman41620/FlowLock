@@ -74,7 +74,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 ; adapter is created for FlowLock to bind to. Both steps are silent, and the
 ; uninstall removes the adapter again.
 Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\openvpn\driver\OemVista.inf"" /install"; Flags: runhidden waituntilterminated; StatusMsg: "Installing the VPN adapter driver..."; Check: FileExists(ExpandConstant('{app}\openvpn\driver\OemVista.inf'))
-Filename: "{app}\openvpn\tapctl.exe"; Parameters: "create --name ""FlowLock VPN"""; Flags: runhidden waituntilterminated; Check: FileExists(ExpandConstant('{app}\openvpn\tapctl.exe'))
+Filename: "{app}\openvpn\tapctl.exe"; Parameters: "create --name ""FlowLock VPN"""; Flags: runhidden waituntilterminated; Check: AdapterMissing
 Filename: "{sys}\schtasks.exe"; Parameters: "/Create /TN ""FlowLock"" /TR ""\""{app}\{#AppExe}\"" --tray"" /SC ONLOGON /RL HIGHEST /F"; Flags: runhidden; Tasks: autostart
 ; FlowLock.exe carries requireAdministrator in its manifest. Post-install entries
 ; default to the original (non-elevated) user token, and CreateProcess from there
@@ -99,6 +99,49 @@ Filename: "{app}\{#AppExe}"; Parameters: "--purge-rules"; Flags: runhidden waitu
 // WinDivert64.sys locked until the service is stopped. Deleting the service
 // lets the driver unload; without this, installing over a used install failed
 // with DeleteFile code 5 (access denied) on WinDivert64.sys.
+// The WinDivert driver service is not ours to delete unless we created it:
+// another program on the machine may be using the same driver, and stopping it
+// under that program is not this installer's business. Ownership is recorded
+// once, at the install that found no WinDivert service already running, and the
+// record lives beside the app so an install-over keeps it.
+function DriverMarker: String;
+begin
+  Result := ExpandConstant('{app}\.flowlock-driver-owned');
+end;
+
+function OwnsDriver(): Boolean;
+begin
+  Result := FileExists(DriverMarker);
+end;
+
+procedure NoteDriverOwnership();
+begin
+  if OwnsDriver() then exit;
+  if ServiceExists('WinDivert') or ServiceExists('WinDivert1.4') then begin
+    Log('WinDivert was already installed by something else; leaving it alone');
+    exit;
+  end;
+  ForceDirectories(ExpandConstant('{app}'));
+  SaveStringToFile(DriverMarker, 'FlowLock created the WinDivert service on this machine.' + #13#10, False);
+  Log('WinDivert was not present; FlowLock owns the service it creates');
+end;
+
+// The VPN adapter is created once. Creating it again on an upgrade would leave
+// a second "FlowLock VPN" adapter behind.
+function AdapterMissing(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := True;
+  if not FileExists(ExpandConstant('{app}\openvpn\tapctl.exe')) then begin
+    Result := False;
+    exit;
+  end;
+  if Exec(ExpandConstant('{sys}\netsh.exe'), 'interface show interface name="FlowLock VPN"', '',
+          SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := ResultCode <> 0;
+end;
+
 procedure KillAppAndDriver;
 var
   ResultCode: Integer;
@@ -106,10 +149,13 @@ var
   I: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im FlowLock.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\sc.exe'), 'stop WinDivert', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\sc.exe'), 'stop WinDivert1.4', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\sc.exe'), 'delete WinDivert', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\sc.exe'), 'delete WinDivert1.4', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if OwnsDriver() then begin
+    Exec(ExpandConstant('{sys}\sc.exe'), 'stop WinDivert', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{sys}\sc.exe'), 'stop WinDivert1.4', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{sys}\sc.exe'), 'delete WinDivert', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{sys}\sc.exe'), 'delete WinDivert1.4', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end else
+    Log('WinDivert is not FlowLock''s; not stopping or deleting it');
   // The kernel can take a moment to unload the driver image; give the old
   // driver file a few seconds to become deletable. If it still will not go,
   // Inno's own extraction (restartreplace above) finishes the job on reboot.
@@ -137,6 +183,7 @@ begin
   if CurStep = ssInstall then
     KillAppAndDriver;
   if CurStep = ssPostInstall then begin
+    NoteDriverOwnership();
     Dir := ExpandConstant('{userappdata}\FlowLock');
     ForceDirectories(Dir);
     Cfg := Dir + '\config.json';

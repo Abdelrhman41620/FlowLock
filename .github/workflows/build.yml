@@ -109,7 +109,6 @@ jobs:
       - name: OpenVPN over TCP 443 connect test (the bundled client, the app's own path)
         shell: pwsh
         timeout-minutes: 14
-        continue-on-error: true
         run: |
           # The same test as the L2TP one, but through the bundled client: the app
           # writes the relay's config with proto tcp and port 443, starts the
@@ -191,7 +190,6 @@ jobs:
       - name: Light mode self-test (firewall rule + QoS policy, no driver)
         shell: pwsh
         timeout-minutes: 4
-        continue-on-error: true
         run: |
           $d = Join-Path $env:APPDATA "FlowLock"
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--selftest-light" -PassThru -Wait
@@ -200,7 +198,6 @@ jobs:
       - name: Connection Doctor tests (no driver)
         shell: pwsh
         timeout-minutes: 4
-        continue-on-error: true
         run: |
           $d = Join-Path $env:APPDATA "FlowLock"
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--selftest-doctor" -PassThru -Wait
@@ -228,6 +225,7 @@ jobs:
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--quota-selftest" -PassThru -Wait
           Write-Host "TEST quota-selftest exit=$($p.ExitCode)"
           Get-Content (Join-Path $env:APPDATA "FlowLock\quota-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST quota $_" }
+          if ($p.ExitCode -ne 0) { throw "quota logic self-test failed" }
       - name: History and connection log self-test (days, prune, save/load, CSV, log cap)
         shell: pwsh
         timeout-minutes: 2
@@ -441,7 +439,6 @@ jobs:
       - name: Line measurement (real HTTPS run against the speed endpoints)
         shell: pwsh
         timeout-minutes: 3
-        continue-on-error: true
         run: |
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--linemeasure-test" -PassThru -Wait
           Write-Host "TEST linemeasure exit=$($p.ExitCode)"
@@ -457,7 +454,6 @@ jobs:
       - name: Ping Guard logic self-test (synthetic probes, no driver)
         shell: pwsh
         timeout-minutes: 2
-        continue-on-error: true
         run: |
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--ping-selftest" -PassThru -Wait
           Write-Host "TEST ping-selftest exit=$($p.ExitCode)"
@@ -465,7 +461,6 @@ jobs:
       - name: Match server rule self-test (which flow is the match, no packets)
         shell: pwsh
         timeout-minutes: 2
-        continue-on-error: true
         run: |
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--matchping-selftest" -PassThru -Wait
           Write-Host "TEST matchping-selftest exit=$($p.ExitCode)"
@@ -473,7 +468,6 @@ jobs:
       - name: "Light mode test (no driver: detection, button, real firewall block)"
         shell: pwsh
         timeout-minutes: 8
-        continue-on-error: true
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           Add-Type -Namespace FL -Name WL -MemberDefinition @'
@@ -619,7 +613,6 @@ jobs:
       - name: Screenshot tour
         shell: pwsh
         timeout-minutes: 10
-        continue-on-error: true
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           # The runner sometimes raises a Windows dialog (virtual-memory / paging
@@ -751,7 +744,6 @@ jobs:
       - name: Apps screen at 200% scale
         shell: pwsh
         timeout-minutes: 10
-        continue-on-error: true
         run: |
           # Crispness has to be shown, not claimed: same Apps tab, UI scale 2.0.
           # The desktop is 1024x768, which cannot hold a 200% window whole, so
@@ -809,6 +801,21 @@ jobs:
           $bmp.Save("dist/shots/apps-200.png")
           Write-Host "APPS200 saved dist/shots/apps-200.png"
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+      - name: Every screenshot exists and shows something
+        shell: pwsh
+        run: |
+          # A capture that saved a blank frame is a passing step that proves
+          # nothing, and that is how a question-mark glyph reached a release
+          # picture. A blank 1024x768 frame compresses to a few kilobytes, so
+          # size is the cheap check that the window was actually there.
+          $shots = Get-ChildItem dist/shots -Filter *.png -ErrorAction SilentlyContinue
+          if (-not $shots) { throw "no screenshots were written at all" }
+          $bad = @($shots | Where-Object { $_.Length -lt 20000 })
+          Write-Host "SHOT $($shots.Count) screenshots, smallest $((($shots | Measure-Object Length -Minimum).Minimum)) bytes"
+          if ($bad.Count -gt 0) {
+            $bad | ForEach-Object { Write-Host "SHOT empty or too small: $($_.Name) $($_.Length) bytes" }
+            throw "$($bad.Count) screenshot(s) are empty or too small to show a window"
+          }
       - name: Fetch the relay seed for the installer
         shell: pwsh
         continue-on-error: true
@@ -959,7 +966,6 @@ jobs:
       - name: Voice Fix download selftest (official TalkU release + hash verify)
         shell: pwsh
         timeout-minutes: 4
-        continue-on-error: true
         run: |
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vf-selftest" -PassThru -Wait
           Write-Host "TEST vf-selftest exit=$($p.ExitCode) (0 = official release found on GitHub, downloaded, file matches the published hash; nothing installed)"
@@ -1045,7 +1051,6 @@ jobs:
           }
           Write-Host "PROBE done"
       - name: VPNGate host probe (every address the app will try)
-        continue-on-error: true
         shell: pwsh
         run: |
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-hosts-test" -PassThru -Wait
@@ -1055,7 +1060,6 @@ jobs:
       - name: VPN connect test (real relay, watchdog, repair)
         shell: pwsh
         timeout-minutes: 14
-        continue-on-error: true
         run: |
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP" -PassThru -Wait
           Write-Host "TEST vpn-connect exit=$($p.ExitCode) (0 = connected through a relay, watchdog caught a hangup, internet back)"
@@ -1065,7 +1069,6 @@ jobs:
       - name: Wizard tour (screenshot the setup pages)
         shell: pwsh
         timeout-minutes: 4
-        continue-on-error: true
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory -Force dist/shots | Out-Null
@@ -1222,7 +1225,6 @@ jobs:
       - name: Installer test (silent install, verify, uninstall)
         shell: pwsh
         timeout-minutes: 6
-        continue-on-error: true
         run: |
           $setup = "dist\installer\FlowLock-Setup.exe"
           $target = "C:\Program Files\FlowLock"
@@ -1250,7 +1252,6 @@ jobs:
       - name: Game mode test (detection, button, cut)
         shell: pwsh
         timeout-minutes: 8
-        continue-on-error: true
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           Add-Type -Namespace FL -Name W -MemberDefinition @'
@@ -1345,7 +1346,6 @@ jobs:
       - name: Game mode safety test (game, system, unidentified keep network)
         shell: pwsh
         timeout-minutes: 8
-        continue-on-error: true
         run: |
           # The user's Valorant case: with game mode ON everything died. The cut
           # must spare the game, system/security processes, anti-cheat and any
@@ -1425,7 +1425,6 @@ jobs:
       - name: Idle latency test (running app must not add ping)
         shell: pwsh
         timeout-minutes: 6
-        continue-on-error: true
         run: |
           # The user's report: ping 90ms with the app off, 160-300ms with it
           # running. The intercept handle is the only thing that can cost ping;
@@ -1472,7 +1471,6 @@ jobs:
       - name: Ping Guard measurement (same traffic, clamp off vs on)
         shell: pwsh
         timeout-minutes: 12
-        continue-on-error: true
         run: |
           # What this can and cannot prove. The runner is a datacenter machine,
           # not the user's home line: a quiet link here does not prove the guard
@@ -1559,7 +1557,6 @@ jobs:
       - name: Throttle test (real traffic through WinDivert)
         shell: pwsh
         timeout-minutes: 5
-        continue-on-error: true
         run: |
           $url = "https://speed.cloudflare.com/__down?bytes=3000000"
           $t0 = Get-Date; Invoke-WebRequest $url -OutFile $env:TEMP\a.bin -TimeoutSec 120; $base = ((Get-Date) - $t0).TotalSeconds
@@ -1593,7 +1590,6 @@ jobs:
       - name: Priority test (real traffic through WinDivert, a Low app yields to a Critical one)
         shell: pwsh
         timeout-minutes: 6
-        continue-on-error: true
         run: |
           $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
           $hi = Join-Path $env:TEMP "fl-high.exe"; $lo = Join-Path $env:TEMP "fl-low.exe"
@@ -1634,7 +1630,6 @@ jobs:
       - name: "Quota test (real traffic: an app is blocked once it passes its quota)"
         shell: pwsh
         timeout-minutes: 5
-        continue-on-error: true
         run: |
           $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
           Remove-Item (Join-Path $dir "quota-usage.txt") -Force -ErrorAction SilentlyContinue
@@ -1665,7 +1660,6 @@ jobs:
       - name: Parity shots (Limits and History, after real traffic has made real rows)
         shell: pwsh
         timeout-minutes: 8
-        continue-on-error: true
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
@@ -1860,7 +1854,6 @@ jobs:
       - name: Service memory measurement (intercept path, idle and loaded)
         shell: pwsh
         timeout-minutes: 8
-        continue-on-error: true
         run: |
           # Phase 2, second pass: the first one measured the sniff path. This one
           # gives the test app a limit and a quota so the intercept handle opens
@@ -1951,7 +1944,6 @@ jobs:
           }
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
-        continue-on-error: true
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force dist/release/flowlock | Out-Null
@@ -2066,7 +2058,6 @@ jobs:
         with:
           name: FlowLock-shots
           path: dist/shots
-        continue-on-error: true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -2077,19 +2068,16 @@ jobs:
         with:
           name: FlowLock-setup
           path: dist/installer
-        continue-on-error: true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: FlowLock-site-flowlock
           path: dist/release
-        continue-on-error: true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: FlowLock-app
           path: dist/FlowLock-App-*.zip
-        continue-on-error: true
 
   # A tag publishes the two artifacts a person and an app each want: the
   # installer for a first install, the app-only zip for an update in place, and

@@ -57,7 +57,10 @@ bool ResolvePath(const std::string& name, std::string* out) {
     // own icon instead of an empty slot for the rest of the session.
     if (NowSec() - it->second.at < 15.0) return false;
   }
-  std::wstring want(name.begin(), name.end());
+  // name is UTF-8: widening byte by byte turns every non-ASCII character
+  // into two wrong wide characters, the lookup misses and the row ships
+  // with an empty slot.
+  std::wstring want = Widen(name);
   for (auto& c : want) c = (wchar_t)std::towlower(c);
   std::string found;
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -77,7 +80,7 @@ bool ResolvePath(const std::string& name, std::string* out) {
         CloseHandle(h);
         if (!ok) continue;
         std::wstring w(buf, n);
-        found.assign(w.begin(), w.end());
+        found = Narrow(w);
         break;
       } while (Process32NextW(snap, &pe));
     }
@@ -278,7 +281,7 @@ void* Extract(const std::string& name, const std::string& known, ID3D11Device* d
   std::string path = known;
   if (path.empty() && !ResolvePath(name, &path)) return nullptr;
   if (path.empty()) return nullptr;
-  std::wstring wpath(path.begin(), path.end());
+  const std::wstring wpath = Widen(path);
   // The factory is a shell COM object and the window never initialises COM for
   // itself, so it is done around this call and undone before returning. Only a
   // successful or already-initialised call is balanced, so the app's own COM

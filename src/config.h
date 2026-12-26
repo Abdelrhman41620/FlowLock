@@ -75,11 +75,11 @@ struct Config {
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting
   std::atomic<bool> dirty{false};
 
-  void load();
+  bool load();  // false when the file could not be read or was not a JSON object
   void save();
   // The same parse and the same JSON, from and to text. The window asks the
   // service for its settings instead of reading its own copy, and sends a
   // change back the same way, so one file decides what both sides run.
-  void loadText(const std::string& text);
+  bool loadText(const std::string& text);
   std::string saveText();
 };

@@ -29,16 +29,17 @@ static std::filesystem::path ConfigPath() {
 
 std::filesystem::path FlowLockDataDir() { return ConfigPath().parent_path(); }
 
-void Config::load() {
+bool Config::load() {
   std::string text;
   {
     std::ifstream f(ConfigPath());
-    if (f) text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (!f) return false;
+    text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   }
-  loadText(text);
+  return loadText(text);
 }
 
-void Config::loadText(const std::string& text) {
+bool Config::loadText(const std::string& text) {
   std::lock_guard<std::mutex> lk(m);
   games = {"valorant-win64-shipping.exe", "valorant.exe", "cs2.exe", "dota2.exe",
            "fortniteclient-win64-shipping.exe", "overwatch.exe", "r5apex.exe", "leagueoflegends.exe",
@@ -145,8 +146,11 @@ void Config::loadText(const std::string& text) {
         rules[Lower(it.key())] = r;
       }
     }
+    return true;
   } catch (...) {
-    // keep defaults on a corrupt file
+    // Keep the defaults on a corrupt file, and say so: a caller that was told
+    // the reload worked while the old state stayed would be lying to the user.
+    return false;
   }
 }
 

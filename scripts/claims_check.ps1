@@ -14,6 +14,7 @@ $banned = @(
   @{ name = "removes-loss";       pattern = '(removes|fixes|eliminates) (all )?(packet )?loss' },
   @{ name = "guarantee";          pattern = '(?<!not )(?<!no )guarantee' },
   @{ name = "signed-exe";         pattern = '(our|the flowlock) (exe|build|installer) is (code-)?signed' }
+  @{ name = "touches-nothing";    pattern = '(does not|doesn.t|never) (touch|change|modify) (the )?(registry|your (machine|pc|system)|other programs)' }
 )
 
 $files = @()
@@ -21,6 +22,9 @@ $files += Get-ChildItem -Path src -Recurse -Include *.cpp, *.h -File
 $files += Get-ChildItem -Path docs -Recurse -Include *.md -File
 $files += Get-Item README.md
 $files += Get-Item installer/FlowLock.iss
+# The site is shipped copy too: a claim the app cannot back does the same damage
+# there as in the window, and it was the site that carried the untrue one.
+$files += Get-ChildItem -Path site -Recurse -Include *.html -File
 
 $hits = 0
 foreach ($f in $files) {

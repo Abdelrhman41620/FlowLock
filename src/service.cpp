@@ -429,8 +429,16 @@ std::string Handle(Engine& eng, Config& cfg, const std::string& body, bool& ok, 
     if (!WriteAtomically(FlowLockDataDir() / L"config.json", text, err))
       return json{{"ok", false}, {"error", err}}.dump();
     // The engine re-reads the config every tick, so loading it here is all a
-    // change needs: no live structure is mutated from this thread.
-    cfg.load();
+    // change needs: no live structure is mutated from this thread. The load has
+    // to be checked: telling the window a change took while the service kept the
+    // old state is the one answer that cannot be recovered from.
+    if (!cfg.load()) {
+      out["reloaded"] = false;
+      out["ok"] = false;
+      ok = false;
+      out["error"] = "the config was written but could not be reloaded";
+      return out.dump();
+    }
     out["reloaded"] = true;
   } else {
     return json{{"ok", false}, {"error", "unknown command: " + c}}.dump();
