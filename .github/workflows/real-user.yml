@@ -78,7 +78,7 @@ jobs:
           # list only shows apps that are moving bytes, and an idle process would
           # leave the very row this is meant to photograph out of the picture.
           $traffic = "https://speed.cloudflare.com/__down?bytes=200000000"
-          foreach ($p2 in @("$env:TEMP\اختبار", "$env:TEMP\тест")) {
+          foreach ($p2 in @("$env:SystemDrive\FlowLockTest\اختبار", "$env:SystemDrive\FlowLockTest\тест")) {
             New-Item -ItemType Directory -Force $p2 | Out-Null
             $leaf = Split-Path $p2 -Leaf
             $marker = Join-Path $p2 "zz-$leaf.exe"
@@ -92,7 +92,9 @@ jobs:
           foreach ($lang in 0,1) {
             foreach ($name in $tabs.Keys) {
               $p = Start-Process -FilePath $app -ArgumentList "--tab=$($tabs[$name]) --theme=0 --lang=$lang --no-firstrun" -PassThru
-              Start-Sleep -Seconds 4
+              # The Apps list fills from live traffic, so it needs longer than a
+              # page that is only text.
+              Start-Sleep -Seconds $(if ($name -eq 'apps') { 12 } else { 4 })
               Shot ("page-$name-" + $(if ($lang -eq 0) { 'en' } else { 'ar' }))
               if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
               Start-Sleep -Milliseconds 400
