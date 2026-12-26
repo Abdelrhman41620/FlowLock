@@ -5,11 +5,10 @@ int g_appIconPx = 20;
 #if defined(_WIN32) && !defined(FLOWLOCK_NO_WINICONS)
 
 #include <windows.h>
-// IImageList and SHGetImageList live in the shell's own header, with the UUID
-// the interface is registered under - without it IID_PPV_ARGS has no GUID to
-// give and the call does not compile. commctrl.h is the image list API for the
-// old HIMAGELIST handles, and the SDK-internal commoncontrols.h is not a public
-// header at all, so neither is included here.
+// The shell's image factory, which renders the exe's own artwork at the pixel
+// size the row asks for. It lives in the shell's own header together with the
+// UUID IID_PPV_ARGS needs; the image-list API is not used at all, so no
+// commctrl.h and no SDK-internal commoncontrols.h.
 #include <objbase.h>
 #include <shobjidl.h>
 #include <d3d11.h>
@@ -190,27 +189,86 @@ void* MakeTexture(ID3D11Device* dev, HICON icon, int px) {
   return out;
 }
 
-// The shell's large list is 32x32, and a 20px row icon is 40 or 60 device
-// pixels at 200% and 300%, so that icon was being stretched and read soft. The
-// jumbo list carries the exe's own 256px artwork; extra-large is the next step
-// down when there is no jumbo entry, and the 32px icon is the last resort.
-HICON IconFromShell(const std::wstring& path) {
-  SHFILEINFOW sfi{};
+// A shell bitmap to a device texture. The pixels are copied out with GetDIBits
+// and un-premultiplied: the factory multiplies colour by alpha, and ImGui
+// blends straight alpha, so without this every icon carries a dark rim.
+void* TextureFromBitmap(ID3D11Device* dev, HBITMAP bmp) {
+  BITMAP bm{};
+  if (!GetObject(bmp, sizeof bm, &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0) return nullptr;
+  const int w = bm.bmWidth, h = bm.bmHeight;
+  std::vector<uint32_t> pix((size_t)w * (size_t)h);
+  BITMAPINFO bi{};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = w;
+  bi.bmiHeader.biHeight = -h;  // top-down, the order the texture wants
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+  HDC screen = GetDC(nullptr);
+  const int lines = screen ? GetDIBits(screen, bmp, 0, (UINT)h, pix.data(), &bi, DIB_RGB_COLORS) : 0;
+  if (screen) ReleaseDC(nullptr, screen);
+  if (lines == 0) return nullptr;
+  bool anyAlpha = false;
+  for (uint32_t& v : pix) {
+    const uint32_t a = v >> 24;
+    if (a == 0) continue;
+    anyAlpha = true;
+    if (a == 255) continue;
+    const uint32_t r = std::min(255u, ((v >> 16) & 0xffu) * 255u / a);
+    const uint32_t g = std::min(255u, ((v >> 8) & 0xffu) * 255u / a);
+    const uint32_t b = std::min(255u, (v & 0xffu) * 255u / a);
+    v = (a << 24) | (r << 16) | (g << 8) | b;
+  }
+  // No alpha at all means this is not the 32bpp icon the factory promises, so
+  // it is refused and the 32px fallback takes over.
+  if (!anyAlpha) return nullptr;
+  D3D11_TEXTURE2D_DESC td{};
+  td.Width = (UINT)w;
+  td.Height = (UINT)h;
+  td.MipLevels = 1;
+  td.ArraySize = 1;
+  td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  td.SampleDesc.Count = 1;
+  td.Usage = D3D11_USAGE_IMMUTABLE;
+  td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  D3D11_SUBRESOURCE_DATA srd{};
+  srd.pSysMem = pix.data();
+  srd.SysMemPitch = (UINT)w * 4;
+  ID3D11Texture2D* tex = nullptr;
+  void* out = nullptr;
+  if (SUCCEEDED(dev->CreateTexture2D(&td, &srd, &tex)) && tex) {
+    ID3D11ShaderResourceView* srv = nullptr;
+    if (SUCCEEDED(dev->CreateShaderResourceView(tex, nullptr, &srv))) out = srv;
+    tex->Release();
+  }
+  return out;
+}
+
+// The exe's own artwork, rendered by the shell at the exact pixel size the row
+// needs: a 40px slot on a 200% screen gets 40 real pixels instead of a fixed
+// 32 or 256px icon stretched to fit. The bitmap comes back 32bpp with
+// premultiplied alpha.
+HBITMAP BitmapFromShell(const std::wstring& path, int px) {
+  IShellItemImageFactory* factory = nullptr;
+  if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&factory))) || !factory)
+    return nullptr;
+  const SIZE want = {px, px};
+  HBITMAP bmp = nullptr;
+  // The cast is what the SDK's own samples carry: the flags are an enum and
+  // the OR of two of them is an int, which C++ will not narrow back on its own.
+  const HRESULT hr =
+      factory->GetImage(want, (SIIGBF)(SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK), &bmp);
+  factory->Release();
+  if (FAILED(hr) || !bmp) return nullptr;
+  return bmp;
+}
+
+// The shell's plain 32px icon. Needs no COM and no factory, so it is what is
+// left when the factory above will not give us anything.
+HICON SmallIconFromShell(const std::wstring& path) {
+  SHFILEINFOW big{};
   // No SHGFI_USEFILEATTRIBUTES: the file has to be there, so the icon comes
   // from the exe itself and never from the shell's generic application icon.
-  if (SHGetFileInfoW(path.c_str(), 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX)) {
-    const int lists[2] = {SHIL_JUMBO, SHIL_EXTRALARGE};
-    for (int i = 0; i < 2; i++) {
-      IImageList* list = nullptr;
-      if (SUCCEEDED(SHGetImageList(lists[i], IID_PPV_ARGS(&list))) && list) {
-        HICON icon = nullptr;
-        const HRESULT hr = list->GetIcon(sfi.iIcon, ILD_TRANSPARENT, &icon);
-        list->Release();
-        if (SUCCEEDED(hr) && icon) return icon;
-      }
-    }
-  }
-  SHFILEINFOW big{};
   if (SHGetFileInfoW(path.c_str(), 0, &big, sizeof(big), SHGFI_ICON | SHGFI_LARGEICON) && big.hIcon)
     return big.hIcon;
   return nullptr;
@@ -221,11 +279,19 @@ void* Extract(const std::string& name, const std::string& known, ID3D11Device* d
   if (path.empty() && !ResolvePath(name, &path)) return nullptr;
   if (path.empty()) return nullptr;
   std::wstring wpath(path.begin(), path.end());
-  // The shell image lists are COM objects and the window never initialises COM
-  // for itself, so it is done around this call and undone before returning.
+  // The factory is a shell COM object and the window never initialises COM for
+  // itself, so it is done around this call and undone before returning. Only a
+  // successful or already-initialised call is balanced, so the app's own COM
+  // initialisation is never disturbed.
   const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-  HICON icon = IconFromShell(wpath);
+  HBITMAP bmp = BitmapFromShell(wpath, px);
   if (co == S_OK || co == S_FALSE) CoUninitialize();
+  if (bmp) {
+    void* tex = TextureFromBitmap(dev, bmp);
+    DeleteObject(bmp);
+    if (tex) return tex;
+  }
+  HICON icon = SmallIconFromShell(wpath);
   if (!icon) return nullptr;
   void* tex = MakeTexture(dev, icon, px);
   DestroyIcon(icon);
