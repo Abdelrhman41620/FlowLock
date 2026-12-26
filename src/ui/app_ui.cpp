@@ -2507,12 +2507,21 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       if (fields >= 1) {
         ImGui::SetCursorScreenPos(ImVec2(xDn, ctlY));
         ImGui::SetNextItemWidth(fieldW);
-        if (ImGui::InputInt("##d", &rule.downKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+        if (ImGui::InputInt("##d", &rule.downKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) {
+          changed = true;
+          // The box shows the number that will be enforced, the moment he types
+          // it: a field that quietly keeps 50 while the engine shapes to 200 is
+          // the app changing his number behind his back.
+          if (rule.downKB > 0 && rule.downKB < 200) rule.downKB = 200;
+        }
       }
       if (fields == 2) {
         ImGui::SetCursorScreenPos(ImVec2(xUp, ctlY));
         ImGui::SetNextItemWidth(fieldW);
-        if (ImGui::InputInt("##u", &rule.upKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+        if (ImGui::InputInt("##u", &rule.upKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) {
+          changed = true;
+          if (rule.upKB > 0 && rule.upKB < 200) rule.upKB = 200;
+        }
       }
       ImGui::SetCursorScreenPos(ImVec2(xSw, ctlY));
       if (Toggle("##b", &rule.block, t)) changed = true;

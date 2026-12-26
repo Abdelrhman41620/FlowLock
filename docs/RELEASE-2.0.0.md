@@ -25,6 +25,8 @@ question mark at any scale.
 Nothing about the engine changed in this release: the same shaping, the same game mode,
 the same VPN, the same limits. Install over your current version; your settings are kept.
 
+One limit to know about: a per-app speed limit is enforced from 200 KB/s up. The field holds that as its floor and shows the number it will enforce, so a lower value is raised to 200 rather than accepted and quietly ignored.
+
 ## العربية
 
 شكل جديد، ونفس المحرك من جوه.
@@ -43,3 +45,5 @@ ProgramData، فمفيش حاجة من FlowLock بتفضل على الجهاز �
 
 ومفيش حاجة في المحرك اتغيرت في النسخة دي: نفس التحكم في السرعات، ونفس وضع الألعاب، ونفس
 الـVPN، ونفس الحدود. سطّب فوق النسخة اللي عندك، وإعداداتك بتفضل زي ما هي.
+
+وفيه حاجة واحدة تخص الحدود: حد السرعة لأي تطبيق بيتطبق من 200 كيلوبايت في الثانية وطالع. الخانة بتمسك الرقم ده كأقل حاجة وبتوريك الرقم اللي هيتطبق فعلًا، فأي رقم أقل بيترفع لـ200 بدل ما يتقبل ويتجاهل من غير ما تعرف.
