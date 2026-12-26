@@ -99,6 +99,9 @@ jobs:
           }
           if (-not $script:traffic) { throw "no download URL delivered a body on this runner, so the icon proof cannot be set up" }
           Write-Host "RUN markers will download $script:traffic"
+          # The wrapper this step runs under exits with $LASTEXITCODE, so a curl
+          # that timed out on purpose must not fail the whole step.
+          $global:LASTEXITCODE = 0
           $markers = @(
             @{ Dir = "$env:SystemDrive\FlowLockTest\ascii"; Name = 'zz-ascii.exe' },
             @{ Dir = "$env:SystemDrive\FlowLockTest\اختبار"; Name = 'zz-اختبار.exe' }
