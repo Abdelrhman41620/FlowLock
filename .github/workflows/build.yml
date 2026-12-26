@@ -2117,8 +2117,16 @@ jobs:
           exe=$(find setup -maxdepth 2 -name 'FlowLock-Setup*.exe' | head -1)
           if [ -z "$exe" ]; then echo "no installer in the build artifact"; exit 1; fi
           cp "$exe" "out/FlowLock-$V-setup.exe"
-          zip=$(find app -maxdepth 2 -name 'FlowLock-App-*.zip' | head -1)
-          if [ -n "$zip" ]; then cp "$zip" "out/FlowLock-App-$V.zip"; fi
+          # The app artifact carries two zips: the update, and the deliberately
+          # broken fixture the self-update test refuses. Naming the update by its
+          # version is not enough on its own, because find returns directory order,
+          # so the fixture is excluded by name and by size as well. 2.0.0 shipped
+          # with the fixture as its published app asset because of this line.
+          zip=$(find app -maxdepth 2 -name "FlowLock-App-$V.zip" | head -1)
+          if [ -z "$zip" ]; then echo "no app update named for $V in the build artifact"; exit 1; fi
+          case "$zip" in *bad*) echo "picked the broken fixture: $zip"; exit 1;; esac
+          if [ "$(stat -c%s "$zip")" -lt 100000 ]; then echo "app update is only $(stat -c%s "$zip") bytes: $zip"; exit 1; fi
+          cp "$zip" "out/FlowLock-App-$V.zip"
           cd out
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
