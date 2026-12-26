@@ -1,0 +1,59 @@
+name: throttle sweep
+
+# Does a download cap hold its rate, or only cap it? One 3 MB TCP download at
+# 200 KB/s, 50 KB/s and 1 MB/s, each run long enough to settle, printing the
+# achieved rate so the answer is a number and not an opinion.
+on:
+  workflow_dispatch:
+
+jobs:
+  sweep:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch dependencies
+        shell: pwsh
+        run: ./scripts/fetch_deps.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/FlowLock | Out-Null
+          Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
+      - name: Measure a 3 MB download at three caps
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          $url = "https://speed.cloudflare.com/__down?bytes=3000000"
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $t0 = Get-Date; Invoke-WebRequest $url -OutFile "$env:TEMP\base.bin" -TimeoutSec 120
+          $base = ((Get-Date) - $t0).TotalSeconds
+          $baseKB = [math]::Round((Get-Item "$env:TEMP\base.bin").Length / 1024 / $base, 1)
+          Write-Host "SWEEP uncapped: $([math]::Round($base,2)) s, $baseKB KB/s"
+          foreach ($capKB in @(200, 50, 1024)) {
+            '{"rules":{"pwsh.exe":{"downKB":' + $capKB + ',"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+            Start-Sleep -Seconds 6
+            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if ($st) { Write-Host "SWEEP cap=$capKB intercept=$($st.interceptOn) queueMs=$($st.memQueueTimeMs)" }
+            $f = "$env:TEMP\c$capKB.bin"
+            Remove-Item $f -Force -ErrorAction SilentlyContinue
+            $t0 = Get-Date
+            $done = $false
+            try { Invoke-WebRequest $url -OutFile $f -TimeoutSec 180; $done = $true } catch { Write-Host "SWEEP cap=$capKB error: $($_.Exception.Message)" }
+            $secs = ((Get-Date) - $t0).TotalSeconds
+            $got = (Get-Item $f -ErrorAction SilentlyContinue).Length
+            $rate = if ($secs -gt 0 -and $got) { [math]::Round($got / 1024 / $secs, 1) } else { 0 }
+            $pct = if ($capKB -gt 0) { [math]::Round(100.0 * $rate / $capKB, 1) } else { 0 }
+            Write-Host "SWEEP cap=$capKB KB/s finished=$done seconds=$([math]::Round($secs,2)) bytes=$got achieved=$rate KB/s ($pct% of the cap)"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 3
+          }
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
