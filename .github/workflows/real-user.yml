@@ -33,19 +33,6 @@ jobs:
           Write-Host "RUN installer $($exe.FullName) $($exe.Length) bytes"
           Write-Host "RUN installer sha256 $((Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower())"
           $exe.FullName | Set-Content "$env:RUNNER_TEMP\setup-path.txt"
-      - name: Another program's WinDivert service, before FlowLock is anywhere near it
-        shell: pwsh
-        run: |
-          # The audit's first blocker: FlowLock must not delete a WinDivert
-          # service it did not create. This stands one up before the install and
-          # the run checks it is still there after the install and after the
-          # uninstall. It is a user-mode stand-in with the same service name, so
-          # the installer's ownership test sees exactly what it would see with a
-          # real driver service belonging to someone else.
-          sc.exe create WinDivert binPath= "C:\Windows\System32\cmd.exe /c ping -n 600 127.0.0.1 > NUL" start= demand type= own 2>&1 | ForEach-Object { Write-Host "RUN sc $_" }
-          $s = Get-Service WinDivert -ErrorAction SilentlyContinue
-          if (-not $s) { throw "could not stand up the other program's service" }
-          Write-Host "RUN another program's WinDivert exists before the install: $($s.Status)"
       - name: Install it the way the page says
         shell: pwsh
         run: |
@@ -59,13 +46,6 @@ jobs:
           $v = (Get-Item $app).VersionInfo.ProductVersion
           Write-Host "RUN installed app version=$v"
           Write-Host "RUN files $((Get-ChildItem (Join-Path $env:ProgramFiles 'FlowLock') -Recurse -File).Count)"
-          $other = Get-Service WinDivert -ErrorAction SilentlyContinue
-          if (-not $other) { throw "the install deleted another program's WinDivert service" }
-          Write-Host "RUN another program's WinDivert survived the install: $($other.Status)"
-          if (Test-Path (Join-Path $env:ProgramFiles 'FlowLock\.flowlock-driver-owned')) {
-            throw "FlowLock claimed ownership of a driver service it did not create"
-          }
-          Write-Host "RUN FlowLock did not claim the other program's driver service"
       - name: Walk every page, both languages, then the panel and the theme
         shell: pwsh
         timeout-minutes: 20
@@ -160,10 +140,36 @@ jobs:
           if (@($fw).Count -gt 0) { throw "firewall rules survived the uninstall" }
           if (@($qos).Count -gt 0) { throw "QoS policies survived the uninstall" }
           Write-Host "RUN nothing of FlowLock is left on the machine"
-          $other = Get-Service WinDivert -ErrorAction SilentlyContinue
-          if (-not $other) { throw "the uninstall deleted another program's WinDivert service" }
-          Write-Host "RUN another program's WinDivert survived the uninstall: $($other.Status)"
-          Stop-Process -Name "zz-*" -ErrorAction SilentlyContinue
+      - name: Another program's WinDivert survives an install-over and an uninstall
+        shell: pwsh
+        run: |
+          # The first phase of this run installs and runs FlowLock the way a
+          # person does. This phase is the audit's first blocker on its own: a
+          # WinDivert service that FlowLock did not create must survive both an
+          # install over it and an uninstall. It runs after the real-user phase
+          # because a stand-in with that service name stops FlowLock's own driver
+          # from loading - which is FlowLock behaving correctly, but it makes the
+          # app's own pages meaningless, so the two proofs cannot share a phase.
+          $exe = Get-Content "$env:RUNNER_TEMP\setup-path.txt"
+          sc.exe create WinDivert binPath= "C:\\Windows\\System32\\cmd.exe /c ping -n 600 127.0.0.1 > NUL" start= demand type= own 2>&1 | ForEach-Object { Write-Host "RUN sc $_" }
+          $s = Get-Service WinDivert -ErrorAction SilentlyContinue
+          if (-not $s) { throw "could not stand up the other program's service" }
+          Write-Host "RUN another program's WinDivert exists before FlowLock: $($s.Status)"
+          $i = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          Write-Host "RUN install-over-exit=$($i.ExitCode)"
+          $s = Get-Service WinDivert -ErrorAction SilentlyContinue
+          if (-not $s) { throw "the install-over deleted another program's WinDivert service" }
+          if (Test-Path (Join-Path $env:ProgramFiles 'FlowLock\.flowlock-driver-owned')) {
+            throw "FlowLock claimed ownership of a driver service it did not create"
+          }
+          Write-Host "RUN another program's WinDivert survived the install-over, and FlowLock did not claim it"
+          $un = Join-Path $env:ProgramFiles "FlowLock\unins000.exe"
+          $u = Start-Process -FilePath $un -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          Write-Host "RUN uninstall-exit=$($u.ExitCode)"
+          Start-Sleep -Seconds 2
+          $s = Get-Service WinDivert -ErrorAction SilentlyContinue
+          if (-not $s) { throw "the uninstall deleted another program's WinDivert service" }
+          Write-Host "RUN another program's WinDivert survived the uninstall: $($s.Status)"
           sc.exe delete WinDivert 2>&1 | ForEach-Object { Write-Host "RUN sc $_" }
       - uses: actions/upload-artifact@v4
         if: always()
