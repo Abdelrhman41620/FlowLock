@@ -1157,8 +1157,12 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   auto it = pol.rules.find(p.name);
   Rule r;
   if (it != pol.rules.end()) r = it->second;
-  uint64_t down = (uint64_t)std::max(0, r.downKB) * 1024ull;
-  uint64_t up = (uint64_t)std::max(0, r.upKB) * 1024ull;
+  // The floor the shaping layer actually holds. A config written by hand (or by
+  // an older build) can ask for less; enforcing the floor beats passing the
+  // traffic at full speed while the row says it is capped.
+  auto floorKB = [](int kb) { return kb > 0 && kb < 200 ? 200 : kb; };
+  uint64_t down = (uint64_t)std::max(0, floorKB(r.downKB)) * 1024ull;
+  uint64_t up = (uint64_t)std::max(0, floorKB(r.upKB)) * 1024ull;
   // An explicit per-app block never applies to an essential process: the apps
   // table hides those rows and offers no toggle, and this is the second lock.
   // What game mode and panic mute may never cut: essential Windows and

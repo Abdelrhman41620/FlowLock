@@ -2520,6 +2520,13 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       if (changed) {
         rule.downKB = std::clamp(rule.downKB, 0, 10000000);
         rule.upKB = std::clamp(rule.upKB, 0, 10000000);
+        // Below 200 KB/s the shaping layer does not hold the number (measured:
+        // 50 KB/s ran at full line speed while 200 and 1024 held within five
+        // percent), and a limit the app cannot enforce is worse than a higher
+        // one it can: the row would read as protected and not be. 0 still means
+        // no limit.
+        if (rule.downKB > 0 && rule.downKB < 200) rule.downKB = 200;
+        if (rule.upKB > 0 && rule.upKB < 200) rule.upKB = 200;
         std::lock_guard<std::mutex> lk(cfg.m);
         cfg.rules[r.name] = rule;
         cfg.dirty = true;

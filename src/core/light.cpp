@@ -201,7 +201,9 @@ bool LightRules::addBlock(const std::string& path, std::string& err) {
                           (void**)&in);
     if (SUCCEEDED(hr) && in) {
       BSTR name = nullptr, prog = nullptr;
-      std::wstring nm = RuleName(path) + L" (in)";
+      // The inbound rule carries the same prefix as the outbound one, so
+      // unblock removes both by the name it already looks for.
+      std::wstring nm = Widen(std::string("FlowLock block ") + ExeNameOf(path) + " " + Hash8(Lower(path)) + " (in)");
       std::wstring wpath = Widen(path);
       name = SysAllocString(nm.c_str());
       prog = SysAllocString(wpath.c_str());
