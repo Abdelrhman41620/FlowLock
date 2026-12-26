@@ -1170,7 +1170,8 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
       }
       if (queued) return;
     } else {
-      chokeUnattributed_.fetch_add(1, std::memory_order_relaxed);
+      // The table counted this flow once, when its window was spent; sending
+      // the packet does not count it again.
       sendPacket(data, len, addr);
       return;
     }
@@ -2169,7 +2170,9 @@ void Engine::controlLoop() {
     // Published after the policy it belongs to: a packet that sees the mode on
     // also sees the verdicts that go with it, and one that sees it off sees a
     // policy that is already off.
-    chokeOn_.store(pol->saverOn && pol->saverMode == 1);
+    const bool chokeNow = pol->saverOn && pol->saverMode == 1;
+    if (chokeNow && !chokeOn_.load(std::memory_order_relaxed)) chokeGrace_.ResetCounters();
+    chokeOn_.store(chokeNow);
 
     // Detection: what is running, and what the user has in front. This never
     // changes the network; it only decides whether the game-mode button shows.

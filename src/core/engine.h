@@ -165,7 +165,7 @@ class Engine {
   bool chokeOn() const { return chokeOn_.load(); }
   std::vector<std::string> chokeExempt();
   int chokeCut();
-  int chokeUnattributed() const { return chokeUnattributed_.load(); }
+  int chokeUnattributed() const { return (int)chokeGrace_.failedOpen(); }
   // The speed test's own state, and the endpoint it measures against.
   LineTestInfo lineTest() const;
   std::string lineTestHost();
@@ -405,7 +405,7 @@ class Engine {
   std::mutex graceMu_;
   std::deque<GracePkt> graceQ_;
   void drainGrace();
-  std::atomic<int> chokeUnattributed_{0};
+
   std::atomic<bool> chokeOn_{false};
   // The scan's own state, so it belongs to the engine rather than to a static
   // inside the loop that fills it.

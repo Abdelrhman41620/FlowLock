@@ -93,6 +93,14 @@ class Grace {
     return Send;
   }
 
+  // A new run of the mode starts its own count: the page's line is about what
+  // happened while this mode is on, not since the app started.
+  void ResetCounters() {
+    std::lock_guard<std::mutex> lk(m_);
+    held_ = 0;
+    failedOpen_ = 0;
+  }
+
   // The socket event landed: the flow has an owner, so its window is over.
   void Resolved(const Key& k) {
     std::lock_guard<std::mutex> lk(m_);
