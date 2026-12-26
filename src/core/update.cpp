@@ -133,7 +133,10 @@ bool HttpGet(const std::wstring& url, std::string* mem, const std::wstring& outF
   if (!req) {
     err = "cannot build the request (" + std::to_string(GetLastError()) + ") " + Narrow(url);
   } else {
-    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    // Follow a redirect, never downgrade: a feed that redirects to plain http
+    // would let anything on the path hand us a manifest, and the signature only
+    // covers the payload, not the address it came from.
+    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
     WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
     // A release published a minute ago has to be found on the next press: the
     // URL carries a fresh query string, and the request itself asks anything
@@ -321,10 +324,30 @@ std::wstring BaseUrl() {
   const DWORD n = GetEnvironmentVariableW(L"FLOWLOCK_UPDATE_BASE", buf, 512);
   if (n > 0 && n < 512) {
     std::wstring s(buf, n);
+    // An override is for the test feed on this machine. Anything else has to be
+    // https, because the whole point of the signature is that the payload can
+    // be checked whatever carried it - but an address that is not the site is
+    // not something to follow silently.
+    const bool loopback = s.rfind(L"http://127.0.0.1", 0) == 0 || s.rfind(L"http://localhost", 0) == 0;
+    if (!loopback && s.rfind(L"https://", 0) != 0) return kDefaultBase;
     if (!s.empty() && s.back() != L'/') s += L'/';
     return s;
   }
   return kDefaultBase;
+}
+
+// A version string arrives from the feed and ends up inside a file name. Only
+// the characters a version can contain survive; anything else is dropped, so a
+// manifest cannot steer the write somewhere else.
+std::string PathSafe(const std::string& v) {
+  std::string out;
+  for (char c : v) {
+    const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' ||
+                    c == '-' || c == '_';
+    if (ok) out.push_back(c);
+    if (out.size() >= 32) break;
+  }
+  return out.empty() ? std::string("update") : out;
 }
 
 bool Newer(const std::string& a, const std::string& b) {
@@ -428,7 +451,7 @@ bool VerifyFile(const std::wstring& path, const std::string& sha256Hex, const st
 Result Fetch(const Info& info) {
   Result r;
   const std::wstring dir = UpdateDirPath();
-  const std::wstring finalPath = dir + L"\\FlowLock-" + Widen(info.version) + L"-setup.exe";
+  const std::wstring finalPath = dir + L"\\FlowLock-" + Widen(PathSafe(info.version)) + L"-setup.exe";
   const std::wstring partPath = finalPath + L".part";
   long long got = 0;
   if (!HttpGet(Widen(info.url), nullptr, partPath, &got, r.error)) {
@@ -489,7 +512,7 @@ Result FetchApp(const Info& info, void (*progress)(long long got, long long tota
     return r;
   }
   const std::wstring dir = UpdateDirPath();
-  const std::wstring finalPath = dir + L"\\FlowLock-" + Widen(info.version) + L"-app.zip";
+  const std::wstring finalPath = dir + L"\\FlowLock-" + Widen(PathSafe(info.version)) + L"-app.zip";
   const std::wstring partPath = finalPath + L".part";
   long long got = 0;
   std::string err;

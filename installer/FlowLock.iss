@@ -122,31 +122,30 @@ begin
             and (ResultCode = 0);
 end;
 
-function OwnsDriver(): Boolean;
+// Whether one named service is ours: its binary has to live in our folder. Read
+// from the registry rather than parsed out of sc, so it cannot be fooled by a
+// localised message and cannot match a path that merely contains our folder name.
+function OwnsService(const Name: String): Boolean;
 var
-  ResultCode: Integer;
-  Tmp, Text: String;
-  Buf: AnsiString;
+  Image, AppDir: String;
 begin
-  Result := FileExists(DriverMarker);
-  if Result then exit;
-  // A machine that already ran an older FlowLock has a WinDivert service this
-  // app created but no marker, because the marker arrived with 2.0.0. Ask the
-  // service where its binary is: if it points inside {app}, it is ours.
-  Tmp := ExpandConstant('{tmp}\windivert-path.txt');
-  DeleteFile(Tmp);
-  Exec(ExpandConstant('{cmd}'), '/c sc qc WinDivert | findstr /i "BINARY_PATH_NAME" > "' + Tmp + '"',
-       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Text := '';
-  // LoadStringFromFile takes an AnsiString; sc's output is ASCII.
-  if FileExists(Tmp) and LoadStringFromFile(Tmp, Buf) then begin
-    Text := String(Buf);
-    if Pos(Lowercase(ExpandConstant('{app}')), Lowercase(Text)) > 0 then begin
-      Log('WinDivert points inside the install folder; treating it as ours');
-      Result := True;
-    end;
+  Result := False;
+  if not RegQueryStringValue(HKLM, 'SYSTEM\CurrentControlSet\Services\' + Name, 'ImagePath', Image) then exit;
+  AppDir := Lowercase(ExpandConstant('{app}'));
+  if Pos(AppDir, Lowercase(Image)) > 0 then begin
+    Log(Name + ' points inside the install folder; treating it as ours');
+    Result := True;
   end;
-  DeleteFile(Tmp);
+end;
+
+function OwnsDriver(): Boolean;
+begin
+  // The marker we write when we create it, or a service of that name whose
+  // binary is in our folder. This is only used to decide whether to leave a
+  // marker behind; stopping and deleting are decided per service below,
+  // because "WinDivert1.4" is a name other products use as well and deleting
+  // theirs would take another program's driver away.
+  Result := FileExists(DriverMarker) or OwnsService('WinDivert') or OwnsService('WinDivert1.4');
 end;
 
 procedure NoteDriverOwnership();
@@ -188,13 +187,18 @@ var
   I: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im FlowLock.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  if OwnsDriver() then begin
+  // Per service, not per product: each one is stopped and deleted only when its
+  // own binary lives in our folder.
+  if OwnsService('WinDivert') then begin
     Exec(ExpandConstant('{sys}\sc.exe'), 'stop WinDivert', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Exec(ExpandConstant('{sys}\sc.exe'), 'stop WinDivert1.4', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec(ExpandConstant('{sys}\sc.exe'), 'delete WinDivert', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end else
+    Log('the WinDivert service is not FlowLock''s; not stopping or deleting it');
+  if OwnsService('WinDivert1.4') then begin
+    Exec(ExpandConstant('{sys}\sc.exe'), 'stop WinDivert1.4', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec(ExpandConstant('{sys}\sc.exe'), 'delete WinDivert1.4', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end else
-    Log('WinDivert is not FlowLock''s; not stopping or deleting it');
+    Log('the WinDivert1.4 service is not FlowLock''s; not stopping or deleting it');
   // The kernel can take a moment to unload the driver image; give the old
   // driver file a few seconds to become deletable. If it still will not go,
   // Inno's own extraction (restartreplace above) finishes the job on reboot.
