@@ -531,6 +531,11 @@ jobs:
           $set2 = @($own2 | ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort)" } | Sort-Object -Unique)
           $new = @($set2 | Where-Object { $set1 -notcontains $_ })
           Say "FlowLock sockets: at12s=$($own.Count) at22s=$($own2.Count) established=$($est.Count) new=$($new.Count) [$($set2 -join ',')]"
+          foreach ($c in $own2) {
+            $who = "?"
+            try { $who = (Resolve-DnsName -Name $c.RemoteAddress -Type PTR -ErrorAction Stop | Select-Object -First 1).NameHost } catch { $who = "no ptr" }
+            Say "  socket $($c.RemoteAddress):$($c.RemotePort) state=$($c.State) since=$($c.CreationTime.ToString('HH:mm:ss')) ptr=$who"
+          }
           if ($est.Count -gt 0) { throw "FlowLock is holding an internet connection while a mode is on: $($est | ConvertTo-Json -Compress)" }
           if ($new.Count -gt 0) { throw "FlowLock opened a connection while a mode was on: $($new -join ',')" }
 

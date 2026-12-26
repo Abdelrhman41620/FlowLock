@@ -382,6 +382,24 @@ void InstallNow() {
 // and the install waits for a second press; otherwise a newer build is applied
 // straight away, the way it has always worked.
 void RunUpdate(bool manual) {
+  // While a mode is on, FlowLock does not touch the network at all - not even
+  // to look for its own update. The automatic check at start waits for a launch
+  // with no mode on; a check he presses himself in About still runs, because
+  // that is his decision and not the app spending his line on its own.
+  if (!manual) {
+    bool modeOn = false;
+    {
+      std::lock_guard<std::mutex> lk(g_cfg.m);
+      modeOn = g_cfg.saverOn;
+    }
+    if (modeOn) {
+      updater::Ui idle;
+      idle.phase = updater::Phase::Idle;
+      idle.current = FLOWLOCK_VERSION;
+      updater::SetUi(idle);
+      return;
+    }
+  }
   updater::Ui u;
   u.phase = updater::Phase::Checking;
   u.current = FLOWLOCK_VERSION;
