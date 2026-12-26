@@ -407,6 +407,10 @@ class Engine {
   void drainGrace();
   std::atomic<int> chokeUnattributed_{0};
   std::atomic<bool> chokeOn_{false};
+  // The scan's own state, so it belongs to the engine rather than to a static
+  // inside the loop that fills it.
+  std::unordered_set<uint32_t> visiblePids_;
+  std::chrono::steady_clock::time_point lastVisibleScan_{};
   mutable std::mutex chokeMu_;
   std::vector<std::string> chokeExempt_;
   std::vector<std::string> chokeCut_;

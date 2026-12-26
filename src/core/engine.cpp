@@ -1139,9 +1139,21 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
   if (pid == 0 && chokeOn_.load(std::memory_order_relaxed)) {
     choke::Key k;
     k.remote = ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0;
+    if (ip6) {
+      // An IPv6 flow is a different flow from any IPv4 one, and two of them on
+      // the same ports are different flows too.
+      uint64_t h = 1469598103934665603ull;
+      const uint8_t* a = (const uint8_t*)(outbound ? ip6->DstAddr : ip6->SrcAddr);
+      for (int b = 0; b < 16; b++) {
+        h ^= a[b];
+        h *= 1099511628211ull;
+      }
+      k.remote6 = h;
+    }
     k.lport = lport;
     k.rport = rport;
     k.proto = proto;
+    k.outbound = outbound;
     const uint64_t nowMs = GetTickCount64();
     if (chokeGrace_.OnUnknown(k, nowMs) == choke::Hold) {
       bool queued = false;
@@ -1151,7 +1163,7 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
           GracePkt gk;
           gk.data.assign(data, data + len);
           memcpy(gk.addr, addr, sizeof(WINDIVERT_ADDRESS));
-          gk.due = nowMs + 40;
+          gk.due = nowMs + chokeGrace_.window();
           graceQ_.push_back(std::move(gk));
           queued = true;
         }
@@ -1350,6 +1362,69 @@ void Engine::pumpLoop() {
   }
 }
 
+namespace {
+// True when the image sits where the real system binaries sit: the Windows
+// directory itself, or Microsoft's ProgramData. Anchored on the actual system
+// directory rather than on the word "windows", because that word is part of a
+// path anyone can choose.
+bool PathUnderSystemDirs(const std::string& lowerPath) {
+  static const std::string win = [] {
+    wchar_t buf[MAX_PATH];
+    const UINT n = GetWindowsDirectoryW(buf, MAX_PATH);
+    return n ? Lower(Narrow(std::wstring(buf, n))) : std::string("c:\\windows");
+  }();
+  if (lowerPath.size() >= win.size() && lowerPath.compare(0, win.size(), win) == 0 &&
+      (lowerPath.size() == win.size() || lowerPath[win.size()] == '\\'))
+    return true;
+  return lowerPath.find("\\programdata\\microsoft\\") != std::string::npos;
+}
+
+// A window on screen, whatever state it is in: minimised still counts, because
+// he opened the program and the tray is where it went.
+BOOL CALLBACK CollectVisiblePids(HWND h, LPARAM lp) {
+  auto* out = reinterpret_cast<std::unordered_set<uint32_t>*>(lp);
+  if (out && IsWindowVisible(h)) {
+    RECT r{};
+    if (GetWindowRect(h, &r) && r.right > r.left && r.bottom > r.top) {
+      DWORD pid = 0;
+      GetWindowThreadProcessId(h, &pid);
+      if (pid) out->insert((uint32_t)pid);
+    }
+  }
+  return TRUE;
+}
+}  // namespace
+
+// The packets held for their window go back through the same decision they were
+// held for: by now the socket event has usually landed, so the program is named
+// and the verdict is real. A flow that never names itself is let through and
+// counted, because a machine with no resolver is worse than a flow we cannot
+// attribute.
+void Engine::drainGrace() {
+  if (!chokeOn_.load(std::memory_order_relaxed)) {
+    std::deque<GracePkt> out;
+    {
+      std::lock_guard<std::mutex> g(graceMu_);
+      out.swap(graceQ_);
+    }
+    // The mode went off while these were held: they go back through the whole
+    // decision rather than straight out, so a quota or a rule still applies to
+    // them.
+    for (auto& pk : out) handlePacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
+    return;
+  }
+  const uint64_t nowMs = GetTickCount64();
+  std::deque<GracePkt> due;
+  {
+    std::lock_guard<std::mutex> g(graceMu_);
+    while (!graceQ_.empty() && graceQ_.front().due <= nowMs) {
+      due.push_back(std::move(graceQ_.front()));
+      graceQ_.pop_front();
+    }
+  }
+  for (auto& pk : due) handlePacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
+}
+
 void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   bool game = pol.games.count(p.name) > 0;
   p.isGame = game;
@@ -1469,10 +1544,15 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   int chokeNow = 0;
   if (pol.saverOn && pol.saverMode == 1) {
     saver::ChokeFacts cf;
-    cf.floor = IsEssentialName(p.name) || IsGameCompanion(p.name) || IsTunnelProcess(p.name) ||
-               (p.name == "flowlock.exe") || (p.name == "unknown") || p.path.empty() ||
-               lp.find("\\windows\\") != std::string::npos ||
-               lp.find("\\programdata\\microsoft\\") != std::string::npos;
+    // A name is not a floor on its own: any binary can call itself svchost.exe.
+    // The system names only count from where the real ones live, and an image
+    // we could not read at all stays in the floor because guessing about it is
+    // how a machine loses its resolver. The anti-cheat, the tunnel and FlowLock
+    // itself are matched by name on purpose - they have to keep working even
+    // from an install path he chose.
+    const bool systemPath = p.path.empty() || PathUnderSystemDirs(lp);
+    cf.floor = (IsEssentialName(p.name) && systemPath) || IsGameCompanion(p.name) ||
+               IsTunnelProcess(p.name) || (p.name == "flowlock.exe") || (p.name == "unknown") || systemPath;
     const std::string chExempt = pol.saverApp.empty() ? pol.saverFg : pol.saverApp;
     cf.inFront = !chExempt.empty() && p.name == chExempt;
     cf.visible = pol.chokeVisiblePids.count(p.pid) > 0;
@@ -1998,50 +2078,6 @@ void Engine::updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, co
     for (auto& p : list) applyPolicy(*p, pol, pingActive);
 }
 
-namespace {
-// A window on screen, whatever state it is in: minimised still counts, because
-// he opened the program and the tray is where it went.
-BOOL CALLBACK CollectVisiblePids(HWND h, LPARAM lp) {
-  auto* out = reinterpret_cast<std::unordered_set<uint32_t>*>(lp);
-  if (out && IsWindowVisible(h)) {
-    RECT r{};
-    if (GetWindowRect(h, &r) && r.right > r.left && r.bottom > r.top) {
-      DWORD pid = 0;
-      GetWindowThreadProcessId(h, &pid);
-      if (pid) out->insert((uint32_t)pid);
-    }
-  }
-  return TRUE;
-}
-}  // namespace
-
-// The packets held for their window go back through the same decision they were
-// held for: by now the socket event has usually landed, so the program is named
-// and the verdict is real. A flow that never names itself is let through and
-// counted, because a machine with no resolver is worse than a flow we cannot
-// attribute.
-void Engine::drainGrace() {
-  if (!chokeOn_.load(std::memory_order_relaxed)) {
-    std::deque<GracePkt> out;
-    {
-      std::lock_guard<std::mutex> g(graceMu_);
-      out.swap(graceQ_);
-    }
-    for (auto& pk : out) sendPacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
-    return;
-  }
-  const uint64_t nowMs = GetTickCount64();
-  std::deque<GracePkt> due;
-  {
-    std::lock_guard<std::mutex> g(graceMu_);
-    while (!graceQ_.empty() && graceQ_.front().due <= nowMs) {
-      due.push_back(std::move(graceQ_.front()));
-      graceQ_.pop_front();
-    }
-  }
-  for (auto& pk : due) handlePacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
-}
-
 void Engine::controlLoop() {
   auto lastFallback = Clock::now();
   auto lastSensors = Clock::now();
@@ -2062,17 +2098,16 @@ void Engine::controlLoop() {
     // interval while the mode is on, and not at all when it is off. The scan is
     // EnumWindows plus a rectangle test: no COM, no cross-process reads, about a
     // millisecond a pass, which is why it can run every two seconds.
-    static std::unordered_set<uint32_t> visiblePids;
-    static auto lastVisibleScan = Clock::now() - std::chrono::seconds(60);
     bool chokeWanted = false;
     {
       std::lock_guard<std::mutex> lk(cfg_.m);
       chokeWanted = cfg_.saverOn && cfg_.saverMode == 1;
     }
-    if (chokeWanted && std::chrono::duration<double>(now - lastVisibleScan).count() >= 2.0) {
-      visiblePids.clear();
-      EnumWindows(CollectVisiblePids, (LPARAM)&visiblePids);
-      lastVisibleScan = now;
+    if (lastVisibleScan_.time_since_epoch().count() == 0) lastVisibleScan_ = now - std::chrono::seconds(60);
+    if (chokeWanted && std::chrono::duration<double>(now - lastVisibleScan_).count() >= 2.0) {
+      visiblePids_.clear();
+      EnumWindows(CollectVisiblePids, (LPARAM)&visiblePids_);
+      lastVisibleScan_ = now;
     }
     auto pol = std::make_shared<Policy>();
     int saverSlowNow = 0;
@@ -2104,7 +2139,7 @@ void Engine::controlLoop() {
       for (auto& k : cfg_.saverKeep) pol->saverKeep.insert(k);
       pol->saverMode = cfg_.saverMode == 1 ? 1 : 0;
       for (auto& k : cfg_.chokeKeep) pol->chokeKeep.insert(k);
-      if (chokeWanted) pol->chokeVisiblePids = visiblePids;
+      if (chokeWanted) pol->chokeVisiblePids = visiblePids_;
       // The program in front, for Save Mode's exemption. The pid map is the
       // detection snapshot's, refreshed when the foreground changes and every
       // five seconds; when it has no answer the page says nothing is exempt
@@ -2124,7 +2159,6 @@ void Engine::controlLoop() {
       std::lock_guard<std::mutex> sl(saverMu_);
       saverFg_ = pol->saverFg;
     }
-    chokeOn_.store(pol->saverOn && pol->saverMode == 1);
     // The Windows Update half follows the switch: applied while it is on, put
     // back to exactly what was there when it goes off.
     syncSaverDo(pol->saverOn, saverSlowNow);
@@ -2132,6 +2166,10 @@ void Engine::controlLoop() {
       std::lock_guard<std::mutex> lk(polMu_);
       policy_ = pol;
     }
+    // Published after the policy it belongs to: a packet that sees the mode on
+    // also sees the verdicts that go with it, and one that sees it off sees a
+    // policy that is already off.
+    chokeOn_.store(pol->saverOn && pol->saverMode == 1);
 
     // Detection: what is running, and what the user has in front. This never
     // changes the network; it only decides whether the game-mode button shows.

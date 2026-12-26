@@ -127,6 +127,25 @@ inline bool RunSaverSelftest(std::string& report) {
   expectRate("a different far end on the same ports is a new flow", g.OnUnknown(k2, 2000) == choke::Hold);
   g.Resolved(k2);
   expectRate("a resolved flow ends its window at once", g.OnUnknown(k2, 2001) == choke::Send);
+  choke::Key v6a{0, 0x1111ull, 52000, 443, 6, true};
+  choke::Key v6b{0, 0x2222ull, 52000, 443, 6, true};
+  choke::Grace g6(40, 64);
+  expectRate("two IPv6 flows on the same ports are two flows", g6.OnUnknown(v6a, 1000) == choke::Hold);
+  expectRate("and the second one gets its own window", g6.OnUnknown(v6b, 1000) == choke::Hold);
+  choke::Key dirA{0x08080808u, 53000, 443, 6, true};
+  choke::Key dirB{0x08080808u, 53000, 443, 6, false};
+  expectRate("outbound and inbound are different flows", !(dirA == dirB));
+  // A spent window has to survive the table being rebuilt, or a live flow that
+  // never names itself would be handed a fresh one.
+  choke::Grace rb(40, 8);
+  choke::Key live{0x09090909u, 54000, 443, 6, true};
+  rb.OnUnknown(live, 1000);
+  rb.OnUnknown(live, 1040);  // spent, failed open
+  for (int i = 0; i < 40; i++) {
+    choke::Key kk{(uint32_t)(i + 1), (uint16_t)(3000 + i), 443, 6, true};
+    rb.OnUnknown(kk, 1040 + i);
+  }
+  expectRate("a spent window is still spent after the table rebuilds", rb.OnUnknown(live, 1100) == choke::Send);
   choke::Grace tiny(40, 8);
   for (int i = 0; i < 40; i++) {
     choke::Key kk{(uint32_t)(i + 1), (uint16_t)(2000 + i), 443, 6};
