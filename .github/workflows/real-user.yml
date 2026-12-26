@@ -72,44 +72,46 @@ jobs:
             $bmp.Dispose(); $g.Dispose()
           }
           # A copy of curl carries its own icon and moves real traffic, which is
-          # what puts a row in the Apps list at all.
-          # The proof is an A/B on one exe: the same copy at an ASCII path and at
-          # a path that is not ASCII, both moving real traffic, so the two rows
-          # can be compared in one picture. If the Arabic row is missing or blank
-          # while the ASCII row is not, the path is what broke it.
-          $traffic = "https://speed.cloudflare.com/__down?bytes=200000000"
+          # what puts a row in the Apps list at all. The proof is an A/B on one
+          # exe: the same copy at an ASCII path and at a path that is not ASCII,
+          # so the two rows can be compared in one picture. If the Arabic row is
+          # missing or blank while the ASCII row is not, the path is what broke it.
+          $script:traffic = "https://speed.cloudflare.com/__down?bytes=4000000000"
           $markers = @(
             @{ Dir = "$env:SystemDrive\FlowLockTest\ascii"; Name = 'zz-ascii.exe' },
             @{ Dir = "$env:SystemDrive\FlowLockTest\اختبار"; Name = 'zz-اختبار.exe' }
           )
-          $started = @()
-          foreach ($m in $markers) {
+          function Start-Marker($m) {
             New-Item -ItemType Directory -Force $m.Dir | Out-Null
-            $marker = Join-Path $m.Dir $m.Name
-            Copy-Item "$env:WINDIR\System32\curl.exe" $marker -Force
-            $out = Join-Path $env:RUNNER_TEMP ("marker-" + $m.Name + ".out.txt")
+            $mk = Join-Path $m.Dir $m.Name
+            Copy-Item "$env:WINDIR\System32\curl.exe" $mk -Force
             $err = Join-Path $env:RUNNER_TEMP ("marker-" + $m.Name + ".err.txt")
-            $proc = Start-Process -FilePath $marker -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err -ArgumentList "-s","-o","NUL","--max-time","600","--limit-rate","400k",$traffic
-            $started += @{ Name = $m.Name; Proc = $proc; Out = $out; Err = $err; Marker = $marker }
-            Write-Host "RUN started $marker with a download, pid $($proc.Id)"
+            $pr = Start-Process -FilePath $mk -PassThru -WindowStyle Hidden -RedirectStandardError $err -ArgumentList "-s","-o","NUL","--max-time","900","--limit-rate","300k",$script:traffic
+            Write-Host "RUN started $mk with a download, pid $($pr.Id)"
+            return $pr
           }
+          foreach ($m in $markers) { Start-Marker $m | Out-Null }
           Start-Sleep -Seconds 8
-          foreach ($s in $started) {
-            if ($s.Proc.HasExited) {
-              $e = (Get-Content $s.Err -Raw -ErrorAction SilentlyContinue)
-              Write-Host "RUN marker $($s.Name) exited with code $($s.Proc.ExitCode), stderr: $e"
-            } else {
-              Write-Host "RUN marker $($s.Name) is still downloading, so it is moving bytes"
-            }
+          foreach ($m in $markers) {
+            $mk = Join-Path $m.Dir $m.Name
+            $err = Join-Path $env:RUNNER_TEMP ("marker-" + $m.Name + ".err.txt")
+            $alive = @(Get-Process -Name ([System.IO.Path]::GetFileNameWithoutExtension($m.Name)) -ErrorAction SilentlyContinue).Count
+            Write-Host "RUN marker $mk alive=$alive stderr=$(Get-Content $err -Raw -ErrorAction SilentlyContinue)"
           }
-          Start-Sleep -Seconds 2
           # Every tab the sidebar has, in English and in Arabic.
           $tabs = @{ 'apps'=0; 'game'=1; 'ping'=2; 'doctor'=3; 'voicefix'=4; 'vpn'=5; 'settings'=6; 'features'=7; 'about'=8; 'limits'=9; 'history'=10 }
           foreach ($lang in 0,1) {
             foreach ($name in $tabs.Keys) {
               $p = Start-Process -FilePath $app -ArgumentList "--tab=$($tabs[$name]) --theme=0 --lang=$lang --no-firstrun" -PassThru
               # The Apps list fills from live traffic, so it needs longer than a
-              # page that is only text.
+              # page that is only text, and the markers are restarted if their
+              # download finished before this page was reached.
+              if ($name -eq 'apps') {
+                foreach ($m in $markers) {
+                  if (@(Get-Process -Name ([System.IO.Path]::GetFileNameWithoutExtension($m.Name)) -ErrorAction SilentlyContinue).Count -eq 0) { Start-Marker $m | Out-Null }
+                }
+                Start-Sleep -Seconds 2
+              }
               Start-Sleep -Seconds $(if ($name -eq 'apps') { 12 } else { 4 })
               Shot ("page-$name-" + $(if ($lang -eq 0) { 'en' } else { 'ar' }))
               if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
