@@ -275,6 +275,8 @@ const Entry kEntries[] = {
     {"block", "Block", "حظر"},
     {"status", "Status", "الحالة"},
     {"unlimited", "0 = unlimited", "٠ = بلا حد"},
+    {"no_cap", "No cap", "بلا حد"},
+    {"row_more", "Not shown at this width", "اللي مش ظاهر في العرض ده"},
     {"st_ok", "Normal", "عادي"},
     {"st_system", "System", "نظام"},
     {"st_blocked", "Blocked", "محظور"},

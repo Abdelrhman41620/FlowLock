@@ -2332,7 +2332,12 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     // At 200% in a small window that is the difference between a row and a
     // pile of overlapping text.
     float room = rowW - pad * 2 - iconS - iconGap - (hasCtl ? ctlNone + gapM : 0.f);
-    const float nameW = std::clamp(room * 0.45f, nameMin, nameMax);
+    // The name has a floor, but a floor it cannot afford is how the name and the
+    // switch end up drawn over each other on a window narrower than any of the
+    // review sizes. When even the floor does not fit, the name takes what is
+    // left and truncates: the switch and the icon are never pushed or overlapped.
+    const float nameFloor = std::min(nameMin, std::max(0.f, room));
+    const float nameW = std::clamp(room * 0.45f, nameFloor, nameMax);
     room -= nameW;
     // The rates are what the row keeps beside its name: they are the reason the
     // row exists. The limit fields come back as the width allows - one field
@@ -2387,7 +2392,8 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     else if (essential) { tag = Tr("st_system", lang); tagCol = t.dim; }
     // A tag needs half the name column to itself. In a narrow row the name
     // wins: a chip beside three letters of a name says less than the name does.
-    if (tag && nameW < 170 * scale_) tag = nullptr;
+    const char* tagDropped = nullptr;
+    if (tag && nameW < 170 * scale_) { tagDropped = tag; tag = nullptr; }
     {
       // The name and its one tag share the line, the tag at the far end of the
       // name column, so nothing is ever drawn across the row's separator.
@@ -2490,6 +2496,87 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
         cfg.rules[r.name] = rule;
         cfg.dirty = true;
       }
+    }
+    // Nothing the ladder drops becomes unreachable. A row that had to give up
+    // its rates, a limit field or its tag says so on hover, in its own detail,
+    // so a narrow window costs the row its width and not its information. A
+    // row with nothing hidden never shows this, so the wide screen is untouched.
+    const int hidFields = hasCtl ? (fields == 0 ? 2 : (fields == 1 ? 1 : 0)) : 0;
+    const int hidRates = showRates ? 0 : 2;
+    const int nHidden = hidFields + hidRates + (tagDropped ? 1 : 0);
+    static ImGuiID hovId = 0;
+    static double hovAt = 0;
+    const bool over = ImGui::IsMouseHoveringRect(rp, ImVec2(rp.x + rowW, rp.y + rowH2)) &&
+                      !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+    if (!over) {
+      if (hovId == gid) hovId = 0;
+    } else if (hovId != gid) {
+      hovId = gid;
+      hovAt = ImGui::GetTime();
+    }
+    if (nHidden > 0 && over && hovId == gid && ImGui::GetTime() - hovAt > 0.4) {
+      struct L { const char* k; std::string v; };
+      std::vector<L> lines;
+      auto cap = [&](int kb) { return kb > 0 ? (std::to_string(kb) + " KB/s") : std::string(Tr("no_cap", lang)); };
+      if (hidFields == 2) lines.push_back({Tr("limit_down", lang), cap(rule.downKB)});
+      if (hidFields >= 1) lines.push_back({Tr("limit_up", lang), cap(rule.upKB)});
+      if (hidRates) lines.push_back({nullptr, rl1 + "    " + rl2});
+      if (tagDropped) lines.push_back({nullptr, std::string(tagDropped)});
+      const float psz = 10 * scale_, lh = 17 * scale_;
+      SetSize(12.f / 15.f);
+      const ImVec2 ttl = ImGui::CalcTextSize(Tr("row_more", lang));
+      SetSize(13.f / 15.f);
+      float labW = 0.f, valW = 0.f;
+      for (auto& l : lines) {
+        if (l.k) labW = std::max(labW, ImGui::CalcTextSize(l.k).x);
+        valW = std::max(valW, ImGui::CalcTextSize(l.v.c_str()).x);
+      }
+      const float colGap = 14 * scale_;
+      const float pw = std::max(ttl.x, labW + (labW > 0 ? colGap : 0.f) + valW) + psz * 2;
+      const float ph = psz * 2 + ttl.y + 6 * scale_ + (float)lines.size() * lh;
+      const ImVec2 ds = ImGui::GetIO().DisplaySize;
+      // The panel stays inside the list it belongs to, so it never climbs over
+      // the bar at the top of the window; when the list has no room for it, it
+      // overlaps its own row rather than leaving the card.
+      const ImVec2 wp = ImGui::GetWindowPos();
+      const ImVec2 ws = ImGui::GetWindowSize();
+      const float wy0 = wp.y + 4 * scale_, wy1 = wp.y + ws.y - 4 * scale_;
+      float py = rp.y + rowH2 + 6 * scale_;
+      if (py + ph > wy1) py = rp.y - ph - 6 * scale_;
+      if (py < wy0)
+        py = std::clamp(rp.y + rowH2 * 0.5f - ph * 0.5f, wy0,
+                        std::max(wy0, std::min(wy1 - ph, ds.y - ph - 8 * scale_)));
+      float px = rtl ? (rp.x + rowW - pad - pw) : (rp.x + pad);
+      px = std::clamp(px, 8 * scale_, std::max(8 * scale_, ds.x - pw - 8 * scale_));
+      ImDrawList* fdl = ImGui::GetForegroundDrawList();
+      ImVec4 pbg = Mix(t.cardHi, t.bg, 0.10f);
+      pbg.w = 1.0f;
+      // A shadow under the panel so it reads as a thing floating over the rows
+      // in both themes, where a border alone on a light card barely shows.
+      fdl->AddRectFilled(ImVec2(px, py + 4 * scale_), ImVec2(px + pw, py + ph + 4 * scale_),
+                         IM_COL32(0, 0, 0, IsLight(t) ? 26 : 60), 12 * scale_);
+      fdl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + ph), ImGui::ColorConvertFloat4ToU32(pbg),
+                         10 * scale_);
+      fdl->AddRect(ImVec2(px, py), ImVec2(px + pw, py + ph), ImGui::ColorConvertFloat4ToU32(t.border),
+                   10 * scale_);
+      SetSize(12.f / 15.f);
+      fdl->AddText(ImVec2(rtl ? (px + pw - psz - ttl.x) : (px + psz), py + psz),
+                   ImGui::ColorConvertFloat4ToU32(Mix(t.dim, t.text, 0.3f)), Tr("row_more", lang));
+      SetSize(13.f / 15.f);
+      float ly = py + psz + ttl.y + 6 * scale_;
+      for (auto& l : lines) {
+        if (l.k) {
+          const float kw = ImGui::CalcTextSize(l.k).x;
+          fdl->AddText(ImVec2(rtl ? (px + pw - psz - kw) : (px + psz), ly),
+                       ImGui::ColorConvertFloat4ToU32(t.dim), l.k);
+        }
+        const float vw2 = ImGui::CalcTextSize(l.v.c_str()).x;
+        const float vx = rtl ? (px + psz + (valW - vw2)) : (px + pw - psz - vw2);
+        fdl->AddText(ImVec2(vx, ly), ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.08f)),
+                     l.v.c_str());
+        ly += lh;
+      }
+      SetSize(1.0f);
     }
     ImGui::PopID();
   }
