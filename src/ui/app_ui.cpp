@@ -2413,8 +2413,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     else if (essential) { tag = Tr("st_system", lang); tagCol = t.dim; }
     // A tag needs half the name column to itself. In a narrow row the name
     // wins: a chip beside three letters of a name says less than the name does.
-    const char* tagDropped = nullptr;
-    if (tag && nameW < 170 * scale_) { tagDropped = tag; tag = nullptr; }
+    if (tag && nameW < 170 * scale_) tag = nullptr;
     {
       // The name and its one tag share the line, the tag at the far end of the
       // name column, so nothing is ever drawn across the row's separator.
@@ -2531,7 +2530,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     // row with nothing hidden never shows this, so the wide screen is untouched.
     const int hidFields = hasCtl ? (fields == 0 ? 2 : (fields == 1 ? 1 : 0)) : 0;
     const int hidRates = showRates ? 0 : 2;
-    const int nHidden = hidFields + hidRates + (tagDropped ? 1 : 0);
+    const int nHidden = hidFields + hidRates;
     static ImGuiID hovId = 0;
     static double hovAt = 0;
     const bool over = ImGui::IsMouseHoveringRect(rp, ImVec2(rp.x + rowW, rp.y + rowH2)) &&
@@ -2556,7 +2555,6 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           ls.push_back({Tr("down", lang), rl1, wrap});
           ls.push_back({Tr("up", lang), rl2, wrap});
         }
-        if (tagDropped) ls.push_back({nullptr, std::string(tagDropped), false});
         return ls;
       };
       const float psz = 10 * scale_, lh = 17 * scale_, colGap = 14 * scale_;
