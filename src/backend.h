@@ -47,6 +47,12 @@ class Backend {
   bool measureLineNow();
   bool measuringLine() const;
   LineTestInfo lineTest() const;
+  // Save Mode's Windows Update half as the service reports it: 0 not applied,
+  // 1 applied, 2 Windows would not take it. And the process in front, so the
+  // page can name what is exempt instead of assuming.
+  int saverDoState() const;
+  uint32_t saverDoKB() const;
+  std::string saverInFront() const;
   bool running() const;
   bool panic() const;
   void setPanic(bool on);
@@ -137,6 +143,9 @@ class Backend {
     int blocked = 0, throttled = 0, lightBlocked = 0, lightThrottled = 0;
     std::vector<std::string> blockedNames;
     size_t connTracked = 0;
+    int saverDoState = 0;
+    uint32_t saverDoKB = 0;
+    std::string saverInFront;
     std::vector<quota::Status> quotas;
   };
 

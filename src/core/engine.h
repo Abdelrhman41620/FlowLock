@@ -36,6 +36,10 @@ struct ProcRow {
   bool isGame = false;
   bool allowed = false;
   int level = 2;  // priority level 0..3
+  // Save Mode: 0 nothing, 1 held back to the slow rate, 2 exempt (the program
+  // in front or one on the keep list), 3 cannot be limited. The page lists the
+  // rows from this rather than inferring them from a rate.
+  int saver = 0;
 };
 
 // The speed test as the window draws it. Every field comes from a run that
@@ -142,6 +146,13 @@ class Engine {
   // Starts a measurement now (the Measure button). False when one is already running.
   bool measureLineNow();
   bool measuringLine() const { return measuring_; }
+  // Save Mode's Windows Update half: 0 not applied, 1 applied, 2 Windows would
+  // not take it (managed machine or no rights). The page says which of the three.
+  int saverDoState() const { return saverDoState_.load(); }
+  uint32_t saverDoKB() const { return saverDoKB_.load(); }
+  // The process that owns the window in front, for the page to name. Empty when
+  // it could not be read, in which case the page says nothing is exempt.
+  std::string saverInFront() const;
   // The speed test's own state, and the endpoint it measures against.
   LineTestInfo lineTest() const;
   std::string lineTestHost();
@@ -194,6 +205,7 @@ class Engine {
     std::atomic<uint64_t> limUp{0}, limDown{0};  // bytes per second, 0 = unlimited
     std::atomic<bool> blocked{false};
     bool throttled = false;
+    int saver = 0;  // Save Mode verdict, see ProcRow::saver
     bool isGame = false;
     bool allowed = false;
     int level = 2;                                   // priority level, set by controlLoop
@@ -225,6 +237,12 @@ class Engine {
     uint64_t bgBytes = 64 * 1024;
     std::string pingTarget;
     int threshold = 15;
+    bool saverOn = false;
+    uint64_t saverSlowBytes = 64 * 1024;
+    int saverLevel = 1;
+    std::string saverApp;   // an app he pinned as the exempt one; empty = in front
+    std::string saverFg;    // the process that owns the window in front, this cycle
+    std::unordered_set<std::string> saverKeep;
   };
 
   void netLoop();
@@ -349,6 +367,16 @@ class Engine {
   std::unordered_set<uint32_t> detAlive_;
   std::unordered_set<std::string> detRunning_;
   std::unordered_map<uint32_t, std::string> detPidName_;
+  // Save Mode: what the Delivery Optimization value was set to, whether Windows
+  // accepted it, and the foreground process the page names.
+  void syncSaverDo(bool on, int slowKB);
+  void restoreSaverDoOnStart();
+  std::atomic<int> saverDoState_{0};
+  std::atomic<uint32_t> saverDoKB_{0};
+  bool doApplied_ = false;
+  int doAppliedKB_ = 0;
+  mutable std::mutex saverMu_;
+  std::string saverFg_;
   std::chrono::steady_clock::time_point lastSnap_{};
   std::string detGame_;   // the game exe the last snapshot listed, empty when none
   uint32_t lastFgSerial_ = 0;

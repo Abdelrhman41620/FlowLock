@@ -58,6 +58,8 @@ class UiRuntime {
   void drawDoctor();
   void drawFeatures();
   void drawLimits();
+  void drawSaveMode();
+  void drawSpeedTest();
   void drawHistory();
   void drawSettings();
   void drawAbout();

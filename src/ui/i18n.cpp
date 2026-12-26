@@ -306,6 +306,51 @@ const Entry kEntries[] = {
     {"mode_cut", "Cut them off completely", "قطع النت عنهم خالص"},
     {"mode_slow", "Slow them to the background limit", "تبطيئهم لحد السرعة الخلفية"},
     {"bg_limit", "Background speed limit (KB/s)", "حد السرعة الخلفية (ك.ب/ث)"},
+    {"speedtest", "Speed Test", "اختبار السرعة"},
+    {"saver_title", "Save Mode", "وضع التوفير"},
+    {"saver_lbl", "Save Mode", "وضع التوفير"},
+    {"saver_off_note",
+     "Off by default. While it is on, everything that can be limited runs at the slow rate below, except the "
+     "program you are working in. It stops when you switch it off, and it does not come back on by itself when "
+     "FlowLock restarts.",
+     "مطفي افتراضيًا. وهو شغال، كل حاجة ينفع تتحدد بتمشي بالسرعة البطيئة اللي تحت، ما عدا البرنامج اللي بتشتغل "
+     "عليه. بيقف لما تقفله، ومبيرجعش لوحده لما فلو لوك يفتح تاني."},
+    {"saver_slow_lbl", "Everything else (KB/s)", "كل الباقي (ك.ب/ث)"},
+    {"saver_full_lbl", "Full speed for", "بسرعة كاملة لـ"},
+    {"saver_in_front", "the window in front", "النافذة اللي قدامك"},
+    {"saver_pinned", "picked by you", "اخترته انت"},
+    {"saver_none_front",
+     "Nothing is exempt right now: FlowLock could not tell which window is in front. Pick the program below and "
+     "it gets the full speed.",
+     "مفيش حاجة مستثناة دلوقتي: فلو لوك معرفش يحدد النافذة اللي قدامك. اختار البرنامج من تحت وهو هياخد السرعة "
+     "الكاملة."},
+    {"saver_lv_high", "High · full line", "عالي · الخط كله"},
+    {"saver_lv_normal", "Normal", "عادي"},
+    {"saver_lv_medium", "Medium", "متوسط"},
+    {"saver_held", "Held back right now", "متأخر دلوقتي"},
+    {"saver_held_none", "Nothing is being held back at this moment.", "مفيش حاجة متأخرة دلوقتي."},
+    {"saver_keep", "Always at full speed", "دايمًا بسرعة كاملة"},
+    {"saver_add", "Add a program", "ضيف برنامج"},
+    {"saver_remove", "Remove", "شيل"},
+    {"saver_cannot",
+     "Not touched: Windows itself, security products, the VPN tunnel, Voice Fix and anything FlowLock cannot "
+     "identify. Nothing here can cut your internet.",
+     "مش بنلمسها: ويندوز نفسه، برامج الحماية، نفق الـVPN، إصلاح الصوت، وأي حاجة فلو لوك مش عارفها. مفيش حاجة هنا "
+     "تقطع النت."},
+    {"saver_do_on",
+     "Windows Update downloads in the background are capped at %d KB/s while this is on. They still download, "
+     "just slower, and the setting goes back to exactly what it was when you stop.",
+     "تحميل تحديثات ويندوز في الخلفية متحدد بـ%d ك.ب/ث وهو شغال. بتنزل برضه، بس أبطأ، والإعداد بيرجع زي ما كان "
+     "بالظبط لما تقفله."},
+    {"saver_do_off", "Windows Update downloads are not capped.", "تحميل تحديثات ويندوز مش متحدد."},
+    {"saver_do_fail",
+     "Windows did not accept the update cap on this machine, which usually means it is managed by work. "
+     "Background programs are still limited.",
+     "ويندوز رفض تحديد تحديثاته على الجهاز ده، وده غالبًا معناه إنه متحكم فيه من شغل. البرامج في الخلفية لسه "
+     "متحددة."},
+    {"saver_light",
+     "Light mode: this covers upload only, because Windows QoS can only slow what a program sends.",
+     "وضع الإضاءة: ده بيغطي الرفع بس، لأن QoS في ويندوز بيبطّأ اللي البرنامج بيبعته بس."},
     {"allow_list", "Allowed in game mode", "المسموح لهم في وضع الألعاب"},
     {"allow_hint", "Discord is allowed by default. Add anything else that has to stay online while you play.",
      "ديسكورد مسموح افتراضياً. ضيف أي حاجة تانية لازم تفضل على النت وانت بتلعب."},

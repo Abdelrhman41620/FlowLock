@@ -1,4 +1,6 @@
 #include "core/engine.h"
+
+#include "core/saver.h"
 #include "core/tunnelmask.h"
 #include "core/matchping.h"
 #include "core/linebw.h"
@@ -289,7 +291,126 @@ bool IsGameCompanion(const std::string& name) {
   return false;
 }
 
+// ------------------------------------------------------------ Save Mode: the
+// Windows Update half. Delivery Optimization is the component that downloads
+// updates, and it has a documented bandwidth setting of its own. Capping it is
+// a setting change, not a service stop: updates still download, just at the
+// rate Save Mode sets, and stopping puts the value back exactly as it was -
+// including the case where it was not set at all.
+namespace {
+const wchar_t* kDoKey = L"SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization";
+const wchar_t* kDoValue = L"DOMaxBackgroundDownloadBandwidth";
+
+bool DoRead(bool& existed, uint32_t& value) {
+  existed = false;
+  value = 0;
+  DWORD type = 0, bytes = sizeof(DWORD), data = 0;
+  const LSTATUS st = RegGetValueW(HKEY_LOCAL_MACHINE, kDoKey, kDoValue,
+                                  RRF_RT_REG_DWORD, &type, &data, &bytes);
+  if (st == ERROR_FILE_NOT_FOUND || st == ERROR_PATH_NOT_FOUND) return true;  // not set: a real answer
+  if (st != ERROR_SUCCESS) return false;
+  existed = true;
+  value = (uint32_t)data;
+  return true;
+}
+
+bool DoWrite(uint32_t value) {
+  HKEY k = nullptr;
+  if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kDoKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) !=
+      ERROR_SUCCESS)
+    return false;
+  const DWORD data = (DWORD)value;
+  const LSTATUS st = RegSetValueExW(k, kDoValue, 0, REG_DWORD, (const BYTE*)&data, sizeof data);
+  RegCloseKey(k);
+  return st == ERROR_SUCCESS;
+}
+
+bool DoDelete() {
+  const LSTATUS st = RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, kDoKey, kDoValue);
+  return st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND;
+}
+}  // namespace
+
+std::string Engine::saverInFront() const {
+  std::lock_guard<std::mutex> lk(saverMu_);
+  return saverFg_;
+}
+
+void Engine::syncSaverDo(bool on, int slowKB) {
+  if (on == doApplied_ && (!on || slowKB == doAppliedKB_)) return;
+  if (on) {
+    bool existed = false;
+    uint32_t current = 0;
+    if (!DoRead(existed, current)) {
+      saverDoState_ = 2;  // Windows would not even tell us what it had
+      doApplied_ = false;
+      return;
+    }
+    saver::DoPrior prior;
+    prior.existed = existed;
+    prior.value = current;
+    {
+      std::lock_guard<std::mutex> lk(cfg_.m);
+      cfg_.doPrior = saver::EncodeDoPrior(prior);
+      cfg_.dirty = true;
+    }
+    const uint32_t want = (uint32_t)std::max(8, slowKB);
+    if (!DoWrite(want)) {
+      // Managed machines can refuse this. The apps half carries on and the page
+      // says the update half was not accepted, rather than pretending.
+      saverDoState_ = 2;
+      doApplied_ = false;
+      return;
+    }
+    saverDoKB_ = want;
+    saverDoState_ = 1;
+    doApplied_ = true;
+    doAppliedKB_ = slowKB;
+  } else {
+    std::string prior;
+    {
+      std::lock_guard<std::mutex> lk(cfg_.m);
+      prior = cfg_.doPrior;
+    }
+    if (!prior.empty()) {
+      saver::DoPrior p2;
+      if (saver::DecodeDoPrior(prior, p2)) {
+        if (p2.existed) DoWrite(p2.value);
+        else DoDelete();
+      }
+      std::lock_guard<std::mutex> lk(cfg_.m);
+      cfg_.doPrior.clear();
+      cfg_.dirty = true;
+    }
+    saverDoState_ = 0;
+    saverDoKB_ = 0;
+    doApplied_ = false;
+    doAppliedKB_ = 0;
+  }
+}
+
+void Engine::restoreSaverDoOnStart() {
+  std::string prior;
+  {
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    prior = cfg_.doPrior;
+  }
+  if (prior.empty()) return;
+  saver::DoPrior p2;
+  if (saver::DecodeDoPrior(prior, p2)) {
+    if (p2.existed) DoWrite(p2.value);
+    else DoDelete();
+  }
+  std::lock_guard<std::mutex> lk(cfg_.m);
+  cfg_.doPrior.clear();
+  cfg_.dirty = true;
+}
+
 bool Engine::start(std::string& err) {
+  // A launch that finds Save Mode's marker puts the Delivery Optimization value
+  // back before anything else runs: a limiter that outlives the window it was
+  // switched on from is not acceptable, crash or no crash.
+  restoreSaverDoOnStart();
   DWORD openErr = 0;
   HANDLE f = OpenWithRetry("true", WINDIVERT_LAYER_FLOW, -1000,
                            WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY, openErr);
@@ -396,6 +517,7 @@ void Engine::stop() {
 
 bool Engine::startLight(std::string& err) {
   light_ = true;
+  restoreSaverDoOnStart();
   // Check up front that Windows Firewall can be used, so the interface can say
   // why light mode is not running instead of failing silently.
   {
@@ -1226,6 +1348,40 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
     if (pd > 0) { down = minNZ(down, pd); throttled = true; }
     if (pu > 0) { up = minNZ(up, pu); throttled = true; }
   }
+  // Save Mode: everything that can be limited is held to one low rate, except
+  // the program the user is working in. It never blocks anything and never
+  // touches the processes that keep the machine's networking and updates alive:
+  // the decision is the same function the self-test puts a synthetic table
+  // through, so what ships and what is tested cannot drift apart.
+  p.saver = saver::Untouched;
+  if (pol.saverOn) {
+    saver::Facts f;
+    f.essential = IsEssentialName(p.name);
+    f.companion = IsGameCompanion(p.name);
+    f.tunnel = IsTunnelProcess(p.name);
+    f.self = (p.name == "flowlock.exe");
+    f.unidentified = (p.name == "unknown");
+    f.pathEmpty = p.path.empty();
+    f.pathUnderWindows = lp.find("\\windows\\") != std::string::npos ||
+                         lp.find("\\programdata\\microsoft\\") != std::string::npos;
+    const std::string exempt = pol.saverApp.empty() ? pol.saverFg : pol.saverApp;
+    f.inFront = !exempt.empty() && p.name == exempt;
+    f.keep = pol.saverKeep.count(p.name) > 0;
+    p.saver = saver::Decide(f);
+    if (p.saver == saver::HeldBack) {
+      down = minNZ(down, pol.saverSlowBytes);
+      up = minNZ(up, pol.saverSlowBytes);
+      throttled = true;
+    } else if (p.saver == saver::FullSpeed) {
+      // High is the line's own rate, so it adds no cap of ours.
+      const uint64_t lv = saver::LevelBytes(pol.saverLevel, (uint64_t)lineDown_, pol.saverSlowBytes);
+      if (lv > 0) {
+        down = minNZ(down, lv);
+        up = minNZ(up, lv);
+        throttled = true;
+      }
+    }
+  }
   p.throttled = throttled;
   p.limDown = down;
   p.limUp = up;
@@ -1757,6 +1913,7 @@ void Engine::controlLoop() {
     lastTick = now;
 
     auto pol = std::make_shared<Policy>();
+    int saverSlowNow = 0;
     {
       std::lock_guard<std::mutex> lk(cfg_.m);
       for (auto& kv : cfg_.rules) pol->rules[kv.first] = kv.second;
@@ -1777,7 +1934,34 @@ void Engine::controlLoop() {
       pol->bgBytes = (uint64_t)std::max(1, cfg_.bgLimitKB) * 1024ull;
       pol->pingTarget = cfg_.pingTarget;
       pol->threshold = cfg_.pingThreshold;
+      pol->saverOn = cfg_.saverOn;
+      saverSlowNow = cfg_.saverSlowKB;
+      pol->saverSlowBytes = (uint64_t)std::max(8, cfg_.saverSlowKB) * 1024ull;
+      pol->saverLevel = std::clamp(cfg_.saverLevel, 0, 2);
+      pol->saverApp = cfg_.saverApp;
+      for (auto& k : cfg_.saverKeep) pol->saverKeep.insert(k);
+      // The program in front, for Save Mode's exemption. The pid map is the
+      // detection snapshot's, refreshed when the foreground changes and every
+      // five seconds; when it has no answer the page says nothing is exempt
+      // rather than the app quietly exempting the wrong thing.
+      if (cfg_.saverOn) {
+        HWND fg = GetForegroundWindow();
+        if (fg) {
+          DWORD fpid = 0;
+          GetWindowThreadProcessId(fg, &fpid);
+          std::lock_guard<std::mutex> dl(detMu_);
+          auto it = detPidName_.find(fpid);
+          if (it != detPidName_.end()) pol->saverFg = it->second;
+        }
+      }
     }
+    {
+      std::lock_guard<std::mutex> sl(saverMu_);
+      saverFg_ = pol->saverFg;
+    }
+    // The Windows Update half follows the switch: applied while it is on, put
+    // back to exactly what was there when it goes off.
+    syncSaverDo(pol->saverOn, saverSlowNow);
     {
       std::lock_guard<std::mutex> lk(polMu_);
       policy_ = pol;
@@ -2233,6 +2417,7 @@ std::vector<ProcRow> Engine::snapshot() {
       r.totalUp += p.up;
       r.blocked = r.blocked || p.blocked;
       r.throttled = r.throttled || p.throttled;
+      if (p.saver) r.saver = p.saver;
       r.isGame = r.isGame || p.isGame;
       r.allowed = r.allowed || p.allowed;
       r.level = r.instances == 1 ? p.level : std::min(r.level, p.level);

@@ -124,6 +124,7 @@ void Backend::pollLoop() {
             p.level = a.value("level", 2);
             p.throttled = a.value("throttled", false);
             p.blocked = a.value("blocked", false);
+            p.saver = a.value("saver", 0);
             rows.push_back(p);
           }
           rows_ = rows;
@@ -176,6 +177,9 @@ void Backend::applyStatus(const std::string& text) {
   r.lineTest.upBps = j.value("ltUpBps", 0.0);
   r.lineTest.atUnix = j.value("ltAt", 0.0);
   r.lineTest.failCode = j.value("ltFail", 0);
+  r.saverDoState = j.value("saverDoState", 0);
+  r.saverDoKB = (uint32_t)j.value("saverDoKB", 0);
+  r.saverInFront = j.value("saverInFront", std::string());
   r.prioClamping = j.value("prioClamping", false);
   r.panic = j.value("panic", false);
   r.engaged = j.value("gameMode", false);
@@ -296,6 +300,22 @@ bool Backend::prioClamping() const {
   std::lock_guard<std::mutex> lk(mu_);
   return r_.prioClamping;
 }
+int Backend::saverDoState() const {
+  if (eng_) return eng_->saverDoState();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.saverDoState;
+}
+uint32_t Backend::saverDoKB() const {
+  if (eng_) return eng_->saverDoKB();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.saverDoKB;
+}
+std::string Backend::saverInFront() const {
+  if (eng_) return eng_->saverInFront();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.saverInFront;
+}
+
 bool Backend::measureLineNow() {
   if (eng_) return eng_->measureLineNow();
   // No lock across the pipe: the answer is not cached, so nothing needs one.

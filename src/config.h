@@ -73,6 +73,18 @@ struct Config {
   std::string lineTestHost = "speed.cloudflare.com";
   int pingThreshold = 15;                  // ms above baseline
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting
+  // Save Mode: everything that can be limited is held to one low rate, except
+  // the program the user is working in. The switch is never restored as on - it
+  // starts off every launch - and the page says so.
+  bool saverOn = false;
+  int saverSlowKB = 64;                    // the rate everything else is held to
+  int saverLevel = 1;                      // the exempt program: 0 High, 1 Normal, 2 Medium
+  std::string saverApp;                    // empty means whatever is in front
+  std::vector<std::string> saverKeep;      // apps he keeps at full speed
+  // The Delivery Optimization value Save Mode found before it wrote its own, so
+  // stopping puts back exactly what was there. Not empty means the value is
+  // still ours: a launch that finds it puts it back before anything else runs.
+  std::string doPrior;
   std::atomic<bool> dirty{false};
 
   bool load();  // false when the file could not be read or was not a JSON object

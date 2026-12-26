@@ -23,6 +23,7 @@
 #include "imgui_impl_win32.h"
 #include "ui/appicons.h"
 #include "ui/arabic.h"
+#include "core/saver.h"
 #include "ui/i18n.h"
 #include "ui/theme.h"
 #include "ui/voicefix.h"
@@ -603,7 +604,7 @@ bool GhostPill(const char* text, const Theme& t) {
 // entry and no scaling artefacts: one line weight, one size, one colour, and
 // the same 18px box for every tab.
 enum RailIcon { IcApps = 0, IcGame, IcPing, IcLimits, IcHistory, IcDoctor, IcVoice, IcVpn, IcFeatures,
-                IcSettings, IcAbout };
+                IcSettings, IcAbout, IcSpeed };
 
 void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) {
   auto line = [&](float x0, float y0, float x1, float y1) {
@@ -671,6 +672,16 @@ void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) 
       line(-0.9f, 0.0f, 0.9f, 0.0f);
       line(-0.5f, -0.5f, 0.5f, 0.5f);
       line(0.5f, -0.5f, -0.5f, 0.5f);
+      break;
+    case IcSpeed:
+      // Down arrow on the left, up arrow on the right: the two numbers the test
+      // measures, in the order the page prints them.
+      line(-0.55f, -0.72f, -0.55f, 0.55f);
+      line(-0.85f, 0.25f, -0.55f, 0.62f);
+      line(-0.25f, 0.25f, -0.55f, 0.62f);
+      line(0.55f, 0.72f, 0.55f, -0.55f);
+      line(0.25f, -0.25f, 0.55f, -0.62f);
+      line(0.85f, -0.25f, 0.55f, -0.62f);
       break;
     case IcSettings:
       dl->AddCircle(c, 0.34f * r, col, 20, th);
@@ -1462,6 +1473,7 @@ void UiRuntime::draw() {
     case 8: drawAbout(); break;
     case 9: drawLimits(); break;
     case 10: drawHistory(); break;
+    case 11: drawSpeedTest(); break;
     default: drawApps(); break;
   }
   // A little air under the last card so a scrolled tab does not end flush
@@ -1549,7 +1561,19 @@ void UiRuntime::drawRail(float w, float h) {
   // A rail narrower than its label column carries icons only, and its rows get
   // shorter so all eleven pages still fit the height of a small window.
   const bool iconOnly = w < 100 * scale_;
-  const float itemH = iconOnly ? 20.f : 40.f;
+  // Thirteen pages do not fit a short window at the full row height, and a rail
+  // that loses its last item is worse than one with shorter rows: the height is
+  // measured before anything is drawn and the rows give way when they must.
+  float itemH = iconOnly ? 20.f : 40.f;
+  if (!iconOnly) {
+    const int items = 12;  // nine live pages plus Settings and About
+    const float pad = 18 * scale_ * 2;
+    const float spacing = 3 * scale_;
+    const float needed = (float)items * itemH * scale_ + (float)(items - 1) * spacing + pad;
+    if (needed > h && h > 1.f) {
+      itemH = std::max(24.f, (h - pad - (float)(items - 1) * spacing) / ((float)items * scale_));
+    }
+  }
   // Two working tiers under a labelled rule, then the system pages pinned to
   // the bottom of the rail. The rule is what makes the split read as structure
   // instead of the accidental hole it was before.
@@ -1558,8 +1582,9 @@ void UiRuntime::drawRail(float w, float h) {
   ImGui::BeginChild("##rail", ImVec2(w, h), ImGuiChildFlags_None);
   static const struct { const char* key; int tab; int icon; } kLive[] = {
       {"apps", 0, IcApps},      {"game", 1, IcGame},   {"ping", 2, IcPing},
-      {"limits", 9, IcLimits},  {"history", 10, IcHistory}, {"doctor", 3, IcDoctor},
-      {"voicefix_short", 4, IcVoice}, {"vpn", 5, IcVpn}, {"features", 7, IcFeatures}};
+      {"limits", 9, IcLimits},  {"speedtest", 11, IcSpeed}, {"history", 10, IcHistory},
+      {"doctor", 3, IcDoctor},  {"voicefix_short", 4, IcVoice}, {"vpn", 5, IcVpn},
+      {"features", 7, IcFeatures}};
   static const struct { const char* key; int tab; int icon; } kSystem[] = {
       {"settings", 6, IcSettings}, {"about", 8, IcAbout}};
   for (const auto& it : kLive) {
@@ -2951,6 +2976,11 @@ void UiRuntime::drawGame() {
   }
   if (!strict) {
     ImGui::Dummy(ImVec2(0, 4 * scale_));
+    // The label was in both languages from the start and was never drawn: a
+    // slider with a number and KB/s beside it explains nothing.
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("bg_limit", lang));
+    ImGui::PopStyleColor();
     ImGui::SetNextItemWidth(320 * scale_);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * scale_, 5 * scale_));
     if (ImGui::SliderInt("##bg", &bg, 8, 1024, "%d KB/s")) changed = true;
@@ -3635,7 +3665,7 @@ void UiRuntime::drawLimits() {
 
   // Four surfaces on one page would squeeze each of them into a column too
   // narrow to hold a rule, so each gets the full width in turn.
-  static const char* kPills[4] = {"lim_prio", "lim_quota", "lim_filter", "line_title"};
+  static const char* kPills[4] = {"lim_prio", "lim_quota", "lim_filter", "saver_title"};
   // The three surfaces sit at the reading start and in reading order, so in
   // Arabic they start at the right edge with Priorities rightmost, the way the
   // rail and the command bar already behave.
@@ -3902,6 +3932,8 @@ void UiRuntime::drawLimits() {
       }
     }
     CardEnd();
+  } else if (limitsPill_ == 3) {
+    drawSaveMode();
   } else if (limitsPill_ == 2) {
     CardBeginAuto("##filters", cardW, t, scale_);
     CardTitle(Tr("lim_filter", lang), nullptr, t, scale_);
@@ -4135,127 +4167,319 @@ void UiRuntime::drawLimits() {
     RowSep(scale_);
     TxtBody(Tr("f_domain_note", lang));
     CardEnd();
-  } else {
-    // The speed test: the line's own numbers, from a run started here. A number
-    // appears only when a run measured it, and a run that measured nothing says
-    // so instead of leaving the previous numbers standing as if they were live.
-    const LineTestInfo lt = eng->lineTest();
-    char host[128] = "";
-    {
-      std::lock_guard<std::mutex> lk(cfg.m);
-      std::snprintf(host, sizeof host, "%s", cfg.lineTestHost.c_str());
-    }
-    CardBeginAuto("##line", cardW, t, scale_);
-    CardTitle(Tr("line_title", lang), nullptr, t, scale_);
-    const bool lineRunning = lt.phase == 1 || lt.phase == 2;
-    if (lineRunning) {
-      // Which half is running, then the sentence that explains why other apps
-      // look slow: the test fills the line on purpose, it does not measure in
-      // the gaps.
-      ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-      Txt(Tr(lt.phase == 2 ? "line_phase_up" : "line_phase_down", lang));
-      ImGui::PopStyleColor();
-      ImGui::Dummy(ImVec2(0, 10 * scale_));
-      // A quiet sweep across the card. The run has no percentage worth showing,
-      // and a made-up one would be a number nothing measured.
-      const float bw = ImGui::GetContentRegionAvail().x;
-      const float bh = 4 * scale_;
-      ImVec2 bp = ImGui::GetCursorScreenPos();
-      ImDrawList* dl = ImGui::GetWindowDrawList();
-      dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh),
-                        ImGui::ColorConvertFloat4ToU32(Mix(t.cardHi, t.dim, 0.18f)), bh * 0.5f);
-      const float segW = bw * 0.26f;
-      const float t01 = (float)std::fmod((double)ImGui::GetTime() * 0.45, 1.0);
-      const float x0 = bp.x + (bw + segW) * t01 - segW;
-      const float xa = std::clamp(x0, bp.x, bp.x + bw);
-      const float xb = std::clamp(x0 + segW, bp.x, bp.x + bw);
-      if (xb > xa)
-        dl->AddRectFilled(ImVec2(xa, bp.y), ImVec2(xb, bp.y + bh),
-                          ImGui::ColorConvertFloat4ToU32(t.accent), bh * 0.5f);
-      ImGui::Dummy(ImVec2(bw, bh));
-      ImGui::Dummy(ImVec2(0, 10 * scale_));
-      TxtBody(Tr("line_busy", lang));
-    } else if (lt.phase == 3) {
-      // The value, then the word that says which direction it is, twice.
-      const double vals[2] = {lt.downBps, lt.upBps};
-      const char* labs[2] = {"line_down_lbl", "line_up_lbl"};
-      for (int i = 0; i < 2; i++) {
-        if (i) ImGui::Dummy(ImVec2(0, 8 * scale_));
-        SetSize(2.1f);
-        ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-        Txt(Rate(vals[i]).c_str());
-        ImGui::PopStyleColor();
-        SetSize(1.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-        Txt(Tr(labs[i], lang));
-        ImGui::PopStyleColor();
-      }
-      // A speed with no time on it reads as if it were being measured now.
-      char when[32] = "";
-      if (lt.atUnix > 0) {
-        const std::time_t tt = (std::time_t)lt.atUnix;
-        std::tm tmv{};
-#if defined(_WIN32)
-        localtime_s(&tmv, &tt);
-#else
-        localtime_r(&tt, &tmv);
-#endif
-        std::strftime(when, sizeof when, "%H:%M", &tmv);
-      }
-      char atTxt[96];
-      std::snprintf(atTxt, sizeof atTxt, Tr("line_at", lang), when);
-      ImGui::Dummy(ImVec2(0, 6 * scale_));
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      Txt(atTxt);
-      ImGui::PopStyleColor();
-      TxtBody(Tr("line_done_note", lang));
-    } else if (lt.phase == 4) {
-      // Named failure, and no numbers at all: nothing was measured, so nothing
-      // is put on screen for him to mistake for a reading.
-      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 0.55f, 0.22f, 1.0f));
-      Txt(Tr("line_failed_t", lang));
-      ImGui::PopStyleColor();
-      TxtBody(Tr("line_failed_d", lang));
-    } else {
-      ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-      Txt(Tr("line_never", lang));
-      ImGui::PopStyleColor();
-      TxtBody(Tr("line_never_d", lang));
-    }
-    ImGui::Dummy(ImVec2(0, 10 * scale_));
-    if (!lineRunning) {
-      const char* btn = (lt.phase == 3 || lt.phase == 4) ? "line_again" : "line_run";
-      // The one action on the card sits at the reading start, not at the far
-      // end where a lone button reads as an afterthought.
-      if (gRtl) ItemRight(ImGui::CalcTextSize(Tr(btn, lang)).x + ImGui::GetStyle().FramePadding.x * 2);
-      if (ImGui::Button(Tr(btn, lang))) eng->measureLineNow();
-    }
-    RowSep(scale_);
-    // The endpoint is a setting: an address that is blocked or filtered here
-    // would leave the test unable to run at all, and Cloudflare is the way back.
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    Txt(Tr("line_endpoint", lang));
-    ImGui::PopStyleColor();
-    ImGui::SetNextItemWidth(280 * scale_);
-    ItemRight(280 * scale_);
-    bool hostChanged = false;
-    if (ImGui::InputText("##lthost", host, sizeof host)) hostChanged = true;
-    if (gRtl) {
-      const char* rb = Tr("line_reset_host", lang);
-      ItemRight(ImGui::CalcTextSize(rb).x + ImGui::GetStyle().FramePadding.x * 2);
-    }
-    if (ImGui::Button(Tr("line_reset_host", lang))) {
-      std::snprintf(host, sizeof host, "%s", "speed.cloudflare.com");
-      hostChanged = true;
-    }
-    TxtBody(Tr("line_endpoint_hint", lang));
-    if (hostChanged) {
-      std::lock_guard<std::mutex> lk(cfg.m);
-      cfg.lineTestHost = host;
-      cfg.dirty = true;
-    }
-    CardEnd();
   }
+}
+
+
+// ---------------------------------------------------------------- Save Mode
+// Everything that can be limited is held to one low rate, except the program the
+// user is working in. The page has to say three things it cannot fake: what is
+// being held back right now and at what rate, which program is exempt and why,
+// and what Windows will not let it touch.
+void UiRuntime::drawSaveMode() {
+  Config& cfg = *st_->cfg;
+  Backend* eng = st_->eng;
+  int lang, theme, level, slow;
+  bool on = false;
+  std::vector<std::string> keep;
+  std::string pinned;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+    on = cfg.saverOn;
+    slow = cfg.saverSlowKB;
+    level = cfg.saverLevel;
+    keep = cfg.saverKeep;
+    pinned = cfg.saverApp;
+  }
+  const Theme& t = GetTheme(theme);
+  const float cardW = ImGui::GetContentRegionAvail().x;
+  bool changed = false;
+
+  CardBeginAuto("##saver", cardW, t, scale_);
+  CardTitle(Tr("saver_title", lang), nullptr, t, scale_);
+  if (Toggle("##saveron", &on, t)) changed = true;
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  TxtEnd(Tr("saver_lbl", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  TxtWrap(Tr("saver_off_note", lang));
+  ImGui::PopStyleColor();
+
+  if (on) {
+    RowSep(scale_);
+    // The slow rate, with its own label: the number means nothing on its own.
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("saver_slow_lbl", lang));
+    ImGui::PopStyleColor();
+    ImGui::SetNextItemWidth(240 * scale_);
+    ItemRight(240 * scale_);
+    if (ImGui::SliderInt("##saverslow", &slow, 8, 1024, "%d KB/s")) changed = true;
+
+    RowSep(scale_);
+    // Who is exempt. The page names it, because an exemption that silently
+    // picked the wrong window is worse than none at all.
+    const std::string inFront = eng->saverInFront();
+    const std::string exempt = pinned.empty() ? inFront : pinned;
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("saver_full_lbl", lang));
+    ImGui::PopStyleColor();
+    if (!exempt.empty()) {
+      char who[200];
+      std::snprintf(who, sizeof who, "%s  ·  %s", RtlText(exempt).c_str(),
+                    Tr(pinned.empty() ? "saver_in_front" : "saver_pinned", lang));
+      Txt(who);
+    } else {
+      ImGui::PushStyleColor(ImGuiCol_Text, t.accent2);
+      TxtBody(Tr("saver_none_front", lang));
+      ImGui::PopStyleColor();
+    }
+    // Which program gets it: the window in front, or one he picks here.
+    ImGui::SetNextItemWidth(240 * scale_);
+    const std::string pinLabel = pinned.empty() ? Tr("saver_in_front", lang) : RtlText(pinned);
+    if (ImGui::BeginCombo("##saverpin", pinLabel.c_str())) {
+      if (ImGui::Selectable(Tr("saver_in_front", lang), pinned.empty())) {
+        pinned.clear();
+        changed = true;
+      }
+      for (const auto& r : rows_) {
+        const std::string shownName = RtlText(r.name);
+        ImGui::PushID(r.name.c_str());
+        if (ImGui::Selectable(shownName.c_str(), pinned == r.name)) {
+          pinned = r.name;
+          changed = true;
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    // The three rates the level control stands for, printed rather than
+    // described: High is the line, Normal a share of it, Medium below that.
+    const uint64_t lineB = (uint64_t)eng->lineDownBps();
+    const uint64_t slowB = (uint64_t)std::max(8, slow) * 1024ull;
+    char lv0[80], lv1[96], lv2[96];
+    std::snprintf(lv0, sizeof lv0, "%s", Tr("saver_lv_high", lang));
+    std::snprintf(lv1, sizeof lv1, "%s · %s", Tr("saver_lv_normal", lang),
+                  Rate((double)saver::LevelBytes(1, lineB, slowB)).c_str());
+    std::snprintf(lv2, sizeof lv2, "%s · %s", Tr("saver_lv_medium", lang),
+                  Rate((double)saver::LevelBytes(2, lineB, slowB)).c_str());
+    const char* lvLabels[3] = {lv0, lv1, lv2};
+    if (SegN("##saverlv", &level, t, scale_, lvLabels, 3)) changed = true;
+
+    RowSep(scale_);
+    // What it is holding back right now, from the engine's own verdict per
+    // process rather than from a rate that happens to look small.
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("saver_held", lang));
+    ImGui::PopStyleColor();
+    int held = 0;
+    for (const auto& r : rows_) {
+      if (r.saver != 1) continue;
+      if (held++) RowSep(scale_);
+      // The name at the reading edge and the rate at the far end of the same
+      // line, so a column of rates lines up instead of trailing each name.
+      TxtPairCol(RtlText(r.name).c_str(), t.text, Rate(r.downBps + r.upBps).c_str(), t.dim, 10 * scale_,
+                 12.f / 15.f);
+    }
+    if (!held) TxtBody(Tr("saver_held_none", lang));
+
+    RowSep(scale_);
+    // Programs he wants left alone whatever the window in front is.
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("saver_keep", lang));
+    ImGui::PopStyleColor();
+    int rm = -1;
+    for (size_t i = 0; i < keep.size(); i++) {
+      ImGui::PushID((int)i + 7000);
+      ImGui::AlignTextToFramePadding();
+      Txt(RtlText(keep[i]).c_str());
+      ImGui::SameLine(ImGui::GetContentRegionAvail().x - 96 * scale_);
+      if (ImGui::Button(Tr("saver_remove", lang))) rm = (int)i;
+      ImGui::PopID();
+    }
+    if (rm >= 0) {
+      keep.erase(keep.begin() + rm);
+      changed = true;
+    }
+    ImGui::SetNextItemWidth(240 * scale_);
+    if (ImGui::BeginCombo("##saverkeepadd", Tr("saver_add", lang))) {
+      for (const auto& r : rows_) {
+        if (std::find(keep.begin(), keep.end(), r.name) != keep.end()) continue;
+        const std::string shownName = RtlText(r.name);
+        ImGui::PushID(r.name.c_str());
+        if (ImGui::Selectable(shownName.c_str())) {
+          keep.push_back(r.name);
+          changed = true;
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+
+    RowSep(scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtBody(Tr("saver_cannot", lang));
+    ImGui::PopStyleColor();
+    // The Windows Update half, stated as it is: capped while this is on, back to
+    // what it was when it stops, or named as refused by Windows.
+    const int doState = eng->saverDoState();
+    char doLine[320];
+    if (doState == 1) std::snprintf(doLine, sizeof doLine, Tr("saver_do_on", lang), (int)eng->saverDoKB());
+    else if (doState == 2) std::snprintf(doLine, sizeof doLine, "%s", Tr("saver_do_fail", lang));
+    else std::snprintf(doLine, sizeof doLine, "%s", Tr("saver_do_off", lang));
+    TxtBody(doLine);
+    if (st_->lightMode) TxtBody(Tr("saver_light", lang));
+  }
+  CardEnd();
+
+  if (changed) {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    cfg.saverOn = on;
+    cfg.saverSlowKB = std::clamp(slow, 8, 1024);
+    cfg.saverLevel = std::clamp(level, 0, 2);
+    cfg.saverKeep = keep;
+    cfg.saverApp = pinned;
+    cfg.dirty = true;
+  }
+}
+
+// --------------------------------------------------------------- Speed Test
+// Its own page: the line's own numbers, from a run started here. A number
+// appears only when a run measured it, and a run that measured nothing says so
+// instead of leaving the previous numbers standing as if they were live.
+void UiRuntime::drawSpeedTest() {
+  Config& cfg = *st_->cfg;
+  Backend* eng = st_->eng;
+  int lang, theme;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    lang = cfg.lang;
+    theme = cfg.theme;
+  }
+  const Theme& t = GetTheme(theme);
+  const float cardW = ImGui::GetContentRegionAvail().x;
+  // The speed test: the line's own numbers, from a run started here. A number
+  // appears only when a run measured it, and a run that measured nothing says
+  // so instead of leaving the previous numbers standing as if they were live.
+  const LineTestInfo lt = eng->lineTest();
+  char host[128] = "";
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    std::snprintf(host, sizeof host, "%s", cfg.lineTestHost.c_str());
+  }
+  CardBeginAuto("##line", cardW, t, scale_);
+  // The page is the speed test he asked for, so its title is the rail's word
+  // rather than the card's old one.
+  CardTitle(Tr("speedtest", lang), nullptr, t, scale_);
+  const bool lineRunning = lt.phase == 1 || lt.phase == 2;
+  if (lineRunning) {
+    // Which half is running, then the sentence that explains why other apps
+    // look slow: the test fills the line on purpose, it does not measure in
+    // the gaps.
+    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+    Txt(Tr(lt.phase == 2 ? "line_phase_up" : "line_phase_down", lang));
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0, 10 * scale_));
+    // A quiet sweep across the card. The run has no percentage worth showing,
+    // and a made-up one would be a number nothing measured.
+    const float bw = ImGui::GetContentRegionAvail().x;
+    const float bh = 4 * scale_;
+    ImVec2 bp = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh),
+                      ImGui::ColorConvertFloat4ToU32(Mix(t.cardHi, t.dim, 0.18f)), bh * 0.5f);
+    const float segW = bw * 0.26f;
+    const float t01 = (float)std::fmod((double)ImGui::GetTime() * 0.45, 1.0);
+    const float x0 = bp.x + (bw + segW) * t01 - segW;
+    const float xa = std::clamp(x0, bp.x, bp.x + bw);
+    const float xb = std::clamp(x0 + segW, bp.x, bp.x + bw);
+    if (xb > xa)
+      dl->AddRectFilled(ImVec2(xa, bp.y), ImVec2(xb, bp.y + bh),
+                        ImGui::ColorConvertFloat4ToU32(t.accent), bh * 0.5f);
+    ImGui::Dummy(ImVec2(bw, bh));
+    ImGui::Dummy(ImVec2(0, 10 * scale_));
+    TxtBody(Tr("line_busy", lang));
+  } else if (lt.phase == 3) {
+    // The value, then the word that says which direction it is, twice.
+    const double vals[2] = {lt.downBps, lt.upBps};
+    const char* labs[2] = {"line_down_lbl", "line_up_lbl"};
+    for (int i = 0; i < 2; i++) {
+      if (i) ImGui::Dummy(ImVec2(0, 8 * scale_));
+      SetSize(2.1f);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+      Txt(Rate(vals[i]).c_str());
+      ImGui::PopStyleColor();
+      SetSize(1.0f);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      Txt(Tr(labs[i], lang));
+      ImGui::PopStyleColor();
+    }
+    // A speed with no time on it reads as if it were being measured now.
+    char when[32] = "";
+    if (lt.atUnix > 0) {
+      const std::time_t tt = (std::time_t)lt.atUnix;
+      std::tm tmv{};
+#if defined(_WIN32)
+      localtime_s(&tmv, &tt);
+#else
+      localtime_r(&tt, &tmv);
+#endif
+      std::strftime(when, sizeof when, "%H:%M", &tmv);
+    }
+    char atTxt[96];
+    std::snprintf(atTxt, sizeof atTxt, Tr("line_at", lang), when);
+    ImGui::Dummy(ImVec2(0, 6 * scale_));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(atTxt);
+    ImGui::PopStyleColor();
+    TxtBody(Tr("line_done_note", lang));
+  } else if (lt.phase == 4) {
+    // Named failure, and no numbers at all: nothing was measured, so nothing
+    // is put on screen for him to mistake for a reading.
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 0.55f, 0.22f, 1.0f));
+    Txt(Tr("line_failed_t", lang));
+    ImGui::PopStyleColor();
+    TxtBody(Tr("line_failed_d", lang));
+  } else {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+    Txt(Tr("line_never", lang));
+    ImGui::PopStyleColor();
+    TxtBody(Tr("line_never_d", lang));
+  }
+  ImGui::Dummy(ImVec2(0, 10 * scale_));
+  if (!lineRunning) {
+    const char* btn = (lt.phase == 3 || lt.phase == 4) ? "line_again" : "line_run";
+    // The one action on the card sits at the reading start, not at the far
+    // end where a lone button reads as an afterthought.
+    if (gRtl) ItemRight(ImGui::CalcTextSize(Tr(btn, lang)).x + ImGui::GetStyle().FramePadding.x * 2);
+    if (ImGui::Button(Tr(btn, lang))) eng->measureLineNow();
+  }
+  RowSep(scale_);
+  // The endpoint is a setting: an address that is blocked or filtered here
+  // would leave the test unable to run at all, and Cloudflare is the way back.
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  Txt(Tr("line_endpoint", lang));
+  ImGui::PopStyleColor();
+  ImGui::SetNextItemWidth(280 * scale_);
+  ItemRight(280 * scale_);
+  bool hostChanged = false;
+  if (ImGui::InputText("##lthost", host, sizeof host)) hostChanged = true;
+  if (gRtl) {
+    const char* rb = Tr("line_reset_host", lang);
+    ItemRight(ImGui::CalcTextSize(rb).x + ImGui::GetStyle().FramePadding.x * 2);
+  }
+  if (ImGui::Button(Tr("line_reset_host", lang))) {
+    std::snprintf(host, sizeof host, "%s", "speed.cloudflare.com");
+    hostChanged = true;
+  }
+  TxtBody(Tr("line_endpoint_hint", lang));
+  if (hostChanged) {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    cfg.lineTestHost = host;
+    cfg.dirty = true;
+  }
+  CardEnd();
 }
 // --------------------------------------------------------------- History tab
 namespace {
