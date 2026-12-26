@@ -4271,7 +4271,12 @@ void UiRuntime::drawSaveMode() {
       // And how many are getting nothing, counted from the same verdicts the
       // packets are dropped by rather than from a guess.
       char cutLine[200];
-      std::snprintf(cutLine, sizeof cutLine, Tr("saver_cut_n", lang), eng->chokeCut());
+      const int cut = eng->chokeCut();
+      if (cut > 0) {
+        std::snprintf(cutLine, sizeof cutLine, Tr("saver_cut_n", lang), cut);
+      } else {
+        std::snprintf(cutLine, sizeof cutLine, "%s", Tr("saver_cut_none", lang));
+      }
       TxtBody(cutLine);
       // The floor, stated: these never lose the network whatever the list says.
       ImGui::PushStyleColor(ImGuiCol_Text, t.dim);

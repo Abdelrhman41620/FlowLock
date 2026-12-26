@@ -333,6 +333,7 @@ const Entry kEntries[] = {
     {"saver_through_none", "Nothing yet. Open a program and it appears here.", "لسه مفيش حاجه. افتح برنامج "
      "وهتلاقيه ظهر هنا."},
     {"saver_cut_n", "%d programs are getting nothing.", "%d برنامج مبوصلهوش نت خالص."},
+    {"saver_cut_none", "Nothing is being cut off at this moment.", "مفيش حاجة مقطوعة دلوقتي."},
     {"saver_floor",
      "Windows, the resolver, DHCP, the security products, the tunnel and FlowLock always keep what they need, "
      "whatever the list says.",
