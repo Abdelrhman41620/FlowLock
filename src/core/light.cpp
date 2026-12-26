@@ -192,6 +192,31 @@ bool LightRules::addBlock(const std::string& path, std::string& err) {
               : "Windows Firewall refused the rule for " + ExeNameOf(path) + " (hr=" + hb + ")";
     return false;
   }
+  // The driver path drops packets in both directions, so the same toggle has to
+  // mean the same thing here: an outbound-only rule let a blocked app keep
+  // receiving, and a blocked downloader keep downloading.
+  {
+    INetFwRule* in = nullptr;
+    hr = CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER, __uuidof(INetFwRule),
+                          (void**)&in);
+    if (SUCCEEDED(hr) && in) {
+      BSTR name = nullptr, prog = nullptr;
+      std::wstring nm = RuleName(path) + L" (in)";
+      std::wstring wpath = Widen(path);
+      name = SysAllocString(nm.c_str());
+      prog = SysAllocString(wpath.c_str());
+      in->put_Name(name);
+      in->put_ApplicationName(prog);
+      in->put_Direction(NET_FW_RULE_DIR_IN);
+      in->put_Action(NET_FW_ACTION_BLOCK);
+      in->put_Profiles(NET_FW_PROFILE2_ALL);
+      in->put_Enabled(VARIANT_TRUE);
+      ((INetFwRules*)rules_)->Add(in);
+      SysFreeString(name);
+      SysFreeString(prog);
+      in->Release();
+    }
+  }
   blocked_.insert(path);
   return true;
 }

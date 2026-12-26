@@ -371,7 +371,7 @@ const Entry kEntries[] = {
      "سرعات لكل تطبيق، حدود سرعة، وحظر بضغطة. ولما لعبة تشتغل، ضغطة واحدة تخلي النت للعبة والتطبيقات اللي بتسمح بيها بس، والباقي يستنى."},
     {"about_engine", "Engine: WinDivert 2.2.2, a separate open-source packet driver by basil00. The WinDivert driver file carries a valid digital signature, and CI prints the signer on every build. TCP/UDP shaping runs in user mode and Administrator is required. FlowLock's own exe is not code-signed, so Windows may warn the first time it runs. Light mode needs no driver.",
      "المحرك: WinDivert 2.2.2، درايفر حزم مفتوح المصدر من basil00. ملف الدرايفر عليه توقيع رقمي صالح، والـ CI بيطبع اسم الموقّع في كل بناء. التشكيل بيشتغل من وضع المستخدم ومحتاج صلاحية أدمن. ملف FlowLock نفسه مش موقّع، فممكن ويندوز يحذّرك أول مرة تشغله. الوضع الخفيف مش محتاج درايفر خالص."},
-    {"about_license", "Free and open source, MIT licence.", "مجاني ومفتوح المصدر، برخصة MIT."},
+    {"about_license", "Free and open source, MIT licence. Third-party notices, including the WinDivert driver's LGPLv3 text, are in THIRD-PARTY-NOTICES.txt next to the program.", "مجاني ومفتوح المصدر، برخصة MIT. إشعارات الأطراف التالتة، ومنها نص LGPLv3 بتاع درايفر WinDivert، موجودة في ملف THIRD-PARTY-NOTICES.txt جنب البرنامج."},
     {"about_repo", "Source code", "الكود المصدري"},
     {"about_keys", "Hotkeys: Ctrl+Alt+M panic mute, Ctrl+Alt+G game mode.", "الاختصارات: Ctrl+Alt+M كتم الطوارئ، Ctrl+Alt+G وضع الألعاب."},
     {"about_thanks", "Driver by basil00 (WinDivert). Interface by Dear ImGui. Built for one gamer's PC and shared as it is.",

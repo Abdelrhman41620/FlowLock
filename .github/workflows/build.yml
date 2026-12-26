@@ -56,7 +56,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/FlowLock | Out-Null
           Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
           Copy-Item build/FlowLock.map dist/ -ErrorAction SilentlyContinue
-          Copy-Item LICENSE, README.md dist/FlowLock/
+          Copy-Item LICENSE, README.md, THIRD-PARTY-NOTICES.txt dist/FlowLock/
           Get-ChildItem dist/FlowLock
       - name: Stage the bundled VPN client
         shell: pwsh

@@ -2306,7 +2306,24 @@ void Engine::pingLoop() {
     }
     pingOnServer_ = srv != 0 && addr != 0;
     double ms = -1;
-    if (icmp != INVALID_HANDLE_VALUE && addr != 0) {
+    // While a game is engaged, measure what matchping already measures. Riot's
+    // match servers do not answer ICMP, so probing the server address with
+    // IcmpSendEcho returned nothing, the baseline never formed, and the guard sat
+    // in Idle for the whole match - which is the "Ping Guard is on and does
+    // nothing" he reported. matchping walks out a hop at a time and keeps the
+    // last router that answers, so its round trip is a real number on a line that
+    // does not answer pings.
+    if (srv) {
+      const std::string st = matchping::State();
+      if (st == "match" || st == "gateway") {
+        const double r = matchping::Rtt();
+        if (r >= 0) ms = r;
+      } else {
+        // "silent": nothing answered at all. That is not a lost packet, so the
+        // guard is given no sample rather than a fabricated loss.
+        ms = -1;
+      }
+    } else if (icmp != INVALID_HANDLE_VALUE && addr != 0) {
       char payload[32] = "FlowLockPingPayload0123456789";
       char reply[sizeof(ICMP_ECHO_REPLY) + 64];
       DWORD n = IcmpSendEcho(icmp, addr, payload, sizeof(payload), nullptr, reply, sizeof(reply), 400);
@@ -2325,7 +2342,9 @@ void Engine::pingLoop() {
     if (ms >= 0) pingMs_ = ms;
     guard_.setThreshold(threshold);
     bool forced = forceGuard_.load();
-    bool changed = guard_.add(ms);
+    // On the match path a silent probe is no measurement at all, not a loss.
+    const bool haveSample = !(srv && ms < 0 && matchping::State() == "silent");
+    bool changed = haveSample ? guard_.add(ms) : false;
     if (changed && enabled) LogGuard(guard_, ms, enabled, forced);
     // Off: the guard keeps learning what normal looks like (so the tab can
     // still show loss and jitter) but never touches another app.

@@ -25,7 +25,9 @@ WizardStyle=modern
 ; The user asked for the classic wizard shape: Welcome first, then the license.
 ; Modern style hides Welcome by default, so turn it back on.
 DisableWelcomePage=no
-LicenseFile=..\LICENSE
+; The licence page shows our MIT terms and every third-party notice we ship,
+; including WinDivert's LGPLv3, because we redistribute its DLL and driver.
+LicenseFile=..\THIRD-PARTY-NOTICES.txt
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -54,6 +56,7 @@ Source: "..\dist\FlowLock\FlowLock.exe"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "..\dist\FlowLock\WinDivert.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\dist\FlowLock\WinDivert64.sys"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 Source: "..\dist\FlowLock\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\FlowLock\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\FlowLock\README.md"; DestDir: "{app}"; Flags: ignoreversion
 ; The relay list the build fetched, so a first run on a blocked line still has
 ; countries to choose from. It is loaded as stale and refreshed on first use.
