@@ -152,6 +152,9 @@ bool Config::loadText(const std::string& text) {
       for (auto& g : j["allow"]) allow.push_back(Lower(g.get<std::string>()));
     }
     if (j.contains("rules") && j["rules"].is_object()) {
+      // Cleared first, like allow, quotas and connRules: a rule deleted from the
+      // file has to leave memory too, or a reload would keep enforcing it.
+      rules.clear();
       for (auto it = j["rules"].begin(); it != j["rules"].end(); ++it) {
         Rule r;
         r.downKB = it.value().value("downKB", 0);

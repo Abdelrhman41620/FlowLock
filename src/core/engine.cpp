@@ -1119,9 +1119,25 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
   }
   // Loopback and link-local are the machine talking to itself, not an app
   // reaching the internet, so the choke never touches them.
-  if (ip && chokeOn_.load(std::memory_order_relaxed)) {
-    const uint32_t s4 = WinDivertHelperNtohl(ip->SrcAddr), d4 = WinDivertHelperNtohl(ip->DstAddr);
-    if ((s4 >> 24) == 127u || (d4 >> 24) == 127u || (s4 >> 16) == 0xA9FEu || (d4 >> 16) == 0xA9FEu) {
+  if (chokeOn_.load(std::memory_order_relaxed)) {
+    bool local = false;
+    if (ip) {
+      const uint32_t s4 = WinDivertHelperNtohl(ip->SrcAddr), d4 = WinDivertHelperNtohl(ip->DstAddr);
+      local = (s4 >> 24) == 127u || (d4 >> 24) == 127u || (s4 >> 16) == 0xA9FEu || (d4 >> 16) == 0xA9FEu;
+    } else if (ip6) {
+      // ::1 and fe80::/10 are the same idea on the other stack, and a choke that
+      // cuts them cuts the machine talking to itself.
+      const uint8_t* sa = (const uint8_t*)ip6->SrcAddr;
+      const uint8_t* da = (const uint8_t*)ip6->DstAddr;
+      auto loop6 = [](const uint8_t* a) {
+        for (int i = 0; i < 15; i++)
+          if (a[i] != 0) return false;
+        return a[15] == 1;
+      };
+      local = loop6(sa) || loop6(da) || (sa[0] == 0xFE && (sa[1] & 0xC0) == 0x80) ||
+              (da[0] == 0xFE && (da[1] & 0xC0) == 0x80);
+    }
+    if (local) {
       sendPacket(data, len, addr);
       return;
     }
@@ -1290,10 +1306,7 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
         memcpy(pk.addr, addr, sizeof(WINDIVERT_ADDRESS));
         L.q.push_back(std::move(pk));
         L.qbytes += len;
-        if (!p->pending) {
-          p->pending = true;
-          wakePump = true;
-        }
+        wakePump = true;
       }
     }
   }
@@ -1302,8 +1315,15 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
     return;
   }
   if (wakePump) {
+    // The flag and the list are guarded by the same lock. Checking the flag
+    // under the process lock and pushing under this one let the pump clear the
+    // flag in between, which put the same process in the list twice and then
+    // erased the copy the pump had not seen.
     std::lock_guard<std::mutex> pl(pendMu_);
-    pending_.push_back(p);
+    if (!p->pending) {
+      p->pending = true;
+      pending_.push_back(p);
+    }
   }
 }
 
@@ -1347,18 +1367,34 @@ void Engine::pumpLoop() {
           }
           if (!L.q.empty()) empty = false;
         }
-        if (empty) p->pending = false;
       }
       for (auto& pk : out) sendPacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
       if (empty) done.push_back(p);
     }
     if (!done.empty()) {
       std::lock_guard<std::mutex> lk(pendMu_);
+      for (auto& d : done) d->pending = false;
       pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
                                     [&](const std::shared_ptr<Proc>& x) {
                                       return std::find(done.begin(), done.end(), x) != done.end();
                                     }),
                      pending_.end());
+      // A packet can arrive between the drain and the flag being cleared. If
+      // anything is still queued, it goes back in the list now instead of
+      // waiting for the next packet of that program to wake it. The receive
+      // path never holds a process lock while taking this one, so the order
+      // here cannot deadlock against it.
+      for (auto& d : done) {
+        bool still = false;
+        {
+          std::lock_guard<std::mutex> ql(d->qm);
+          still = !d->lim[0].q.empty() || !d->lim[1].q.empty();
+        }
+        if (still && !d->pending) {
+          d->pending = true;
+          pending_.push_back(d);
+        }
+      }
     }
   }
 }
@@ -1450,10 +1486,11 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
   // and its path is empty; cutting the unidentified cuts the game itself,
   // which is what took the whole machine offline for the user.
   std::string lp = Lower(p.path);
+  // The same anchored test the choke floor uses: the word "windows" in a path
+  // is not proof of anything, but the real system directory is.
   bool protectedProc = IsEssentialName(p.name) || IsGameCompanion(p.name) ||
                        IsTunnelProcess(p.name) || p.name == "unknown" || p.path.empty() ||
-                       lp.find("\\windows\\") != std::string::npos ||
-                       lp.find("\\programdata\\microsoft\\") != std::string::npos;
+                       PathUnderSystemDirs(lp);
   // neverNarrow: the processes whose local ports stay out of the intercept
   // filter entirely (driver fast path), not just out of enforcement.
   p.neverNarrow = game || allowlisted || protectedProc;

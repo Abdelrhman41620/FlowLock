@@ -72,8 +72,21 @@ class Grace {
     std::lock_guard<std::mutex> lk(m_);
     Slot* s = Find(k);
     if (!s) {
-      if (used_ + 1 > cap_ - cap_ / 4) Rebuild(nowMs);
-      s = Find(k);
+      if (used_ + 1 > cap_ - cap_ / 4) {
+        // Below the ceiling, making room is the only thing worth doing: a
+        // rebuild of a table full of young flows evicts nothing and costs a
+        // full walk, which on the packet path is how a choke turns into packet
+        // loss. Doubling keeps that walk rare. At the ceiling there is nothing
+        // to grow into, so old entries are swept - once a second at most - and
+        // past that a flow is let through and counted rather than held.
+        if (cap_ < kMaxCap) {
+          Grow();
+        } else if (nowMs - lastRebuild_ >= 1000) {
+          Rebuild(nowMs);
+          lastRebuild_ = nowMs;
+        }
+        s = Find(k);
+      }
       if (!s) {
         if (used_ >= cap_) {
           // No room to hold anything: fail open rather than drop a packet we
@@ -121,6 +134,10 @@ class Grace {
     return used_;
   }
   uint64_t window() const { return window_; }
+  size_t capacity() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return cap_;
+  }
 
  private:
   struct Slot {
@@ -161,6 +178,26 @@ class Grace {
   // Old entries go before the table fills: a flow from a minute ago is not
   // going to be asked about again, and a spent entry would otherwise rob a
   // later flow that reused the same ports of its own window.
+  // Doubling keeps the mask valid and the probe cost flat while the flow count
+  // climbs, which is what a busy machine does.
+  void Grow() {
+    if (cap_ >= kMaxCap) return;
+    size_t next = cap_ * 2;
+    if (next > kMaxCap) next = kMaxCap;
+    std::vector<Slot> old;
+    old.swap(tab_);
+    const size_t oldCap = cap_;
+    cap_ = next;
+    tab_.assign(cap_, Slot{});
+    used_ = 0;
+    for (size_t i = 0; i < oldCap; i++) {
+      Slot& s = old[i];
+      if (!s.used) continue;
+      Slot* n = Insert(s.k, s.deadline);
+      if (n) n->spent = s.spent;
+    }
+  }
+
   void Rebuild(uint64_t nowMs) {
     // An unspent entry is old news after a minute. A spent one is kept for ten,
     // because forgetting that a flow already used its window is exactly how a
@@ -180,9 +217,11 @@ class Grace {
     }
   }
 
+  static constexpr size_t kMaxCap = 1u << 16;
   mutable std::mutex m_;
   uint64_t window_;
   size_t cap_;
+  uint64_t lastRebuild_ = 0;
   std::vector<Slot> tab_;
   size_t used_ = 0;
   size_t held_ = 0;

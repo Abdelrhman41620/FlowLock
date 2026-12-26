@@ -146,12 +146,29 @@ inline bool RunSaverSelftest(std::string& report) {
     rb.OnUnknown(kk, 1040 + i);
   }
   expectRate("a spent window is still spent after the table rebuilds", rb.OnUnknown(live, 1100) == choke::Send);
-  choke::Grace tiny(40, 8);
+  // A table full of live flows makes room instead of refusing them, and it does
+  // not walk the whole table once per packet.
+  choke::Grace grow(40, 8);
+  const size_t cap0 = grow.capacity();
   for (int i = 0; i < 40; i++) {
-    choke::Key kk{(uint32_t)(i + 1), (uint16_t)(2000 + i), 443, 6};
-    tiny.OnUnknown(kk, 1000);
+    choke::Key kk{(uint32_t)(i + 1), (uint16_t)(4000 + i), 443, 6, true};
+    grow.OnUnknown(kk, 1000);
   }
-  expectRate("a full table fails open instead of holding forever", tiny.failedOpen() > 0);
+  expectRate("a table of live flows grows instead of refusing them", grow.capacity() > cap0 && grow.failedOpen() == 0);
+  // Past the largest table it will grow to, a flow is let through rather than
+  // held forever: the door has a ceiling, and the page counts what went through
+  // it.
+  choke::Grace big(40, 1024);
+  for (int i = 0; i < 70000; i++) {
+    choke::Key kk{};
+    kk.remote = (uint32_t)(i + 1);
+    kk.lport = (uint16_t)(2000 + (i & 0x3FFF));
+    kk.rport = 443;
+    kk.proto = 6;
+    big.OnUnknown(kk, 1000);  // all inside one millisecond: nothing can be swept
+  }
+  expectRate("past the largest table, a flow fails open instead of being held", big.failedOpen() > 0);
+  expectRate("and the table stays inside its ceiling", big.size() <= big.capacity());
 
   report += bad == 0 ? "SAVER OK " : "SAVER FAILED ";
   report += std::to_string(checks) + " checks\n";
