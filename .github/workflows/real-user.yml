@@ -74,12 +74,17 @@ jobs:
           # Two apps running from paths that are not ASCII, which is where a
           # byte-widened path turns into the wrong path and the row loses its
           # icon. Notepad carries its own icon, so an empty slot is visible.
+          # A copy of curl, so the row has its own icon and real traffic: the Apps
+          # list only shows apps that are moving bytes, and an idle process would
+          # leave the very row this is meant to photograph out of the picture.
+          $traffic = "https://speed.cloudflare.com/__down?bytes=200000000"
           foreach ($p2 in @("$env:TEMP\اختبار", "$env:TEMP\тест")) {
             New-Item -ItemType Directory -Force $p2 | Out-Null
             $leaf = Split-Path $p2 -Leaf
-            Copy-Item "$env:WINDIR\System32\notepad.exe" (Join-Path $p2 "zz-$leaf.exe") -Force
-            Start-Process (Join-Path $p2 "zz-$leaf.exe") | Out-Null
-            Write-Host "RUN started $p2\zz-$leaf.exe"
+            $marker = Join-Path $p2 "zz-$leaf.exe"
+            Copy-Item "$env:WINDIR\System32\curl.exe" $marker -Force
+            Start-Process $marker -ArgumentList "-s","-o","NUL","--max-time","240","--limit-rate","300k",$traffic -WindowStyle Hidden | Out-Null
+            Write-Host "RUN started $marker with a download"
           }
           Start-Sleep -Seconds 3
           # Every tab the sidebar has, in English and in Arabic.
