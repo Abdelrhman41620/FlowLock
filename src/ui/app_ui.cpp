@@ -678,7 +678,7 @@ void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) 
 // label can hug the reading edge (right in Arabic), which is what makes the rail
 // read as mirrored rather than translated.
 bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float scale, bool rtl,
-              float height, bool compact, int icon) {
+              float height, bool compact, int icon, bool iconOnly = false) {
   // The rail carries no mark of its own: no dot, no accent block, nothing filled
   // behind the word. The selected item is simply brighter than the rest, and
   // that brightness is the whole selection signal. Hover lifts a row part of the
@@ -717,10 +717,19 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
     fill.w *= a;
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(fill), rad);
   }
+  const float iconR = 9 * scale;
+  if (iconOnly) {
+    // Icons alone: the label is what a narrow rail cannot afford, and the icon
+    // column keeps every page one click away.
+    const float cx = p.x + w * 0.5f;
+    const ImVec4 ic = sel ? t.accent : Mix(t.dim, t.text, 0.15f + 0.35f * a);
+    DrawIcon(dl, ImVec2(cx, p.y + h * 0.5f), iconR, icon, ImGui::ColorConvertFloat4ToU32(ic),
+             sel ? 1.7f * scale : 1.5f * scale);
+    return hit;
+  }
   SetSize(compact ? (12.f / 15.f) : 1.0f);
   ImVec2 ts = ImGui::CalcTextSize(label);
   const float pad = 14 * scale;
-  const float iconR = 9 * scale;
   const float iconGap = 11 * scale;
   const float room = w - 2 * pad - 2 * iconR - iconGap;
   if (ts.x > room && room > 1) {
@@ -1388,7 +1397,12 @@ void UiRuntime::draw() {
     if (Banner(Tr("ban_vpn_t", lang), Tr("ban_vpn_b", lang), Tr("ban_open_vpn", lang), t, scale_, t.accent))
       tab_ = 5;
   }
-  const float railW = 180 * scale_;
+  // A window too narrow to give the rail and the page a share each gets an
+  // icon-only rail: at 200% in a small window the labels were taking half the
+  // width and the page had none left for its own content.
+  const float logicalW = ImGui::GetIO().DisplaySize.x / scale_;
+  const bool narrow = logicalW < 820.f;
+  const float railW = (narrow ? 64.f : 180.f) * scale_;
   const float gap = 14 * scale_;
   const float bandH = ImGui::GetContentRegionAvail().y;
   const float contentW = ImGui::GetContentRegionAvail().x - railW - gap;
@@ -1515,6 +1529,10 @@ void UiRuntime::drawRail(float w, float h) {
   }
   const Theme& t = GetTheme(theme);
   const bool rtl = lang == 1;
+  // A rail narrower than its label column carries icons only, and its rows get
+  // shorter so all eleven pages still fit the height of a small window.
+  const bool iconOnly = w < 100 * scale_;
+  const float itemH = iconOnly ? 20.f : 40.f;
   // Two working tiers under a labelled rule, then the system pages pinned to
   // the bottom of the rail. The rule is what makes the split read as structure
   // instead of the accidental hole it was before.
@@ -1528,19 +1546,19 @@ void UiRuntime::drawRail(float w, float h) {
   static const struct { const char* key; int tab; int icon; } kSystem[] = {
       {"settings", 6, IcSettings}, {"about", 8, IcAbout}};
   for (const auto& it : kLive) {
-    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 40, false, it.icon))
+    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, itemH, false, it.icon, iconOnly))
       tab_ = it.tab;
   }
   // Settings and About are anchored to the bottom edge. The mock has no rule
   // between the groups: the empty stretch is the separation, so it has to be a
   // stretch, not a gap of a few pixels.
   {
-    const float need = 40 * scale_ * 2 + 3 * scale_;
+    const float need = itemH * scale_ * 2 + 3 * scale_;
     const float spacer = ImGui::GetContentRegionAvail().y - need;
     if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
   }
   for (const auto& it : kSystem) {
-    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, 40, false, it.icon))
+    if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, itemH, false, it.icon, iconOnly))
       tab_ = it.tab;
   }
   ImGui::EndChild();
@@ -1599,16 +1617,23 @@ void UiRuntime::drawTopBar() {
   // The mock groups every pill at the reading start of the bar and leaves one
   // element at the far end, so the state, download and upload sit together.
   const float gapP = 8 * s;
-  float stX, dnX, upX, wmX;
+  // On a narrow bar the counters go before they can be drawn over each other:
+  // upload first, then download, then the shortcut. The state pill always
+  // stays - it is the one thing on the bar that says what FlowLock is doing.
+  const bool showUp = pillW + gapP + dW + gapP + uW + gapP + gmW <= availW;
+  const bool showDn = pillW + gapP + dW + gapP + gmW <= availW;
+  const bool showGm = pillW + gapP + gmW <= availW;
+  float stX, dnX = 0.f, upX = 0.f, wmX = 0.f;
   if (rtl) {
     stX = availW - pillW;
-    dnX = stX - gapP - dW;
-    upX = dnX - gapP - uW;
-    wmX = 0.0f;
+    float x = stX - gapP;
+    if (showDn) { dnX = x - dW; x = dnX - gapP; }
+    if (showUp) { upX = x - uW; x = upX - gapP; }
   } else {
     stX = 0.0f;
-    dnX = stX + pillW + gapP;
-    upX = dnX + dW + gapP;
+    float x = stX + pillW + gapP;
+    if (showDn) { dnX = x; x = dnX + dW + gapP; }
+    if (showUp) { upX = x; x = upX + uW + gapP; }
     wmX = availW - gmW;
   }
   enum Slot { kGhost, kState, kDown, kUp };
@@ -1616,9 +1641,9 @@ void UiRuntime::drawTopBar() {
   float pos[4];
   int n = 0;
   order[n] = kState; pos[n++] = stX;
-  order[n] = kDown; pos[n++] = dnX;
-  order[n] = kUp; pos[n++] = upX;
-  order[n] = kGhost; pos[n++] = wmX;
+  if (showDn) { order[n] = kDown; pos[n++] = dnX; }
+  if (showUp) { order[n] = kUp; pos[n++] = upX; }
+  if (showGm) { order[n] = kGhost; pos[n++] = wmX; }
   // Draw left to right whatever the language: SameLine wants ascending x.
   for (int i = 0; i < n; i++)
     for (int j = i + 1; j < n; j++)
@@ -2116,9 +2141,15 @@ void TotalCard(const char* id, float w, float h, bool down, const Theme& t, floa
   {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float pw = ImGui::GetContentRegionAvail().x;
-    const float ph = std::max(48 * scale,
-                              ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y - 2 * scale);
+    // The chart gets what the card has left and no more: it used to claim a
+    // 48px minimum, which on a short card drew it past the rounded bottom edge.
+    const float ph =
+        std::min(ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y - 2 * scale, 200 * scale);
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (ph < 24 * scale) {  // no room for a chart: the numbers are the card
+      CardEnd();
+      return;
+    }
     float peak = 1024.0f;
     for (int i = 0; i < ring.n; i++) peak = std::max(peak, ring.v[i]);
     peak *= 1.12f;
@@ -2269,30 +2300,71 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
                 ImGui::ColorConvertFloat4ToU32(k.line), 1.0f);
 
     const float pad = 10 * scale_;
-    const float nameW = std::min(206 * scale_, rowW * 0.28f);
-    const float ctlW = 148 * scale_;
-    const float numW = 128 * scale_;
-    // The trace takes what is left after the name, the numbers and the
-    // controls, so the row can never overrun the card on a narrow window.
     // Each app carries its own icon at the reading edge, one size for every
     // row so the column of icons is even and the name starts at the same x on
     // every line.
     const float iconS = g_appIconPx * scale_, iconGap = 8 * scale_;
-    const float traceW =
-        std::max(70 * scale_, rowW - (nameW + numW + ctlW + 58 * scale_ + iconS + iconGap));
+    const float gapM = 14 * scale_;
+    // The rate column is measured from the two lines it will draw, not guessed:
+    // on a narrow row 128px was more than the text needed and the row gave up
+    // the numbers to keep a field it did not have room for anyway.
+    ImFont* mono = gMono;
+    if (mono) ImGui::PushFont(mono);
+    SetSize(12.f / 15.f);
+    const std::string rl1 = std::string("\u2193 ") + (stale ? "-" : Rate(r.downBps));
+    const std::string rl2 = std::string("\u2191 ") + (stale ? "-" : Rate(r.upBps));
+    // One column width for every row, from the widest line a row can print, so
+    // the rows do not each give up a different control as the text changes.
+    const float numW = ImGui::CalcTextSize("\u2193 999.9 MB/s").x;
+    SetSize(1.0f);
+    if (mono) ImGui::PopFont();
+    // The control cluster: two limit fields and the switch, or one field and
+    // the switch when the row has to give the second field up.
+    const float ctlFull = 150 * scale_;   // both fields and the switch
+    const float ctlOne = 92 * scale_;     // the download field and the switch
+    const float ctlNone = 34 * scale_;    // the switch alone
+    const bool hasCtl = !essential;
+    const float nameMax = 206 * scale_, nameMin = 90 * scale_;
+    // A row gives things up in a fixed order as the width runs out: the trace
+    // first, then the two rate lines, then the upload field. The name, one
+    // field and the switch are measured before anything else is placed, so a
+    // narrow row reads as name, numbers, switch instead of drawing over itself.
+    // At 200% in a small window that is the difference between a row and a
+    // pile of overlapping text.
+    float room = rowW - pad * 2 - iconS - iconGap - (hasCtl ? ctlNone + gapM : 0.f);
+    const float nameW = std::clamp(room * 0.45f, nameMin, nameMax);
+    room -= nameW;
+    // The rates are what the row keeps beside its name: they are the reason the
+    // row exists. The limit fields come back as the width allows - one field
+    // first, then the upload field - and the switch is never given up.
+    const bool showRates = room >= numW + gapM;
+    if (showRates) room -= numW + gapM;
+    int fields = 0;
+    if (hasCtl && room >= (ctlOne - ctlNone) + gapM) {
+      fields = 1;
+      room -= (ctlOne - ctlNone) + gapM;
+    }
+    if (fields == 1 && room >= (ctlFull - ctlOne) + gapM) {
+      fields = 2;
+      room -= (ctlFull - ctlOne) + gapM;
+    }
+    const bool showTrace = room >= 70 * scale_ + gapM;
+    const float traceSpare = showTrace ? room - gapM : 0.f;
+    const float ctlW = !hasCtl ? 0.f : (fields == 2 ? ctlFull : (fields == 1 ? ctlOne : ctlNone));
     // RTL: the name at the reading edge, then the trace, then the numbers, then
     // the controls at the far end. LTR is the mirror of the same chain.
     auto place = [&](float offset, float width) {
       return ImVec2(rtl ? (rp.x + rowW - offset - width) : (rp.x + offset), rp.y);
     };
-    const float iconOff = pad;
-    const float nameOff = pad + iconS + iconGap;
-    const ImVec2 iconP = place(iconOff, iconS);
-    const ImVec2 nameP = place(nameOff, nameW);
-    const ImVec2 traceP = place(nameOff + nameW + 14 * scale_, traceW);
-    const ImVec2 numP = place(nameOff + nameW + 14 * scale_ + traceW + 14 * scale_, numW);
-    const ImVec2 ctlP =
-        place(nameOff + nameW + 14 * scale_ + traceW + 14 * scale_ + numW + 10 * scale_, ctlW);
+    const ImVec2 iconP = place(pad, iconS);
+    const ImVec2 nameP = place(pad + iconS + iconGap, nameW);
+    const ImVec2 ctlP = place(rowW - pad - ctlW, ctlW);
+    const float ratesOff = rowW - pad - ctlW - (hasCtl ? gapM : 0.f) - numW;
+    const ImVec2 numP = showRates ? place(ratesOff, numW) : ImVec2(0, 0);
+    const float traceOff = pad + iconS + iconGap + nameW + gapM;
+    const float traceEnd = showRates ? ratesOff - gapM : (rowW - pad - ctlW - (hasCtl ? gapM : 0.f));
+    const float traceW = showTrace ? std::max(0.f, std::min(traceEnd - traceOff, traceSpare)) : 0.f;
+    const ImVec2 traceP = showTrace ? place(traceOff, traceW) : ImVec2(0, 0);
 
     // The app's own icon. On Windows it comes from the exe; until that texture
     // exists (or when extraction fails for a system or packaged app) the row
@@ -2313,6 +2385,9 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     else if (r.isGame) { tag = Tr("st_game", lang); tagCol = t.accent; }
     else if (r.allowed && st_->eng->engaged()) { tag = Tr("st_allowed", lang); tagCol = t.good; }
     else if (essential) { tag = Tr("st_system", lang); tagCol = t.dim; }
+    // A tag needs half the name column to itself. In a narrow row the name
+    // wins: a chip beside three letters of a name says less than the name does.
+    if (tag && nameW < 170 * scale_) tag = nullptr;
     {
       // The name and its one tag share the line, the tag at the far end of the
       // name column, so nothing is ever drawn across the row's separator.
@@ -2350,34 +2425,34 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     }
 
     // The trace, inset from both sides of its slot so it never runs the full
-    // width of the row.
-    const ImVec2 t0(traceP.x + 6 * scale_, traceP.y + 10 * scale_);
-    const ImVec2 t1(traceP.x + traceW - 6 * scale_, traceP.y + rowH2 - 10 * scale_);
-    ImVec4 line = r.blocked ? Mix(t.dim, t.bg, 0.25f)
-                  : ((r.isGame || IsLight(t)) ? t.accent : Mix(t.accent, t.text, 0.25f));
-    if (r.throttled) line = t.accent2;
-    if (r.allowed && st_->eng->engaged()) line = t.good;
-    DrawTrace(dl, t0, t1, (float)std::min(1.0, std::max(r.downBps, r.upBps) / mx), nowT,
-              ImGui::ColorConvertFloat4ToU32(line), r.blocked, 1.6f * scale_, rtl);
+    // width of the row. A row too narrow for it drops it rather than squeezing
+    // it into a sliver that reads as a scratch.
+    if (showTrace && traceW > 20 * scale_) {
+      const ImVec2 t0(traceP.x + 6 * scale_, traceP.y + 10 * scale_);
+      const ImVec2 t1(traceP.x + traceW - 6 * scale_, traceP.y + rowH2 - 10 * scale_);
+      ImVec4 line = r.blocked ? Mix(t.dim, t.bg, 0.25f)
+                    : ((r.isGame || IsLight(t)) ? t.accent : Mix(t.accent, t.text, 0.25f));
+      if (r.throttled) line = t.accent2;
+      if (r.allowed && st_->eng->engaged()) line = t.good;
+      DrawTrace(dl, t0, t1, (float)std::min(1.0, std::max(r.downBps, r.upBps) / mx), nowT,
+                ImGui::ColorConvertFloat4ToU32(line), r.blocked, 1.6f * scale_, rtl);
+    }
 
-    // The numbers, beside the trace.
-    {
-      ImFont* mono = gMono;
-      if (mono) ImGui::PushFont(mono);
+    // The numbers, beside the trace. This is what a narrow row keeps beside its
+    // name, so it is measured before anything else is placed.
+    if (showRates) {
+      ImFont* mono2 = gMono;
+      if (mono2) ImGui::PushFont(mono2);
       SetSize(12.f / 15.f);
-      const std::string d = stale ? "-" : Rate(r.downBps);
-      const std::string u = stale ? "-" : Rate(r.upBps);
-      const std::string l1 = "\u2193 " + d;
-      const std::string l2 = "\u2191 " + u;
       const ImU32 c1 = ImGui::ColorConvertFloat4ToU32(Mix(t.dim, t.text, 0.35f));
       const ImU32 c2 = ImGui::ColorConvertFloat4ToU32(Mix(t.dim, t.text, 0.2f));
-      const float w1 = ImGui::CalcTextSize(l1.c_str()).x, w2 = ImGui::CalcTextSize(l2.c_str()).x;
+      const float w1 = ImGui::CalcTextSize(rl1.c_str()).x, w2 = ImGui::CalcTextSize(rl2.c_str()).x;
       const float x1 = rtl ? (numP.x + numW - w1) : numP.x;
       const float x2 = rtl ? (numP.x + numW - w2) : numP.x;
-      dl->AddText(ImVec2(x1, rp.y + rowH2 * 0.5f - ImGui::GetTextLineHeight() - 2 * scale_), c1, l1.c_str());
-      dl->AddText(ImVec2(x2, rp.y + rowH2 * 0.5f + 2 * scale_), c2, l2.c_str());
+      dl->AddText(ImVec2(x1, rp.y + rowH2 * 0.5f - ImGui::GetTextLineHeight() - 2 * scale_), c1, rl1.c_str());
+      dl->AddText(ImVec2(x2, rp.y + rowH2 * 0.5f + 2 * scale_), c2, rl2.c_str());
       SetSize(1.0f);
-      if (mono) ImGui::PopFont();
+      if (mono2) ImGui::PopFont();
     }
 
     // The limits and the block switch, at the far end of the row. The cluster
@@ -2388,18 +2463,23 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       const float ctlX = rtl ? (rp.x + pad) : (rp.x + rowW - pad - ctlW);
       const float ctlY = rp.y + rowH2 * 0.5f - ImGui::GetFrameHeight() * 0.5f;
       // Reading order from the far edge inward: the switch, then the upload
-      // limit, then the download limit.
-      const float xSw = rtl ? ctlX : (ctlX + 2 * (fieldW + gap) + 4 * scale_);
+      // limit, then the download limit. With one field the upload limit is the
+      // one that goes, so the switch and the download limit stay in place.
+      const float xSw = rtl ? ctlX : (ctlX + fields * (fieldW + gap) + (fields ? 4 * scale_ : 0.f));
       const float xUp = rtl ? (ctlX + swW + 10 * scale_) : (ctlX + fieldW + gap);
-      const float xDn = rtl ? (ctlX + swW + 10 * scale_ + fieldW + gap) : ctlX;
+      const float xDn = rtl ? (ctlX + swW + 10 * scale_ + (fields == 2 ? fieldW + gap : 0.f)) : ctlX;
       ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5 * scale_, 5 * scale_));
       bool changed = false;
-      ImGui::SetCursorScreenPos(ImVec2(xDn, ctlY));
-      ImGui::SetNextItemWidth(fieldW);
-      if (ImGui::InputInt("##d", &rule.downKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
-      ImGui::SetCursorScreenPos(ImVec2(xUp, ctlY));
-      ImGui::SetNextItemWidth(fieldW);
-      if (ImGui::InputInt("##u", &rule.upKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+      if (fields >= 1) {
+        ImGui::SetCursorScreenPos(ImVec2(xDn, ctlY));
+        ImGui::SetNextItemWidth(fieldW);
+        if (ImGui::InputInt("##d", &rule.downKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+      }
+      if (fields == 2) {
+        ImGui::SetCursorScreenPos(ImVec2(xUp, ctlY));
+        ImGui::SetNextItemWidth(fieldW);
+        if (ImGui::InputInt("##u", &rule.upKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+      }
       ImGui::SetCursorScreenPos(ImVec2(xSw, ctlY));
       if (Toggle("##b", &rule.block, t)) changed = true;
       ImGui::PopStyleVar();
@@ -2508,20 +2588,29 @@ void UiRuntime::drawApps() {
   (void)tableW;
   (void)cardH;
   (void)rowH;
-  const float bandH = std::min(180 * scale_, availH * 0.32f);
+  const float bandH = std::min(180 * scale_, availH * 0.45f);
+  // Two totals side by side need room for two hero numbers. Below that they
+  // stack: a number that runs out of its own card reads as a broken card.
+  // At a narrow width the two hero cards are not drawn at all: the same two
+  // numbers are already in the command bar, and on a 200% screen in a small
+  // window they were eating the whole page and pushing the rows - the thing the
+  // page is for - below the fold.
+  const bool hideTotals = availW < 520 * scale_;
   const float halfW = (availW - gap) * 0.5f;
   const double nowT = ImGui::GetTime();
   const double dTot = st_->eng->totalDownBps(), uTot = st_->eng->totalUpBps();
-  if (lang == 1) {
-    TotalCard("##totd", halfW, bandH, true, t, scale_, lang, dTot, nowT);
-    ImGui::SameLine(0, gap);
-    TotalCard("##totu", halfW, bandH, false, t, scale_, lang, uTot, nowT);
-  } else {
-    TotalCard("##totu", halfW, bandH, false, t, scale_, lang, uTot, nowT);
-    ImGui::SameLine(0, gap);
-    TotalCard("##totd", halfW, bandH, true, t, scale_, lang, dTot, nowT);
+  if (!hideTotals) {
+    if (lang == 1) {
+      TotalCard("##totd", halfW, bandH, true, t, scale_, lang, dTot, nowT);
+      ImGui::SameLine(0, gap);
+      TotalCard("##totu", halfW, bandH, false, t, scale_, lang, uTot, nowT);
+    } else {
+      TotalCard("##totu", halfW, bandH, false, t, scale_, lang, uTot, nowT);
+      ImGui::SameLine(0, gap);
+      TotalCard("##totd", halfW, bandH, true, t, scale_, lang, dTot, nowT);
+    }
+    ImGui::Dummy(ImVec2(0, gap));
   }
-  ImGui::Dummy(ImVec2(0, gap));
   // Whatever the band left is the card's height, measured after the band is on
   // screen so no spacing rule can push it past the window edge.
   const float tracesH = std::max(160 * scale_, ImGui::GetContentRegionAvail().y - 22 * scale_);

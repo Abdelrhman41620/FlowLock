@@ -58,7 +58,8 @@ ImFont* AddFace(const char* latin, const char* arabic, float px, bool mergeArabi
 }  // namespace
 
 int main(int argc, char** argv) {
-  int tab = 0, theme = 0, lang = 1, scale = 2, frames = 90, w = 1040, h = 680;
+  int tab = 0, theme = 0, lang = 1, frames = 90, w = 1040, h = 680;
+  float scale = 2.0f;
   const char* out = "/tmp/shot.png";
   const char* caption = nullptr;
   const char* latin = "assets/fonts/Inter-Regular.ttf";
@@ -70,7 +71,7 @@ int main(int argc, char** argv) {
     if (!std::strcmp(argv[i], "--tab")) tab = std::atoi(val());
     else if (!std::strcmp(argv[i], "--theme")) theme = std::atoi(val());
     else if (!std::strcmp(argv[i], "--lang")) lang = std::atoi(val());
-    else if (!std::strcmp(argv[i], "--scale")) scale = std::atoi(val());
+    else if (!std::strcmp(argv[i], "--scale")) scale = (float)std::atof(val());
     else if (!std::strcmp(argv[i], "--frames")) frames = std::atoi(val());
     else if (!std::strcmp(argv[i], "--w")) w = std::atoi(val());
     else if (!std::strcmp(argv[i], "--h")) h = std::atoi(val());
