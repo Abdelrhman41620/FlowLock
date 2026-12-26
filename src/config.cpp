@@ -94,7 +94,10 @@ bool Config::loadText(const std::string& text) {
         d.resetDay = q.value("resetDay", 1);
         d.resetHour = std::clamp(q.value("resetHour", 0), 0, 23);
         d.action = std::clamp(q.value("action", 0), 0, 2);
-        d.throttleBps = (uint64_t)std::max(1, q.value("throttleKB", 64)) * 1024ull;
+        // Same floor as the per-app limit: below 200 KB/s the shaping layer does
+        // not hold the number, so a quota that throttles at 64 would not slow
+        // anything and the user would be told his quota did its job.
+        d.throttleBps = (uint64_t)std::max(200, q.value("throttleKB", 200)) * 1024ull;
         d.enabled = q.value("enabled", true);
         d.extraBytes = (uint64_t)std::max<long long>(0, q.value("extraMB", 0LL)) * 1024ull * 1024ull;
         quotas.push_back(d);

@@ -2507,20 +2507,22 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       if (fields >= 1) {
         ImGui::SetCursorScreenPos(ImVec2(xDn, ctlY));
         ImGui::SetNextItemWidth(fieldW);
-        if (ImGui::InputInt("##d", &rule.downKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) {
-          changed = true;
-          // The box shows the number that will be enforced, the moment he types
-          // it: a field that quietly keeps 50 while the engine shapes to 200 is
-          // the app changing his number behind his back.
+        if (ImGui::InputInt("##d", &rule.downKB, 0, 0)) changed = true;
+        // Clamp when he is done with the field, not on every keystroke: while he
+        // is typing, "2" on the way to "2000" is not a request for 200, and
+        // writing 200 into the config mid-edit changes his number behind him.
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
           if (rule.downKB > 0 && rule.downKB < 200) rule.downKB = 200;
+          changed = true;
         }
       }
       if (fields == 2) {
         ImGui::SetCursorScreenPos(ImVec2(xUp, ctlY));
         ImGui::SetNextItemWidth(fieldW);
-        if (ImGui::InputInt("##u", &rule.upKB, 0, 0) || ImGui::IsItemDeactivatedAfterEdit()) {
-          changed = true;
+        if (ImGui::InputInt("##u", &rule.upKB, 0, 0)) changed = true;
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
           if (rule.upKB > 0 && rule.upKB < 200) rule.upKB = 200;
+          changed = true;
         }
       }
       ImGui::SetCursorScreenPos(ImVec2(xSw, ctlY));

@@ -169,7 +169,7 @@ bool LightRules::addBlock(const std::string& path, std::string& err) {
     return false;
   }
   Bstr name(BlockName(path).c_str());
-  Bstr desc(L"Created by FlowLock. Blocks this program's outgoing traffic. Removed when FlowLock exits or is uninstalled.");
+  Bstr desc(L"Created by FlowLock. Blocks this program's traffic, both directions. Removed when FlowLock exits or is uninstalled.");
   Bstr group(kGroup);
   Bstr app(Widen(path).c_str());
   r->put_Name(name);
@@ -226,21 +226,25 @@ bool LightRules::addBlock(const std::string& path, std::string& err) {
 bool LightRules::removeBlock(const std::string& path, std::string& err) {
   if (!rules_) return false;
   INetFwRules* rules = (INetFwRules*)rules_;
-  std::wstring want = BlockName(path);
+  // Both directions. The inbound rule carries a " (in)" suffix, so removing the
+  // outbound one alone left the app unable to receive while the window said it
+  // was unblocked - and every block/unblock cycle stacked another orphan.
+  const std::wstring out = BlockName(path);
+  const std::wstring in = out + L" (in)";
+  bool removedAny = false;
   for (const auto& nm : CollectNames(rules)) {
-    if (nm == want) {
+    if (nm == out || nm == in) {
       Bstr b(nm.c_str());
       HRESULT hr = rules->Remove(b);
       if (FAILED(hr)) {
         err = "could not remove a firewall rule";
         return false;
       }
-      blocked_.erase(path);
-      return true;
+      removedAny = true;
     }
   }
   blocked_.erase(path);
-  return true;
+  return removedAny || true;
 }
 
 int LightRules::setBlocked(const std::set<std::string>& paths, std::string& err) {

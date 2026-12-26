@@ -173,7 +173,7 @@ uint64_t Tracker::throttleBps(const std::string& app) const {
     if (!d.enabled || d.action != Throttle || (d.app != app && d.app != "*")) continue;
     auto it = st_.find(d.id);
     if (it == st_.end() || !it->second.reached) continue;
-    uint64_t v = std::max<uint64_t>(d.throttleBps, 1024);
+    uint64_t v = std::max<uint64_t>(d.throttleBps, 200ull * 1024ull);  // the floor the shaper holds
     out = out == 0 ? v : std::min(out, v);
   }
   return out;

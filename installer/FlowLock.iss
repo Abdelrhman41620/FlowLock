@@ -113,23 +113,36 @@ begin
 end;
 
 function OwnsDriver(): Boolean;
-begin
-  Result := FileExists(DriverMarker);
-end;
-
-// Inno has no ServiceExists of its own; sc query answers the same question and
-// returns non-zero when the service is not there.
-function ServicePresent(Name: String): Boolean;
 var
   ResultCode: Integer;
+  Tmp, Text: String;
 begin
-  Result := Exec(ExpandConstant('{sys}\sc.exe'), 'query "' + Name + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
-            and (ResultCode = 0);
+  Result := FileExists(DriverMarker);
+  if Result then exit;
+  // A machine that already ran an older FlowLock has a WinDivert service this
+  // app created but no marker, because the marker arrived with 2.0.0. Ask the
+  // service where its binary is: if it points inside {app}, it is ours.
+  Tmp := ExpandConstant('{tmp}\windivert-path.txt');
+  DeleteFile(Tmp);
+  Exec(ExpandConstant('{cmd}'), '/c sc qc WinDivert | findstr /i "BINARY_PATH_NAME" > "' + Tmp + '"',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Text := '';
+  if FileExists(Tmp) and LoadStringFromFile(Tmp, Text) then begin
+    if Pos(Lowercase(ExpandConstant('{app}')), Lowercase(Text)) > 0 then begin
+      Log('WinDivert points inside the install folder; treating it as ours');
+      Result := True;
+    end;
+  end;
+  DeleteFile(Tmp);
 end;
 
 procedure NoteDriverOwnership();
 begin
-  if OwnsDriver() then exit;
+  if OwnsDriver() then begin
+    if not FileExists(DriverMarker) then
+      SaveStringToFile(DriverMarker, 'FlowLock created the WinDivert service on this machine.' + #13#10, False);
+    exit;
+  end;
   if ServicePresent('WinDivert') or ServicePresent('WinDivert1.4') then begin
     Log('WinDivert was already installed by something else; leaving it alone');
     exit;
