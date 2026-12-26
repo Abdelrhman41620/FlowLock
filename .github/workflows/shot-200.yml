@@ -1,0 +1,160 @@
+name: apps screen at 200%
+
+# One purpose: the Apps screen photographed at UI scale 2.0 on a machine that
+# has Steam and Discord installed and running, so the shot shows apps a person
+# recognises and the icons are shown crisp instead of claimed crisp. It builds
+# only the app - none of the installer, relay or traffic steps are needed for a
+# screenshot.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - design/soft-glass
+
+jobs:
+  shot:
+    runs-on: windows-latest
+    env:
+      FLOWLOCK_UI_SCALE: "2.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch dependencies
+        shell: pwsh
+        run: ./scripts/fetch_deps.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_BUILD=${{ github.sha }}
+      - name: Build
+        run: cmake --build build
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/FlowLock | Out-Null
+          Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
+          Copy-Item LICENSE, README.md dist/FlowLock/ -ErrorAction SilentlyContinue
+          Get-ChildItem dist/FlowLock
+      - name: Install Steam and Discord
+        shell: pwsh
+        timeout-minutes: 12
+        continue-on-error: true
+        run: |
+          foreach ($id in @('Valve.Steam','Discord.Discord')) {
+            Write-Host "APPS install $id"
+            winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Select-Object -Last 3
+          }
+          $steam = Join-Path ${env:ProgramFiles(x86)} 'Steam\steam.exe'
+          if (Test-Path $steam) { Write-Host "APPS start $steam"; Start-Process $steam -ErrorAction SilentlyContinue }
+          $dc = Get-ChildItem "$env:LOCALAPPDATA\Discord" -Filter 'Discord.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if ($dc) { Write-Host "APPS start $dc"; Start-Process $dc -ErrorAction SilentlyContinue }
+          Start-Sleep -Seconds 25
+          Get-Process steam,Discord -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "APPS running $($_.ProcessName) -> $($_.Path)" }
+      - name: Apps screen at 200%
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @"
+          using System;
+          using System.Text;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+          public class Win200 {
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+            public static List<IntPtr> Visible() {
+              var list = new List<IntPtr>();
+              EnumWindows((h, l) => { if (IsWindowVisible(h)) list.Add(h); return true; }, IntPtr.Zero);
+              return list;
+            }
+            public static string Title(IntPtr h) { var sb = new StringBuilder(512); GetWindowText(h, sb, 512); return sb.ToString(); }
+          }
+          "@
+          New-Item -ItemType Directory -Force dist/shots | Out-Null
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0 --theme=0 --lang=0 --no-firstrun" -PassThru
+          Start-Sleep -Seconds 30
+          Write-Host "APPS200 alive=$(-not $p.HasExited) scale=$env:FLOWLOCK_UI_SCALE"
+          # Steam's sign-in window and Discord's window would otherwise sit on
+          # top of the app; the rows come from the processes, so minimising them
+          # keeps them in the list and out of the picture.
+          foreach ($h in [Win200]::Visible()) {
+            $owner = 0
+            [Win200]::GetWindowThreadProcessId($h, [ref]$owner) | Out-Null
+            if ($owner -eq $p.Id) { continue }
+            $t = [Win200]::Title($h)
+            if ($t.Length -eq 0) { continue }
+            Write-Host "APPS200 minimize '$t'"
+            [Win200]::ShowWindow($h, 6) | Out-Null
+          }
+          Start-Sleep -Seconds 2
+          $target = [IntPtr]::Zero
+          foreach ($h in [Win200]::Visible()) {
+            $owner = 0
+            [Win200]::GetWindowThreadProcessId($h, [ref]$owner) | Out-Null
+            if ($owner -eq $p.Id -and [Win200]::Title($h).Length -gt 0) { $target = $h }
+          }
+          if ($target -eq [IntPtr]::Zero) { throw "no FlowLock window to photograph" }
+          Write-Host "APPS200 window '$([Win200]::Title($target))'"
+          [Win200]::SetWindowPos($target, [IntPtr]::Zero, 0, 0, 0, 0, 0x0001 -bor 0x0004) | Out-Null
+          [Win200]::SetForegroundWindow($target) | Out-Null
+          Start-Sleep -Seconds 3
+          $r = New-Object Win200+RECT
+          [Win200]::GetWindowRect($target, [ref]$r) | Out-Null
+          $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $w = [Math]::Min($r.Right - $r.Left, $screen.Width)
+          $hgt = [Math]::Min($r.Bottom - $r.Top, $screen.Height)
+          Write-Host "APPS200 window at $($r.Left),$($r.Top) is $($r.Right - $r.Left)x$($r.Bottom - $r.Top); desktop $($screen.Width)x$($screen.Height); capturing ${w}x${hgt}"
+          $bmp = New-Object System.Drawing.Bitmap $w, $hgt
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen([Math]::Max($r.Left, 0), [Math]::Max($r.Top, 0), 0, 0, (New-Object System.Drawing.Size $w, $hgt))
+          $bmp.Save("dist/shots/apps-200.png")
+          Write-Host "APPS200 saved dist/shots/apps-200.png"
+          # The same frame at the tour's own 0.95 scale, for a like-for-like
+          # comparison of the same rows.
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $env:FLOWLOCK_UI_SCALE = "0.95"
+          $q = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0 --theme=0 --lang=0 --no-firstrun" -PassThru
+          Start-Sleep -Seconds 25
+          foreach ($h in [Win200]::Visible()) {
+            $owner = 0
+            [Win200]::GetWindowThreadProcessId($h, [ref]$owner) | Out-Null
+            if ($owner -eq $q.Id) { continue }
+            if ([Win200]::Title($h).Length -gt 0) { [Win200]::ShowWindow($h, 6) | Out-Null }
+          }
+          Start-Sleep -Seconds 2
+          $target = [IntPtr]::Zero
+          foreach ($h in [Win200]::Visible()) {
+            $owner = 0
+            [Win200]::GetWindowThreadProcessId($h, [ref]$owner) | Out-Null
+            if ($owner -eq $q.Id -and [Win200]::Title($h).Length -gt 0) { $target = $h }
+          }
+          if ($target -ne [IntPtr]::Zero) {
+            [Win200]::SetWindowPos($target, [IntPtr]::Zero, 0, 0, 0, 0, 0x0001 -bor 0x0004) | Out-Null
+            [Win200]::SetForegroundWindow($target) | Out-Null
+            Start-Sleep -Seconds 3
+            $r2 = New-Object Win200+RECT
+            [Win200]::GetWindowRect($target, [ref]$r2) | Out-Null
+            $w2 = [Math]::Min($r2.Right - $r2.Left, $screen.Width)
+            $h2 = [Math]::Min($r2.Bottom - $r2.Top, $screen.Height)
+            $bmp2 = New-Object System.Drawing.Bitmap $w2, $h2
+            $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+            $g2.CopyFromScreen([Math]::Max($r2.Left, 0), [Math]::Max($r2.Top, 0), 0, 0, (New-Object System.Drawing.Size $w2, $h2))
+            $bmp2.Save("dist/shots/apps-095.png")
+            Write-Host "APPS200 saved dist/shots/apps-095.png at ${w2}x${h2}"
+          }
+          Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FlowLock-shots-200
+          path: dist/shots
