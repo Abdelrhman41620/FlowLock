@@ -143,6 +143,8 @@ jobs:
         run: |
           $un = Join-Path $env:ProgramFiles "FlowLock\unins000.exe"
           if (-not (Test-Path $un)) { throw "there is no uninstaller where the page says it is" }
+          Get-Process FlowLock -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "SMOKE before-uninstall FlowLock pid=$($_.Id) started=$($_.StartTime.ToString('HH:mm:ss'))" }
           $p = Start-Process -FilePath $un -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
           Write-Host "SMOKE uninstall-exit=$($p.ExitCode)"
           Start-Sleep -Seconds 5
@@ -155,6 +157,15 @@ jobs:
           Write-Host "SMOKE qos policies left=$($qos.Count)"
           $data = @("$env:ProgramData\FlowLock", "$env:APPDATA\FlowLock") | Where-Object { Test-Path $_ }
           $data | ForEach-Object { Write-Host "SMOKE data left: $_" }
+          # When the folder comes back, name the writer instead of guessing:
+          # what is inside it, when each entry was written, and what is still
+          # running at that moment.
+          if (Test-Path "$env:ProgramData\FlowLock") {
+            Get-ChildItem "$env:ProgramData\FlowLock" -Recurse -Force -ErrorAction SilentlyContinue |
+              ForEach-Object { Write-Host "SMOKE left-entry $($_.LastWriteTime.ToString('HH:mm:ss.fff')) $($_.FullName)" }
+          }
+          Get-Process FlowLock -ErrorAction SilentlyContinue |
+            ForEach-Object { Write-Host "SMOKE still-running FlowLock pid=$($_.Id) started=$($_.StartTime.ToString('HH:mm:ss'))" }
           if ($fw.Count -ne 0) { throw "firewall rules survived the uninstall" }
           if ($qos.Count -ne 0) { throw "QoS policies survived the uninstall" }
           if ($data.Count -ne 0) { throw "the app's own folder survived the uninstall" }
