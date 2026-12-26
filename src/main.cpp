@@ -214,7 +214,7 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   j["chokeCut"] = eng.chokeCut();
   j["chokeUnattributed"] = eng.chokeUnattributed();
   {
-    json ex = json::array();
+    nlohmann::json ex = nlohmann::json::array();
     for (auto& n : eng.chokeExempt()) ex.push_back(n);
     j["chokeExempt"] = ex;
   }
