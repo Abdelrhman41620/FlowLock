@@ -1,4 +1,5 @@
 #include "ui/appicons.h"
+#include "util.h"  // Widen/Narrow: the icon path is UTF-8, not bytes
 
 int g_appIconPx = 20;
 

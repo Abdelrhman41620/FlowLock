@@ -52,7 +52,13 @@ bool Backend::call(const std::string& cmd, const std::string& args, std::string&
     err_ = "the FlowLock service is not running";
     return false;
   }
-  std::string body = "{\"cmd\":\"" + cmd + "\",\"args\":" + (args.empty() ? "{}" : args) + "}";
+  // Built by the json library, not by gluing strings: an argument can carry a
+  // quote or a backslash (an app name, a path), and glue turns that into a body
+  // the service rejects - which reads to the user as the app freezing.
+  json envelope{{"cmd", cmd}};
+  json parsedArgs = json::parse(args, nullptr, false);
+  envelope["args"] = parsedArgs.is_discarded() ? json::object() : parsedArgs;
+  const std::string body = envelope.dump();
   std::wstring werr;
   reply.clear();
   if (!svc::Call(body, reply, werr)) {
