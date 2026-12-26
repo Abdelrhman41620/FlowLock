@@ -111,7 +111,9 @@ inline int RunQuotaTests(std::ostream& f) {
     t.tick(lt(2026, 12, 6));
     t.addMachine(20 * MB, 0);
     t.tick(lt(2026, 12, 6, 12, 1));
-    check("machine-throttle-applies-to-all", t.throttleBps("any.exe") == 100 * 1024 && !t.machineBlocked(), "100 KB/s");
+    // The quota carries 100 KB/s, which an older config can still hold; what the
+    // shaper is handed is the floor, because below it nothing is actually held.
+    check("machine-throttle-applies-to-all", t.throttleBps("any.exe") == 200 * 1024 && !t.machineBlocked(), "100 stored, 200 applied (the floor)");
     t.reset("m");
     check("manual-reset", t.throttleBps("any.exe") == 0, "cleared");
   }
