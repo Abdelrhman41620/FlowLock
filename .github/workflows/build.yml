@@ -28,6 +28,17 @@ jobs:
       - name: Configure
         # github.sha is substituted into the script before it runs: no shell quoting involved.
         run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_BUILD=${{ github.sha }}
+      - name: Version consistency (one version, in all three places)
+        shell: pwsh
+        run: |
+          # The version is written in CMakeLists, config.h and the installer.
+          # A release whose three disagree ships an app that reports one number
+          # and an installer that says another, so this fails before the build.
+          $cm = (Select-String -Path CMakeLists.txt -Pattern 'project\(FlowLock VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $cfg = (Select-String -Path src/config.h -Pattern '#define FLOWLOCK_VERSION "([0-9.]+)"').Matches[0].Groups[1].Value
+          $iss = (Select-String -Path installer/FlowLock.iss -Pattern '#define AppVersion "([0-9.]+)"').Matches[0].Groups[1].Value
+          Write-Host "TEST version CMakeLists=$cm config.h=$cfg installer=$iss"
+          if ($cm -ne $cfg -or $cm -ne $iss) { throw "version mismatch: CMakeLists $cm, config.h $cfg, installer $iss" }
       - name: Glyph coverage (every character the interface draws is in the atlas)
         shell: pwsh
         run: |
@@ -838,7 +849,7 @@ jobs:
           # whole installer. It carries the files the installer puts in the app
           # folder and nothing else: no setup, no OpenVPN client, no adapter
           # driver package. Its size is the whole point, so it is printed.
-          $v = "1.9.0"
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(FlowLock VERSION ([0-9.]+)').Matches[0].Groups[1].Value
           $stage = "dist/appstage"
           Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $stage | Out-Null
@@ -1947,7 +1958,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/release/downloads | Out-Null
           $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
           if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
-          $version = "1.9.0"
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(FlowLock VERSION ([0-9.]+)').Matches[0].Groups[1].Value
           # Spark rejects .exe uploads, so the file ships as .bin. The .exe name is
           # what the page offers; the publisher's 302 plus Content-Disposition names it.
           $bin = "FlowLock-$version-setup.bin"
