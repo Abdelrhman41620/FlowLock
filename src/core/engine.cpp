@@ -344,6 +344,11 @@ std::vector<std::string> Engine::chokeExempt() {
     if (!p->named.load(std::memory_order_acquire)) continue;
     if (p->choke.load(std::memory_order_relaxed) != 1) continue;
     if (p->name == "flowlock.exe") continue;  // it is the one doing the cutting
+    // The floor is not a list he has to read: it is the machine staying alive,
+    // and the page says so in its own line. What the list names is the programs
+    // that got through by his rule.
+    if (IsEssentialName(p->name) || IsGameCompanion(p->name) || IsTunnelProcess(p->name)) continue;
+    if (p->name == "unknown") continue;
     out.push_back(p->name);
   }
   std::sort(out.begin(), out.end());
