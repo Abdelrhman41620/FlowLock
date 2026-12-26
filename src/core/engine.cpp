@@ -55,12 +55,16 @@ namespace {
 // without telling anyone, so wait a moment and ask again.
 HANDLE OpenWithRetry(const char* filter, WINDIVERT_LAYER layer, INT16 prio, UINT64 flags, DWORD& last) {
   HANDLE h = INVALID_HANDLE_VALUE;
-  for (int attempt = 0; attempt < 5; attempt++) {
+  for (int attempt = 0; attempt < 12; attempt++) {
     h = WinDivertOpen(filter, layer, prio, flags);
     if (h != INVALID_HANDLE_VALUE) return h;
     last = GetLastError();
-    if (last != 1072 && last != 31) return h;
-    Sleep(200);
+    // After a fresh install the driver can still be loading when the device is
+    // opened, and opening it then is the known 0xD1 bugcheck path. The three
+    // codes that mean "not ready yet" all get a bounded wait: 1072 marked for
+    // deletion, 31 a device that is not ready, 1056 the service still starting.
+    if (last != 1072 && last != 31 && last != 1056) return h;
+    Sleep(last == 1056 ? 500 : 200);
   }
   return h;
 }
@@ -1057,12 +1061,15 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
       L.tokens -= len;
       pass = true;
     } else {
-      // How long a packet may wait. Sending can wait a little (it smooths
-      // bursts without hurting anyone); receiving cannot: a held inbound packet
-      // is latency the game feels, so the queue is 25 ms of traffic and the rest
-      // is dropped so the sender's TCP backs off.
-      size_t maxQ = outbound ? std::max<size_t>(64 * 1024, (size_t)(rate * 0.3))
-                             : std::max<size_t>(8 * 1024, (size_t)(rate * 0.025));
+      // How much traffic may wait. The queue has to hold at least the
+      // bandwidth-delay product at the cap plus margin, or the shaper drains
+      // between TCP recovery cycles and the sender's offer gets through instead
+      // of the cap. 8 KB of inbound queue at 200 KB/s is 40 ms, which sits at or
+      // below that product; 0.3 s of the cap does not. The ceiling matters as
+      // much as the floor: rate*0.3 alone is unbounded, and at a 10 MB/s cap it
+      // would be a 3 MB heap queue per process per direction.
+      const size_t capQ = std::min<size_t>(512 * 1024, std::max<size_t>(64 * 1024, (size_t)(rate * 0.3)));
+      size_t maxQ = capQ;
       if (L.qbytes + len <= maxQ) {  // past it: tail drop, TCP backs off
         Pkt pk;
         pk.data.assign(data, data + len);
