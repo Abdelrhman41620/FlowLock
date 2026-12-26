@@ -124,7 +124,7 @@ jobs:
             Write-Host "RUN marker $mk alive=$alive stderr=$(Get-Content $err -Raw -ErrorAction SilentlyContinue)"
           }
           # Every tab the sidebar has, in English and in Arabic.
-          $tabs = @{ 'apps'=0; 'game'=1; 'ping'=2; 'doctor'=3; 'voicefix'=4; 'vpn'=5; 'settings'=6; 'features'=7; 'about'=8; 'limits'=9; 'history'=10 }
+          $tabs = @{ 'apps'=0; 'game'=1; 'ping'=2; 'doctor'=3; 'voicefix'=4; 'vpn'=5; 'settings'=6; 'features'=7; 'about'=8; 'limits'=9; 'history'=10; 'speedtest'=11 }
           foreach ($lang in 0,1) {
             foreach ($name in $tabs.Keys) {
               $p = Start-Process -FilePath $app -ArgumentList "--tab=$($tabs[$name]) --theme=0 --lang=$lang --no-firstrun" -PassThru
@@ -160,7 +160,7 @@ jobs:
           if (Test-Path $status) {
             $j = Get-Content $status -Raw | ConvertFrom-Json
             Write-Host "RUN status version=$($j.version) engineOk=$($j.engineOk) serviceMode=$($j.serviceMode) gameMode=$($j.gameMode) interceptOn=$($j.interceptOn)"
-            if ($j.version -notmatch '^2\.0\.0') { throw "the installed app reports version $($j.version), not 2.0.0" }
+            if ($j.version -notmatch '^2\.0\.1') { throw "the installed app reports version $($j.version), not 2.0.1" }
             if (-not $j.engineOk) { throw "the installed app's engine did not come up" }
           } else { throw "the installed app wrote no status.json" }
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }

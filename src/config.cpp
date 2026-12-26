@@ -131,6 +131,16 @@ bool Config::loadText(const std::string& text) {
     lineTestHost = j.value("lineTestHost", lineTestHost);
     pingThreshold = j.value("pingThreshold", pingThreshold);
     bgLimitKB = j.value("bgLimitKB", bgLimitKB);
+    saverSlowKB = j.value("saverSlowKB", saverSlowKB);
+    saverLevel = j.value("saverLevel", saverLevel);
+    saverApp = j.value("saverApp", saverApp);
+    saverKeep = j.value("saverKeep", saverKeep);
+    saverMode = j.value("saverMode", saverMode) == 1 ? 1 : 0;
+    chokeKeep = j.value("chokeKeep", chokeKeep);
+    doPrior = j.value("doPrior", doPrior);
+    // Save Mode never comes back on by itself: a limiter that outlives the
+    // window it was switched on from is the thing that cannot be forgiven.
+    saverOn = false;
     strictCut = j.value("strictCut", strictCut);
     overlay = j.value("overlay", overlay);
     if (j.contains("games") && j["games"].is_array()) {
@@ -213,6 +223,14 @@ std::string Config::saveText() {
     j["lineTestHost"] = lineTestHost;
     j["pingThreshold"] = pingThreshold;
     j["bgLimitKB"] = bgLimitKB;
+    j["saverOn"] = saverOn;
+    j["saverSlowKB"] = saverSlowKB;
+    j["saverLevel"] = saverLevel;
+    j["saverApp"] = saverApp;
+    j["saverKeep"] = saverKeep;
+    j["saverMode"] = saverMode;
+    j["chokeKeep"] = chokeKeep;
+    j["doPrior"] = doPrior;
     j["strictCut"] = strictCut;
     j["overlay"] = overlay;
     j["games"] = games;

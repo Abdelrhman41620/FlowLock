@@ -6,10 +6,9 @@ name: apps screen at 200%
 # only the app - none of the installer, relay or traffic steps are needed for a
 # screenshot.
 on:
+  # Asked for by hand now: it was worth running on every push once, but it
+  # builds the whole app for one picture.
   workflow_dispatch:
-  push:
-    branches:
-      - design/soft-glass
 
 jobs:
   shot:

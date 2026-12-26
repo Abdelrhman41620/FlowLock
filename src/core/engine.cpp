@@ -1,4 +1,6 @@
 #include "core/engine.h"
+
+#include "core/saver.h"
 #include "core/tunnelmask.h"
 #include "core/matchping.h"
 #include "core/linebw.h"
@@ -289,7 +291,155 @@ bool IsGameCompanion(const std::string& name) {
   return false;
 }
 
+// ------------------------------------------------------------ Save Mode: the
+// Windows Update half. Delivery Optimization is the component that downloads
+// updates, and it has a documented bandwidth setting of its own. Capping it is
+// a setting change, not a service stop: updates still download, just at the
+// rate Save Mode sets, and stopping puts the value back exactly as it was -
+// including the case where it was not set at all.
+namespace {
+const wchar_t* kDoKey = L"SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization";
+const wchar_t* kDoValue = L"DOMaxBackgroundDownloadBandwidth";
+
+bool DoRead(bool& existed, uint32_t& value) {
+  existed = false;
+  value = 0;
+  DWORD type = 0, bytes = sizeof(DWORD), data = 0;
+  const LSTATUS st = RegGetValueW(HKEY_LOCAL_MACHINE, kDoKey, kDoValue,
+                                  RRF_RT_REG_DWORD, &type, &data, &bytes);
+  if (st == ERROR_FILE_NOT_FOUND || st == ERROR_PATH_NOT_FOUND) return true;  // not set: a real answer
+  if (st != ERROR_SUCCESS) return false;
+  existed = true;
+  value = (uint32_t)data;
+  return true;
+}
+
+bool DoWrite(uint32_t value) {
+  HKEY k = nullptr;
+  if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kDoKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) !=
+      ERROR_SUCCESS)
+    return false;
+  const DWORD data = (DWORD)value;
+  const LSTATUS st = RegSetValueExW(k, kDoValue, 0, REG_DWORD, (const BYTE*)&data, sizeof data);
+  RegCloseKey(k);
+  return st == ERROR_SUCCESS;
+}
+
+bool DoDelete() {
+  const LSTATUS st = RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, kDoKey, kDoValue);
+  return st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND;
+}
+}  // namespace
+
+std::string Engine::saverInFront() const {
+  std::lock_guard<std::mutex> lk(saverMu_);
+  return saverFg_;
+}
+
+std::vector<std::string> Engine::chokeExempt() {
+  std::vector<std::string> out;
+  std::lock_guard<std::mutex> lk(procMu_);
+  for (auto& kv : procs_) {
+    auto& p = kv.second;
+    if (!p->named.load(std::memory_order_acquire)) continue;
+    if (p->choke.load(std::memory_order_relaxed) != 1) continue;
+    if (p->name == "flowlock.exe") continue;  // it is the one doing the cutting
+    // The floor is not a list he has to read: it is the machine staying alive,
+    // and the page says so in its own line. What the list names is the programs
+    // that got through by his rule.
+    if (IsEssentialName(p->name) || IsGameCompanion(p->name) || IsTunnelProcess(p->name)) continue;
+    if (p->name == "unknown") continue;
+    out.push_back(p->name);
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
+int Engine::chokeCut() {
+  int n = 0;
+  std::lock_guard<std::mutex> lk(procMu_);
+  for (auto& kv : procs_) {
+    if (kv.second->choke.load(std::memory_order_relaxed) == 2) n++;
+  }
+  return n;
+}
+
+void Engine::syncSaverDo(bool on, int slowKB) {
+  if (on == doApplied_ && (!on || slowKB == doAppliedKB_)) return;
+  if (on) {
+    bool existed = false;
+    uint32_t current = 0;
+    if (!DoRead(existed, current)) {
+      saverDoState_ = 2;  // Windows would not even tell us what it had
+      doApplied_ = false;
+      return;
+    }
+    saver::DoPrior prior;
+    prior.existed = existed;
+    prior.value = current;
+    {
+      std::lock_guard<std::mutex> lk(cfg_.m);
+      cfg_.doPrior = saver::EncodeDoPrior(prior);
+      cfg_.dirty = true;
+    }
+    const uint32_t want = (uint32_t)std::max(8, slowKB);
+    if (!DoWrite(want)) {
+      // Managed machines can refuse this. The apps half carries on and the page
+      // says the update half was not accepted, rather than pretending.
+      saverDoState_ = 2;
+      doApplied_ = false;
+      return;
+    }
+    saverDoKB_ = want;
+    saverDoState_ = 1;
+    doApplied_ = true;
+    doAppliedKB_ = slowKB;
+  } else {
+    std::string prior;
+    {
+      std::lock_guard<std::mutex> lk(cfg_.m);
+      prior = cfg_.doPrior;
+    }
+    if (!prior.empty()) {
+      saver::DoPrior p2;
+      if (saver::DecodeDoPrior(prior, p2)) {
+        if (p2.existed) DoWrite(p2.value);
+        else DoDelete();
+      }
+      std::lock_guard<std::mutex> lk(cfg_.m);
+      cfg_.doPrior.clear();
+      cfg_.dirty = true;
+    }
+    saverDoState_ = 0;
+    saverDoKB_ = 0;
+    doApplied_ = false;
+    doAppliedKB_ = 0;
+  }
+}
+
+void Engine::restoreSaverDoOnStart() {
+  std::string prior;
+  {
+    std::lock_guard<std::mutex> lk(cfg_.m);
+    prior = cfg_.doPrior;
+  }
+  if (prior.empty()) return;
+  saver::DoPrior p2;
+  if (saver::DecodeDoPrior(prior, p2)) {
+    if (p2.existed) DoWrite(p2.value);
+    else DoDelete();
+  }
+  std::lock_guard<std::mutex> lk(cfg_.m);
+  cfg_.doPrior.clear();
+  cfg_.dirty = true;
+}
+
 bool Engine::start(std::string& err) {
+  // A launch that finds Save Mode's marker puts the Delivery Optimization value
+  // back before anything else runs: a limiter that outlives the window it was
+  // switched on from is not acceptable, crash or no crash.
+  restoreSaverDoOnStart();
   DWORD openErr = 0;
   HANDLE f = OpenWithRetry("true", WINDIVERT_LAYER_FLOW, -1000,
                            WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY, openErr);
@@ -396,6 +546,7 @@ void Engine::stop() {
 
 bool Engine::startLight(std::string& err) {
   light_ = true;
+  restoreSaverDoOnStart();
   // Check up front that Windows Firewall can be used, so the interface can say
   // why light mode is not running instead of failing silently.
   {
@@ -966,14 +1117,77 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
     sendPacket(data, len, addr);
     return;
   }
+  // Loopback and link-local are the machine talking to itself, not an app
+  // reaching the internet, so the choke never touches them.
+  if (ip && chokeOn_.load(std::memory_order_relaxed)) {
+    const uint32_t s4 = WinDivertHelperNtohl(ip->SrcAddr), d4 = WinDivertHelperNtohl(ip->DstAddr);
+    if ((s4 >> 24) == 127u || (d4 >> 24) == 127u || (s4 >> 16) == 0xA9FEu || (d4 >> 16) == 0xA9FEu) {
+      sendPacket(data, len, addr);
+      return;
+    }
+  }
   uint32_t pid = lookupPid(proto, lport, rport,
                              ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0);
-  if (pid <= 4 || pid == selfPid_) {
+  if (pid == selfPid_) {
+    sendPacket(data, len, addr);
+    return;
+  }
+  // Choke's one door. A flow whose owner the socket layer has not named yet is
+  // held for a short window so that the event can land, then let through once
+  // and counted - never held twice, never extended. Holding is what stops the
+  // handshake of a program that has just been opened from being thrown away.
+  if (pid == 0 && chokeOn_.load(std::memory_order_relaxed)) {
+    choke::Key k;
+    k.remote = ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0;
+    if (ip6) {
+      // An IPv6 flow is a different flow from any IPv4 one, and two of them on
+      // the same ports are different flows too.
+      uint64_t h = 1469598103934665603ull;
+      const uint8_t* a = (const uint8_t*)(outbound ? ip6->DstAddr : ip6->SrcAddr);
+      for (int b = 0; b < 16; b++) {
+        h ^= a[b];
+        h *= 1099511628211ull;
+      }
+      k.remote6 = h;
+    }
+    k.lport = lport;
+    k.rport = rport;
+    k.proto = proto;
+    k.outbound = outbound;
+    const uint64_t nowMs = GetTickCount64();
+    if (chokeGrace_.OnUnknown(k, nowMs) == choke::Hold) {
+      bool queued = false;
+      {
+        std::lock_guard<std::mutex> g(graceMu_);
+        if (graceQ_.size() < 512) {
+          GracePkt gk;
+          gk.data.assign(data, data + len);
+          memcpy(gk.addr, addr, sizeof(WINDIVERT_ADDRESS));
+          gk.due = nowMs + chokeGrace_.window();
+          graceQ_.push_back(std::move(gk));
+          queued = true;
+        }
+      }
+      if (queued) return;
+    } else {
+      // The table counted this flow once, when its window was spent; sending
+      // the packet does not count it again.
+      sendPacket(data, len, addr);
+      return;
+    }
+  }
+  if (pid <= 4) {
+    // The machine's own stack: the resolver, the lease, the update service and
+    // the security products ride here, and a choke that cuts them leaves a
+    // machine that cannot reach anything.
     sendPacket(data, len, addr);
     return;
   }
   auto p = getProc(pid);
   if (p->blocked) return;  // dropped
+  if (chokeOn_.load(std::memory_order_relaxed) && p->choke.load(std::memory_order_relaxed) == 2) {
+    return;  // Choke: this program is not exempt, so it gets nothing
+  }
   if (ip) {
     // Remember where this connection goes, for the connection log. No lock and
     // no allocation here: one atomic store into a fixed slot.
@@ -1099,6 +1313,7 @@ void Engine::pumpLoop() {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   while (running_) {
     Sleep(3);
+    drainGrace();
     std::vector<std::shared_ptr<Proc>> list;
     {
       std::lock_guard<std::mutex> lk(pendMu_);
@@ -1146,6 +1361,69 @@ void Engine::pumpLoop() {
                      pending_.end());
     }
   }
+}
+
+namespace {
+// True when the image sits where the real system binaries sit: the Windows
+// directory itself, or Microsoft's ProgramData. Anchored on the actual system
+// directory rather than on the word "windows", because that word is part of a
+// path anyone can choose.
+bool PathUnderSystemDirs(const std::string& lowerPath) {
+  static const std::string win = [] {
+    wchar_t buf[MAX_PATH];
+    const UINT n = GetWindowsDirectoryW(buf, MAX_PATH);
+    return n ? Lower(Narrow(std::wstring(buf, n))) : std::string("c:\\windows");
+  }();
+  if (lowerPath.size() >= win.size() && lowerPath.compare(0, win.size(), win) == 0 &&
+      (lowerPath.size() == win.size() || lowerPath[win.size()] == '\\'))
+    return true;
+  return lowerPath.find("\\programdata\\microsoft\\") != std::string::npos;
+}
+
+// A window on screen, whatever state it is in: minimised still counts, because
+// he opened the program and the tray is where it went.
+BOOL CALLBACK CollectVisiblePids(HWND h, LPARAM lp) {
+  auto* out = reinterpret_cast<std::unordered_set<uint32_t>*>(lp);
+  if (out && IsWindowVisible(h)) {
+    RECT r{};
+    if (GetWindowRect(h, &r) && r.right > r.left && r.bottom > r.top) {
+      DWORD pid = 0;
+      GetWindowThreadProcessId(h, &pid);
+      if (pid) out->insert((uint32_t)pid);
+    }
+  }
+  return TRUE;
+}
+}  // namespace
+
+// The packets held for their window go back through the same decision they were
+// held for: by now the socket event has usually landed, so the program is named
+// and the verdict is real. A flow that never names itself is let through and
+// counted, because a machine with no resolver is worse than a flow we cannot
+// attribute.
+void Engine::drainGrace() {
+  if (!chokeOn_.load(std::memory_order_relaxed)) {
+    std::deque<GracePkt> out;
+    {
+      std::lock_guard<std::mutex> g(graceMu_);
+      out.swap(graceQ_);
+    }
+    // The mode went off while these were held: they go back through the whole
+    // decision rather than straight out, so a quota or a rule still applies to
+    // them.
+    for (auto& pk : out) handlePacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
+    return;
+  }
+  const uint64_t nowMs = GetTickCount64();
+  std::deque<GracePkt> due;
+  {
+    std::lock_guard<std::mutex> g(graceMu_);
+    while (!graceQ_.empty() && graceQ_.front().due <= nowMs) {
+      due.push_back(std::move(graceQ_.front()));
+      graceQ_.pop_front();
+    }
+  }
+  for (auto& pk : due) handlePacket(pk.data.data(), (unsigned)pk.data.size(), pk.addr);
 }
 
 void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
@@ -1226,6 +1504,63 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
     if (pd > 0) { down = minNZ(down, pd); throttled = true; }
     if (pu > 0) { up = minNZ(up, pu); throttled = true; }
   }
+  // Save Mode: everything that can be limited is held to one low rate, except
+  // the program the user is working in. It never blocks anything and never
+  // touches the processes that keep the machine's networking and updates alive:
+  // the decision is the same function the self-test puts a synthetic table
+  // through, so what ships and what is tested cannot drift apart.
+  p.saver = saver::Untouched;
+  if (pol.saverOn) {
+    saver::Facts f;
+    f.essential = IsEssentialName(p.name);
+    f.companion = IsGameCompanion(p.name);
+    f.tunnel = IsTunnelProcess(p.name);
+    f.self = (p.name == "flowlock.exe");
+    f.unidentified = (p.name == "unknown");
+    f.pathEmpty = p.path.empty();
+    f.pathUnderWindows = lp.find("\\windows\\") != std::string::npos ||
+                         lp.find("\\programdata\\microsoft\\") != std::string::npos;
+    const std::string exempt = pol.saverApp.empty() ? pol.saverFg : pol.saverApp;
+    f.inFront = !exempt.empty() && p.name == exempt;
+    f.keep = pol.saverKeep.count(p.name) > 0;
+    p.saver = saver::Decide(f);
+    if (p.saver == saver::HeldBack) {
+      down = minNZ(down, pol.saverSlowBytes);
+      up = minNZ(up, pol.saverSlowBytes);
+      throttled = true;
+    } else if (p.saver == saver::FullSpeed) {
+      // High is the line's own rate, so it adds no cap of ours.
+      const uint64_t lv = saver::LevelBytes(pol.saverLevel, (uint64_t)lineDown_, pol.saverSlowBytes);
+      if (lv > 0) {
+        down = minNZ(down, lv);
+        up = minNZ(up, lv);
+        throttled = true;
+      }
+    }
+  }
+  // Choke: the same process table, a harder decision. The floor is the list
+  // Save Mode already never touches, and it comes first: a choke that can take
+  // out the resolver, the tunnel or the security products is not a choke, it is
+  // a machine with no network.
+  int chokeNow = 0;
+  if (pol.saverOn && pol.saverMode == 1) {
+    saver::ChokeFacts cf;
+    // A name is not a floor on its own: any binary can call itself svchost.exe.
+    // The system names only count from where the real ones live, and an image
+    // we could not read at all stays in the floor because guessing about it is
+    // how a machine loses its resolver. The anti-cheat, the tunnel and FlowLock
+    // itself are matched by name on purpose - they have to keep working even
+    // from an install path he chose.
+    const bool systemPath = p.path.empty() || PathUnderSystemDirs(lp);
+    cf.floor = (IsEssentialName(p.name) && systemPath) || IsGameCompanion(p.name) ||
+               IsTunnelProcess(p.name) || (p.name == "flowlock.exe") || (p.name == "unknown") || systemPath;
+    const std::string chExempt = pol.saverApp.empty() ? pol.saverFg : pol.saverApp;
+    cf.inFront = !chExempt.empty() && p.name == chExempt;
+    cf.visible = pol.chokeVisiblePids.count(p.pid) > 0;
+    cf.keep = pol.chokeKeep.count(p.name) > 0;
+    chokeNow = saver::ChokeDecide(cf) == saver::ChokeAllow ? 1 : 2;
+  }
+  p.choke.store(chokeNow, std::memory_order_relaxed);
   p.throttled = throttled;
   p.limDown = down;
   p.limUp = up;
@@ -1642,7 +1977,11 @@ void Engine::updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, co
   idleNow_ = totDown_.load() < 32.0 * 1024 && totUp_.load() < 32.0 * 1024;
   // With no capacity known, or a stale one, measure it while the line is idle:
   // first run, and again after a day. Never while a game is engaged.
-  if (pol.prioOn && manualD <= 0 && manualU <= 0 && idleNow_ && !engaged_ && !measuring_ && !pingActive) {
+  // A mode on means the app itself must not be spending the line: an automatic
+  // measurement is real data, so it waits until the mode is off. The button and
+  // the speed test stay, because those are his own decisions.
+  if (pol.prioOn && !pol.saverOn && manualD <= 0 && manualU <= 0 && idleNow_ && !engaged_ && !measuring_ &&
+      !pingActive) {
     // A measurement is real data spent on the user's line, so a line that keeps
     // refusing to give a number is not asked again every two minutes forever:
     // each failure doubles the wait (2, 4, 8, 16 minutes) and after five tries
@@ -1756,7 +2095,23 @@ void Engine::controlLoop() {
     double dt = std::max(0.05, std::chrono::duration<double>(now - lastTick).count());
     lastTick = now;
 
+    // Choke's exempt set follows what he opens, so it is re-read on a short
+    // interval while the mode is on, and not at all when it is off. The scan is
+    // EnumWindows plus a rectangle test: no COM, no cross-process reads, about a
+    // millisecond a pass, which is why it can run every two seconds.
+    bool chokeWanted = false;
+    {
+      std::lock_guard<std::mutex> lk(cfg_.m);
+      chokeWanted = cfg_.saverOn && cfg_.saverMode == 1;
+    }
+    if (lastVisibleScan_.time_since_epoch().count() == 0) lastVisibleScan_ = now - std::chrono::seconds(60);
+    if (chokeWanted && std::chrono::duration<double>(now - lastVisibleScan_).count() >= 2.0) {
+      visiblePids_.clear();
+      EnumWindows(CollectVisiblePids, (LPARAM)&visiblePids_);
+      lastVisibleScan_ = now;
+    }
     auto pol = std::make_shared<Policy>();
+    int saverSlowNow = 0;
     {
       std::lock_guard<std::mutex> lk(cfg_.m);
       for (auto& kv : cfg_.rules) pol->rules[kv.first] = kv.second;
@@ -1777,11 +2132,47 @@ void Engine::controlLoop() {
       pol->bgBytes = (uint64_t)std::max(1, cfg_.bgLimitKB) * 1024ull;
       pol->pingTarget = cfg_.pingTarget;
       pol->threshold = cfg_.pingThreshold;
+      pol->saverOn = cfg_.saverOn;
+      saverSlowNow = cfg_.saverSlowKB;
+      pol->saverSlowBytes = (uint64_t)std::max(8, cfg_.saverSlowKB) * 1024ull;
+      pol->saverLevel = std::clamp(cfg_.saverLevel, 0, 2);
+      pol->saverApp = cfg_.saverApp;
+      for (auto& k : cfg_.saverKeep) pol->saverKeep.insert(k);
+      pol->saverMode = cfg_.saverMode == 1 ? 1 : 0;
+      for (auto& k : cfg_.chokeKeep) pol->chokeKeep.insert(k);
+      if (chokeWanted) pol->chokeVisiblePids = visiblePids_;
+      // The program in front, for Save Mode's exemption. The pid map is the
+      // detection snapshot's, refreshed when the foreground changes and every
+      // five seconds; when it has no answer the page says nothing is exempt
+      // rather than the app quietly exempting the wrong thing.
+      if (cfg_.saverOn) {
+        HWND fg = GetForegroundWindow();
+        if (fg) {
+          DWORD fpid = 0;
+          GetWindowThreadProcessId(fg, &fpid);
+          std::lock_guard<std::mutex> dl(detMu_);
+          auto it = detPidName_.find(fpid);
+          if (it != detPidName_.end()) pol->saverFg = it->second;
+        }
+      }
     }
+    {
+      std::lock_guard<std::mutex> sl(saverMu_);
+      saverFg_ = pol->saverFg;
+    }
+    // The Windows Update half follows the switch: applied while it is on, put
+    // back to exactly what was there when it goes off.
+    syncSaverDo(pol->saverOn, saverSlowNow);
     {
       std::lock_guard<std::mutex> lk(polMu_);
       policy_ = pol;
     }
+    // Published after the policy it belongs to: a packet that sees the mode on
+    // also sees the verdicts that go with it, and one that sees it off sees a
+    // policy that is already off.
+    const bool chokeNow = pol->saverOn && pol->saverMode == 1;
+    if (chokeNow && !chokeOn_.load(std::memory_order_relaxed)) chokeGrace_.ResetCounters();
+    chokeOn_.store(chokeNow);
 
     // Detection: what is running, and what the user has in front. This never
     // changes the network; it only decides whether the game-mode button shows.
@@ -2233,6 +2624,8 @@ std::vector<ProcRow> Engine::snapshot() {
       r.totalUp += p.up;
       r.blocked = r.blocked || p.blocked;
       r.throttled = r.throttled || p.throttled;
+      if (p.saver) r.saver = p.saver;
+      r.choke = p.choke.load(std::memory_order_relaxed);
       r.isGame = r.isGame || p.isGame;
       r.allowed = r.allowed || p.allowed;
       r.level = r.instances == 1 ? p.level : std::min(r.level, p.level);

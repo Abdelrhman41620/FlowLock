@@ -124,6 +124,7 @@ void Backend::pollLoop() {
             p.level = a.value("level", 2);
             p.throttled = a.value("throttled", false);
             p.blocked = a.value("blocked", false);
+            p.saver = a.value("saver", 0);
             rows.push_back(p);
           }
           rows_ = rows;
@@ -176,6 +177,16 @@ void Backend::applyStatus(const std::string& text) {
   r.lineTest.upBps = j.value("ltUpBps", 0.0);
   r.lineTest.atUnix = j.value("ltAt", 0.0);
   r.lineTest.failCode = j.value("ltFail", 0);
+  r.saverDoState = j.value("saverDoState", 0);
+  r.saverDoKB = (uint32_t)j.value("saverDoKB", 0);
+  r.saverInFront = j.value("saverInFront", std::string());
+  r.chokeOn = j.value("chokeOn", false);
+  r.chokeCut = j.value("chokeCut", 0);
+  r.chokeUnattributed = j.value("chokeUnattributed", 0);
+  r.chokeExempt.clear();
+  if (j.contains("chokeExempt") && j["chokeExempt"].is_array()) {
+    for (auto& v : j["chokeExempt"]) r.chokeExempt.push_back(v.get<std::string>());
+  }
   r.prioClamping = j.value("prioClamping", false);
   r.panic = j.value("panic", false);
   r.engaged = j.value("gameMode", false);
@@ -296,6 +307,46 @@ bool Backend::prioClamping() const {
   std::lock_guard<std::mutex> lk(mu_);
   return r_.prioClamping;
 }
+int Backend::saverDoState() const {
+  if (eng_) return eng_->saverDoState();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.saverDoState;
+}
+uint32_t Backend::saverDoKB() const {
+  if (eng_) return eng_->saverDoKB();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.saverDoKB;
+}
+bool Backend::chokeOn() const {
+  if (eng_) return eng_->chokeOn();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.chokeOn;
+}
+
+std::vector<std::string> Backend::chokeExempt() const {
+  if (eng_) return eng_->chokeExempt();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.chokeExempt;
+}
+
+int Backend::chokeCut() const {
+  if (eng_) return eng_->chokeCut();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.chokeCut;
+}
+
+int Backend::chokeUnattributed() const {
+  if (eng_) return eng_->chokeUnattributed();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.chokeUnattributed;
+}
+
+std::string Backend::saverInFront() const {
+  if (eng_) return eng_->saverInFront();
+  std::lock_guard<std::mutex> lk(mu_);
+  return r_.saverInFront;
+}
+
 bool Backend::measureLineNow() {
   if (eng_) return eng_->measureLineNow();
   // No lock across the pipe: the answer is not cached, so nothing needs one.

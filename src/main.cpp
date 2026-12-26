@@ -39,6 +39,7 @@
 #include "core/stats_selftest.h"
 #include "core/matchping_selftest.h"
 #include "core/sensors_selftest.h"
+#include "core/saver_selftest.h"
 #include "core/ipc.h"
 #include "core/ipc_selftest.h"
 #include "service.h"
@@ -206,6 +207,17 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   j["pid"] = (int)GetCurrentProcessId();
   j["prioClamping"] = eng.prioClamping();
   j["connTracked"] = (long long)eng.connTracked();
+  j["saverDoState"] = eng.saverDoState();
+  j["saverDoKB"] = (long long)eng.saverDoKB();
+  j["saverInFront"] = eng.saverInFront();
+  j["chokeOn"] = eng.chokeOn();
+  j["chokeCut"] = eng.chokeCut();
+  j["chokeUnattributed"] = eng.chokeUnattributed();
+  {
+    nlohmann::json ex = nlohmann::json::array();
+    for (auto& n : eng.chokeExempt()) ex.push_back(n);
+    j["chokeExempt"] = ex;
+  }
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
   j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);
   {
@@ -225,8 +237,10 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   {
     nlohmann::json apps = nlohmann::json::array();
     for (const auto& r : eng.snapshot()) {
-      if (r.downBps + r.upBps < 1024.0 && !r.throttled) continue;
-      apps.push_back({{"name", r.name}, {"downBps", r.downBps}, {"upBps", r.upBps}, {"level", r.level}, {"throttled", r.throttled}});
+      if (r.downBps + r.upBps < 1024.0 && !r.throttled && r.choke != 2) continue;
+      apps.push_back({{"name", r.name}, {"downBps", r.downBps}, {"upBps", r.upBps}, {"level", r.level},
+                      {"throttled", r.throttled}, {"saver", r.saver}, {"choke", r.choke},
+                      {"totalDown", (long long)r.totalDown}, {"totalUp", (long long)r.totalUp}});
     }
     j["apps"] = apps;
   }
@@ -368,6 +382,24 @@ void InstallNow() {
 // and the install waits for a second press; otherwise a newer build is applied
 // straight away, the way it has always worked.
 void RunUpdate(bool manual) {
+  // While a mode is on, FlowLock does not touch the network at all - not even
+  // to look for its own update. The automatic check at start waits for a launch
+  // with no mode on; a check he presses himself in About still runs, because
+  // that is his decision and not the app spending his line on its own.
+  if (!manual) {
+    bool modeOn = false;
+    {
+      std::lock_guard<std::mutex> lk(g_cfg.m);
+      modeOn = g_cfg.saverOn;
+    }
+    if (modeOn) {
+      updater::Ui idle;
+      idle.phase = updater::Phase::Idle;
+      idle.current = FLOWLOCK_VERSION;
+      updater::SetUi(idle);
+      return;
+    }
+  }
   updater::Ui u;
   u.phase = updater::Phase::Checking;
   u.current = FLOWLOCK_VERSION;
@@ -666,6 +698,83 @@ static int SelfTestSensors() {
   return RunSensorsTests(f);
 }
 
+// --saver-selftest: the Save Mode decision on a synthetic process table, and
+// the Delivery Optimization prior state round-trip. No registry, no driver.
+static int SelfTestSaver() {
+  std::string report;
+  const bool ok = RunSaverSelftest(report);
+  std::ofstream f(DataDir() / L"saver-selftest.txt", std::ios::trunc);
+  f << report;
+  f.close();
+  printf("%s", report.c_str());
+  return ok ? 0 : 1;
+}
+
+// --saver-do-selftest: the Windows Update half against the real registry. Reads
+// whatever the machine has, caps it, checks the cap landed, then puts the exact
+// prior state back and checks it did. It touches one documented value and
+// leaves it as it found it.
+static int SelfTestSaverDo() {
+  HKEY k = nullptr;
+  const wchar_t* key = L"SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization";
+  const wchar_t* val = L"DOMaxBackgroundDownloadBandwidth";
+  auto read = [&](bool& existed, DWORD& v) {
+    existed = false;
+    v = 0;
+    DWORD type = 0, bytes = sizeof(DWORD), data = 0;
+    const LSTATUS st = RegGetValueW(HKEY_LOCAL_MACHINE, key, val, RRF_RT_REG_DWORD, &type, &data, &bytes);
+    if (st == ERROR_FILE_NOT_FOUND || st == ERROR_PATH_NOT_FOUND) return true;
+    if (st != ERROR_SUCCESS) return false;
+    existed = true;
+    v = data;
+    return true;
+  };
+  auto write = [&](DWORD v) {
+    HKEY h = nullptr;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &h, nullptr) !=
+        ERROR_SUCCESS)
+      return false;
+    const LSTATUS st = RegSetValueExW(h, val, 0, REG_DWORD, (const BYTE*)&v, sizeof v);
+    RegCloseKey(h);
+    return st == ERROR_SUCCESS;
+  };
+  auto erase = [&]() {
+    const LSTATUS st = RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, key, val);
+    return st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND;
+  };
+
+  std::ofstream f(DataDir() / L"saver-do-selftest.txt", std::ios::trunc);
+  int bad = 0;
+  bool existed = false;
+  DWORD before = 0;
+  if (!read(existed, before)) {
+    f << "SAVER-DO FAILED cannot read the value\n";
+    return 1;
+  }
+  f << "ok   read prior: existed=" << (existed ? 1 : 0) << " value=" << before << "\n";
+  if (!write(777)) {
+    f << "SAVER-DO SKIPPED write refused (not elevated)\n";
+    return 0;
+  }
+  bool e2 = false;
+  DWORD v2 = 0;
+  read(e2, v2);
+  if (!e2 || v2 != 777) { f << "FAIL the cap did not land\n"; bad++; }
+  else f << "ok   the cap landed\n";
+  const bool restored = existed ? write(before) : erase();
+  bool e3 = false;
+  DWORD v3 = 0;
+  read(e3, v3);
+  if (!restored || e3 != existed || (existed && v3 != before)) {
+    f << "FAIL the prior state was not put back (existed=" << (e3 ? 1 : 0) << " value=" << v3 << ")\n";
+    bad++;
+  } else {
+    f << "ok   the prior state is back exactly\n";
+  }
+  f << (bad ? "SAVER-DO FAILED " : "SAVER-DO OK ") << (bad ? 1 : 0) << " failures\n";
+  return bad ? 1 : 0;
+}
+
 static int SelfTestPriority() {
   std::ofstream f(DataDir() / L"prio-selftest.txt", std::ios::trunc);
   return RunPriorityTests(f);
@@ -790,6 +899,17 @@ static int ConfigRoundTrip() {
       r.block = false;
       r.enabled = true;
       c1.connRules.push_back(r);
+      // Save Mode: the switch is written as on and must come back off, because
+      // a limiter that outlives the window it was switched on from is exactly
+      // what this mode is not allowed to be. The rest of its settings survive.
+      c1.saverOn = true;
+      c1.saverSlowKB = 96;
+      c1.saverLevel = 2;
+      c1.saverApp = "obs64.exe";
+      c1.saverKeep = {"discord.exe", "steam.exe"};
+      c1.saverMode = 1;
+      c1.chokeKeep = {"obs64.exe"};
+      c1.doPrior = "v:512";
     }
     c1.save();
     Config c2;
@@ -813,6 +933,17 @@ static int ConfigRoundTrip() {
       check("rule-ports", r.remotePort == 443 && r.localPort == 6881, "443 from 6881");
       check("rule-proto-rate", r.proto == 6 && r.downBps == 100ull * 1024 && r.upBps == 20ull * 1024, "tcp, 100/20");
     }
+    check("saver-starts-off", !c2.saverOn, "written on, read back off");
+    check("saver-slow-survives", c2.saverSlowKB == 96, std::to_string(c2.saverSlowKB));
+    check("saver-level-survives", c2.saverLevel == 2, std::to_string(c2.saverLevel));
+    check("saver-app-survives", c2.saverApp == "obs64.exe", c2.saverApp);
+    check("saver-keep-survives", c2.saverKeep.size() == 2 && c2.saverKeep[0] == "discord.exe" &&
+                                     c2.saverKeep[1] == "steam.exe",
+          std::to_string(c2.saverKeep.size()) + " apps");
+    check("saver-do-marker-survives", c2.doPrior == "v:512", c2.doPrior);
+    check("saver-mode-survives", c2.saverMode == 1, std::to_string(c2.saverMode));
+    check("choke-keep-survives", c2.chokeKeep.size() == 1 && c2.chokeKeep[0] == "obs64.exe",
+          std::to_string(c2.chokeKeep.size()) + " apps");
   }
   // Put the machine's own settings back, whatever happened above.
   if (hadFile) {
@@ -2065,6 +2196,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
     if (c0.find(L"--sensors-selftest") != std::wstring::npos) return SelfTestSensors();
     if (c0.find(L"--prio-selftest") != std::wstring::npos) return SelfTestPriority();
+    if (c0.find(L"--saver-selftest") != std::wstring::npos) return SelfTestSaver();
+    if (c0.find(L"--saver-do-selftest") != std::wstring::npos) return SelfTestSaverDo();
     if (c0.find(L"--linemeasure-test") != std::wstring::npos) return SelfTestLineMeasure();
     if (c0.find(L"--ping-selftest") != std::wstring::npos) return SelfTestPingGuard();
     size_t dp = c0.find(L"--doctor-run=");
@@ -2148,6 +2281,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (c.find(L"--vf-confirm") != std::wstring::npos) g_state.vfPreview = 2;
     if (c.find(L"--vf-downloading") != std::wstring::npos) g_state.vfPreview = 4;
     if (c.find(L"--vf-ready") != std::wstring::npos) g_state.vfPreview = 6;
+    // Screenshot and CI aid: start with Save Mode already on, in one of its two
+    // modes. The switch never comes back on by itself, so the tour has to ask
+    // for it the same way it asks for a pill.
+    if (c.find(L"--saver-mode=") != std::wstring::npos) g_cfg.saverMode = num(L"--saver-mode=", 0) == 1 ? 1 : 0;
+    if (c.find(L"--saver-on") != std::wstring::npos) g_cfg.saverOn = true;
     if (c.find(L"--no-driver") != std::wstring::npos) g_cfg.noDriver = true;
     if (c.find(L"--light") != std::wstring::npos) { g_cfg.lightMode = true; g_cfg.noDriver = false; }
     size_t ep = c.find(L"--engage=");
