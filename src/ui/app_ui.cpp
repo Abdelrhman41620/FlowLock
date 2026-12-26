@@ -2413,7 +2413,8 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     else if (essential) { tag = Tr("st_system", lang); tagCol = t.dim; }
     // A tag needs half the name column to itself. In a narrow row the name
     // wins: a chip beside three letters of a name says less than the name does.
-    if (tag && nameW < 170 * scale_) tag = nullptr;
+    const char* tagDropped = nullptr;
+    if (tag && nameW < 170 * scale_) { tagDropped = tag; tag = nullptr; }
     {
       // The name and its one tag share the line, the tag at the far end of the
       // name column, so nothing is ever drawn across the row's separator.
@@ -2530,7 +2531,7 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     // row with nothing hidden never shows this, so the wide screen is untouched.
     const int hidFields = hasCtl ? (fields == 0 ? 2 : (fields == 1 ? 1 : 0)) : 0;
     const int hidRates = showRates ? 0 : 2;
-    const int nHidden = hidFields + hidRates;
+    const int nHidden = hidFields + hidRates + (tagDropped ? 1 : 0);
     static ImGuiID hovId = 0;
     static double hovAt = 0;
     const bool over = ImGui::IsMouseHoveringRect(rp, ImVec2(rp.x + rowW, rp.y + rowH2)) &&
@@ -2546,6 +2547,10 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       auto cap = [&](int kb) { return kb > 0 ? (std::to_string(kb) + " KB/s") : std::string(Tr("no_cap", lang)); };
       auto build = [&](bool wrap) {
         std::vector<L> ls;
+        // The status word is the first pair, because it is the one thing the row
+        // carries no number for: on a narrow row the chip is dropped and the
+        // word would otherwise exist at 1.0 and vanish at 200%.
+        if (tagDropped) ls.push_back({Tr("status", lang), std::string(tagDropped), wrap});
         if (hidFields == 2) ls.push_back({Tr("limit_down", lang), cap(rule.downKB), wrap});
         if (hidFields >= 1) ls.push_back({Tr("limit_up", lang), cap(rule.upKB), wrap});
         // The two rates are named rather than arrowed here: the panel has room
