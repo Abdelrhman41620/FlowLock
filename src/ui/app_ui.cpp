@@ -2515,39 +2515,67 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       hovAt = ImGui::GetTime();
     }
     if (nHidden > 0 && over && hovId == gid && ImGui::GetTime() - hovAt > 0.4) {
-      struct L { const char* k; std::string v; };
-      std::vector<L> lines;
+      struct L { const char* k; std::string v; bool stack; };
       auto cap = [&](int kb) { return kb > 0 ? (std::to_string(kb) + " KB/s") : std::string(Tr("no_cap", lang)); };
-      if (hidFields == 2) lines.push_back({Tr("limit_down", lang), cap(rule.downKB)});
-      if (hidFields >= 1) lines.push_back({Tr("limit_up", lang), cap(rule.upKB)});
-      if (hidRates) lines.push_back({nullptr, rl1 + "    " + rl2});
-      if (tagDropped) lines.push_back({nullptr, std::string(tagDropped)});
-      const float psz = 10 * scale_, lh = 17 * scale_;
+      auto build = [&](bool wrap) {
+        std::vector<L> ls;
+        if (hidFields == 2) ls.push_back({Tr("limit_down", lang), cap(rule.downKB), wrap});
+        if (hidFields >= 1) ls.push_back({Tr("limit_up", lang), cap(rule.upKB), wrap});
+        if (hidRates) {
+          if (wrap) {
+            ls.push_back({nullptr, rl1, false});
+            ls.push_back({nullptr, rl2, false});
+          } else {
+            ls.push_back({nullptr, rl1 + "    " + rl2, false});
+          }
+        }
+        if (tagDropped) ls.push_back({nullptr, std::string(tagDropped), false});
+        return ls;
+      };
+      const float psz = 10 * scale_, lh = 17 * scale_, colGap = 14 * scale_;
       SetSize(12.f / 15.f);
       const ImVec2 ttl = ImGui::CalcTextSize(Tr("row_more", lang));
-      SetSize(13.f / 15.f);
-      float labW = 0.f, valW = 0.f;
-      for (auto& l : lines) {
-        if (l.k) labW = std::max(labW, ImGui::CalcTextSize(l.k).x);
-        valW = std::max(valW, ImGui::CalcTextSize(l.v.c_str()).x);
-      }
-      const float colGap = 14 * scale_;
-      const float pw = std::max(ttl.x, labW + (labW > 0 ? colGap : 0.f) + valW) + psz * 2;
-      const float ph = psz * 2 + ttl.y + 6 * scale_ + (float)lines.size() * lh;
-      const ImVec2 ds = ImGui::GetIO().DisplaySize;
-      // The panel stays inside the list it belongs to, so it never climbs over
-      // the bar at the top of the window; when the list has no room for it, it
-      // overlaps its own row rather than leaving the card.
       const ImVec2 wp = ImGui::GetWindowPos();
       const ImVec2 ws = ImGui::GetWindowSize();
+      const ImVec2 ds = ImGui::GetIO().DisplaySize;
+      const float availW = std::max(80 * scale_, ws.x - 8 * scale_);
+      float labW = 0.f, valW = 0.f, needW = 0.f;
+      int nlines = 0;
+      auto measure = [&](const std::vector<L>& ls) {
+        SetSize(13.f / 15.f);
+        labW = valW = 0.f;
+        nlines = 0;
+        for (auto& l : ls) {
+          if (l.k && !l.stack) labW = std::max(labW, ImGui::CalcTextSize(l.k).x);
+          if (l.k && l.stack) valW = std::max(valW, ImGui::CalcTextSize(l.k).x);
+          valW = std::max(valW, ImGui::CalcTextSize(l.v.c_str()).x);
+          nlines += (l.k && l.stack) ? 2 : 1;
+        }
+        needW = labW + (labW > 0 ? colGap : 0.f) + valW;
+      };
+      std::vector<L> lines = build(false);
+      measure(lines);
+      // A panel wider than the list would hang out of the card, so the labels
+      // and their numbers stack, and the two rate lines go one above the other,
+      // until the panel fits the card at any width.
+      if (needW + psz * 2 > availW) {
+        lines = build(true);
+        measure(lines);
+      }
+      const float pw = std::min(availW, std::max(ttl.x, needW) + psz * 2);
+      const float ph = psz * 2 + ttl.y + 6 * scale_ + (float)nlines * lh;
+      // The panel stays inside the list it belongs to, so it never climbs over
+      // the bar at the top of the window or hangs out of the card sideways; when
+      // the list has no room for it, it overlaps its own row instead.
       const float wy0 = wp.y + 4 * scale_, wy1 = wp.y + ws.y - 4 * scale_;
       float py = rp.y + rowH2 + 6 * scale_;
       if (py + ph > wy1) py = rp.y - ph - 6 * scale_;
       if (py < wy0)
         py = std::clamp(rp.y + rowH2 * 0.5f - ph * 0.5f, wy0,
                         std::max(wy0, std::min(wy1 - ph, ds.y - ph - 8 * scale_)));
-      float px = rtl ? (rp.x + rowW - pad - pw) : (rp.x + pad);
-      px = std::clamp(px, 8 * scale_, std::max(8 * scale_, ds.x - pw - 8 * scale_));
+      float px = rtl ? (wp.x + ws.x - pad - pw) : (wp.x + pad);
+      px = std::clamp(px, wp.x + 4 * scale_,
+                      std::max(wp.x + 4 * scale_, wp.x + ws.x - pw - 4 * scale_));
       ImDrawList* fdl = ImGui::GetForegroundDrawList();
       ImVec4 pbg = Mix(t.cardHi, t.bg, 0.10f);
       pbg.w = 1.0f;
@@ -2569,9 +2597,14 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
           const float kw = ImGui::CalcTextSize(l.k).x;
           fdl->AddText(ImVec2(rtl ? (px + pw - psz - kw) : (px + psz), ly),
                        ImGui::ColorConvertFloat4ToU32(t.dim), l.k);
+          if (l.stack) ly += lh;
         }
         const float vw2 = ImGui::CalcTextSize(l.v.c_str()).x;
-        const float vx = rtl ? (px + psz + (valW - vw2)) : (px + pw - psz - vw2);
+        // A value with a label beside it sits in the far column; on its own, or
+        // under a label that had to stack, it holds the reading edge.
+        const float vx = (l.k && !l.stack)
+                             ? (rtl ? (px + psz + (valW - vw2)) : (px + pw - psz - vw2))
+                             : (rtl ? (px + pw - psz - vw2) : (px + psz));
         fdl->AddText(ImVec2(vx, ly), ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.08f)),
                      l.v.c_str());
         ly += lh;
