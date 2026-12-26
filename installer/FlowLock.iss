@@ -116,6 +116,7 @@ function OwnsDriver(): Boolean;
 var
   ResultCode: Integer;
   Tmp, Text: String;
+  Buf: AnsiString;
 begin
   Result := FileExists(DriverMarker);
   if Result then exit;
@@ -127,7 +128,9 @@ begin
   Exec(ExpandConstant('{cmd}'), '/c sc qc WinDivert | findstr /i "BINARY_PATH_NAME" > "' + Tmp + '"',
        '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Text := '';
-  if FileExists(Tmp) and LoadStringFromFile(Tmp, Text) then begin
+  // LoadStringFromFile takes an AnsiString; sc's output is ASCII.
+  if FileExists(Tmp) and LoadStringFromFile(Tmp, Buf) then begin
+    Text := String(Buf);
     if Pos(Lowercase(ExpandConstant('{app}')), Lowercase(Text)) > 0 then begin
       Log('WinDivert points inside the install folder; treating it as ours');
       Result := True;
