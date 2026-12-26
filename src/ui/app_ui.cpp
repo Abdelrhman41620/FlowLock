@@ -2059,6 +2059,24 @@ float EcgShape(float u) {
 // Draws one app's trace between two screen points. `v` is the rate as a
 // fraction of the busiest app on screen; `flat` is a blocked app, whose line is
 // dead at the baseline in the same colour.
+// A rate arrow, drawn as geometry. The interface prints its numbers in the mono
+// face, and in the real window that face is a system font whose coverage this
+// build cannot know; a character the atlas does not carry comes out as a
+// question mark. Three lines and a triangle cannot go missing.
+void DrawRateArrow(ImDrawList* dl, ImVec2 c, float h, ImU32 col, bool up, float th) {
+  const float half = h * 0.5f;
+  const float headH = h * 0.40f, headW = h * 0.30f;
+  if (up) {
+    dl->AddLine(ImVec2(c.x, c.y + half), ImVec2(c.x, c.y - half + headH * 0.55f), col, th);
+    dl->AddTriangleFilled(ImVec2(c.x, c.y - half), ImVec2(c.x - headW, c.y - half + headH),
+                          ImVec2(c.x + headW, c.y - half + headH), col);
+  } else {
+    dl->AddLine(ImVec2(c.x, c.y - half), ImVec2(c.x, c.y + half - headH * 0.55f), col, th);
+    dl->AddTriangleFilled(ImVec2(c.x, c.y + half), ImVec2(c.x - headW, c.y + half - headH),
+                          ImVec2(c.x + headW, c.y + half - headH), col);
+  }
+}
+
 void DrawTrace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float v, double t, ImU32 col, bool flat, float th,
                bool rtl) {
   const float w = p1.x - p0.x, h = p1.y - p0.y;
@@ -2311,11 +2329,14 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     ImFont* mono = gMono;
     if (mono) ImGui::PushFont(mono);
     SetSize(12.f / 15.f);
-    const std::string rl1 = std::string("\u2193 ") + (stale ? "-" : Rate(r.downBps));
-    const std::string rl2 = std::string("\u2191 ") + (stale ? "-" : Rate(r.upBps));
+    const std::string rl1 = stale ? "-" : Rate(r.downBps);
+    const std::string rl2 = stale ? "-" : Rate(r.upBps);
+    // The arrow is a slot beside the number, drawn later as geometry, so the
+    // column is measured with it in place.
+    const float arrowW = 13 * scale_;
     // One column width for every row, from the widest line a row can print, so
     // the rows do not each give up a different control as the text changes.
-    const float numW = ImGui::CalcTextSize("\u2193 999.9 MB/s").x;
+    const float numW = arrowW + ImGui::CalcTextSize("999.9 MB/s").x;
     SetSize(1.0f);
     if (mono) ImGui::PopFont();
     // The control cluster: two limit fields and the switch, or one field and
@@ -2453,10 +2474,17 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       const ImU32 c1 = ImGui::ColorConvertFloat4ToU32(Mix(t.dim, t.text, 0.35f));
       const ImU32 c2 = ImGui::ColorConvertFloat4ToU32(Mix(t.dim, t.text, 0.2f));
       const float w1 = ImGui::CalcTextSize(rl1.c_str()).x, w2 = ImGui::CalcTextSize(rl2.c_str()).x;
-      const float x1 = rtl ? (numP.x + numW - w1) : numP.x;
-      const float x2 = rtl ? (numP.x + numW - w2) : numP.x;
-      dl->AddText(ImVec2(x1, rp.y + rowH2 * 0.5f - ImGui::GetTextLineHeight() - 2 * scale_), c1, rl1.c_str());
-      dl->AddText(ImVec2(x2, rp.y + rowH2 * 0.5f + 2 * scale_), c2, rl2.c_str());
+      const float lh = ImGui::GetTextLineHeight();
+      // The pair reads left to right - arrow, then the number - wherever the
+      // row sits, so the arrow keeps the outside edge in Arabic.
+      const float x1 = rtl ? (numP.x + numW - w1) : (numP.x + arrowW);
+      const float x2 = rtl ? (numP.x + numW - w2) : (numP.x + arrowW);
+      const float y1 = rp.y + rowH2 * 0.5f - lh - 2 * scale_;
+      const float y2 = rp.y + rowH2 * 0.5f + 2 * scale_;
+      dl->AddText(ImVec2(x1, y1), c1, rl1.c_str());
+      dl->AddText(ImVec2(x2, y2), c2, rl2.c_str());
+      DrawRateArrow(dl, ImVec2(x1 - arrowW * 0.5f, y1 + lh * 0.5f), lh * 0.60f, c1, false, 1.3f * scale_);
+      DrawRateArrow(dl, ImVec2(x2 - arrowW * 0.5f, y2 + lh * 0.5f), lh * 0.60f, c2, true, 1.3f * scale_);
       SetSize(1.0f);
       if (mono2) ImGui::PopFont();
     }
@@ -2521,13 +2549,12 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
         std::vector<L> ls;
         if (hidFields == 2) ls.push_back({Tr("limit_down", lang), cap(rule.downKB), wrap});
         if (hidFields >= 1) ls.push_back({Tr("limit_up", lang), cap(rule.upKB), wrap});
+        // The two rates are named rather than arrowed here: the panel has room
+        // for the words the row could not carry, and a word cannot be mistaken
+        // for the other direction.
         if (hidRates) {
-          if (wrap) {
-            ls.push_back({nullptr, rl1, false});
-            ls.push_back({nullptr, rl2, false});
-          } else {
-            ls.push_back({nullptr, rl1 + "    " + rl2, false});
-          }
+          ls.push_back({Tr("down", lang), rl1, wrap});
+          ls.push_back({Tr("up", lang), rl2, wrap});
         }
         if (tagDropped) ls.push_back({nullptr, std::string(tagDropped), false});
         return ls;

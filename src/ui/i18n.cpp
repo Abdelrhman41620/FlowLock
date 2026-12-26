@@ -437,6 +437,14 @@ const char* Tr(const char* key, int lang) {
   return key;
 }
 
+void I18nVisit(void (*fn)(const char* text, void* ud), void* ud) {
+  if (!fn) return;
+  for (const auto& e : kEntries) {
+    if (e.en) fn(e.en, ud);
+    if (e.ar) fn(e.ar, ud);
+  }
+}
+
 std::string Lbl(const char* key, int lang, const char* id) {
   return std::string(Tr(key, lang)) + "###" + id;
 }
