@@ -80,6 +80,18 @@ jobs:
           }
           "@
           New-Item -ItemType Directory -Force dist/shots | Out-Null
+          # Rate lines have to be non-zero for the shot to say anything about
+          # the arrows in front of them: two downloads at different rates give
+          # two rows with live numbers.
+          $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
+          $m1 = Join-Path $env:TEMP "zz-traffic-a.exe"
+          $m2 = Join-Path $env:TEMP "zz-traffic-b.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $m1 -Force
+          Copy-Item "$env:WINDIR\System32\curl.exe" $m2 -Force
+          $t1 = Start-Process $m1 -ArgumentList "-s","-o","NUL","--max-time","300","--limit-rate","900k",$url -WindowStyle Hidden -PassThru
+          $t2 = Start-Process $m2 -ArgumentList "-s","-o","NUL","--max-time","300","--limit-rate","120k",$url -WindowStyle Hidden -PassThru
+          Write-Host "APPS200 traffic a=$($t1.Id) b=$($t2.Id)"
+          Start-Sleep -Seconds 5
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0 --theme=0 --lang=0 --no-firstrun" -PassThru
           Start-Sleep -Seconds 30
           Write-Host "APPS200 alive=$(-not $p.HasExited) scale=$env:FLOWLOCK_UI_SCALE"
@@ -153,6 +165,7 @@ jobs:
             Write-Host "APPS200 saved dist/shots/apps-095.png at ${w2}x${h2}"
           }
           Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $t1.Id, $t2.Id -Force -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
         if: always()
         with:
