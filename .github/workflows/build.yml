@@ -1921,7 +1921,11 @@ jobs:
             } else {
               Write-Host "TEST tray service already registered, reusing it"
             }
-            Start-Service FlowLockSvc
+            # A service the previous step left running makes Start-Service
+            # throw "already running", which reads as this test failing when
+            # nothing is wrong. Start it only when it is not already up.
+            $s = Get-Service FlowLockSvc
+            if ($s.Status -ne "Running") { Start-Service FlowLockSvc }
             $s = Get-Service FlowLockSvc
             $deadline = (Get-Date).AddSeconds(45)
             do { Start-Sleep -Milliseconds 750; $s.Refresh() } while ($s.Status -ne "Running" -and (Get-Date) -lt $deadline)
