@@ -1541,7 +1541,11 @@ void UiRuntime::draw() {
     ImGui::SetNextWindowSizeConstraints(ImVec2(cw, 0), ImVec2(cw, FLT_MAX));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12 * scale_);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * scale_, 22 * scale_));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, Mix(t.card, t.bg, 0.25f));
+    // Opaque: the mixed colour carried the card's own alpha, so the page behind
+    // the welcome card showed through its own body text.
+    ImVec4 frBg = Mix(t.card, t.bg, 0.25f);
+    frBg.w = 1.0f;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, frBg);
     ImGui::Begin("##firstrun", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_AlwaysAutoResize);
@@ -3835,6 +3839,12 @@ bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const
     }
   }
   const float segStartX = ImGui::GetCursorScreenPos().x;
+  // In Arabic the loop draws the group right-to-left, so the last button drawn
+  // is the leftmost one. Measuring GetItemRectMax() after the loop therefore
+  // returned the width of the leftmost label instead of the whole group, and
+  // the next frame placed the group that much too far right - which is how the
+  // speed test's three modes ran off the card edge.
+  float segMaxX = segStartX;
   for (int k = 0; k < n; k++) {
     // Reading order, not left-to-right: in Arabic Critical is the rightmost of
     // the four, the way the row already runs.
@@ -3853,8 +3863,9 @@ bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const
       changed = true;
     }
     ImGui::PopStyleColor(quiet ? 5 : 4);
+    if (ImGui::GetItemRectMax().x > segMaxX) segMaxX = ImGui::GetItemRectMax().x;
   }
-  if (gRtl) gSegW[id] = ImGui::GetItemRectMax().x - segStartX;
+  if (gRtl) gSegW[id] = segMaxX - segStartX;
   if (quiet) ImGui::PopStyleVar();
   ImGui::PopStyleVar();
   ImGui::PopID();
@@ -5482,12 +5493,21 @@ void UiRuntime::drawAbout() {
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   Txt(Tr("about_repo", lang));
   ImGui::PopStyleColor();
-  ImGui::SameLine();
-  ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
-  Txt("github.com/Abdelrhman41620/FlowLock");
-  ImGui::PopStyleColor();
-  ImGui::SameLine();
-  if (ImGui::SmallButton("copy###copyrepo")) ImGui::SetClipboardText("https://github.com/Abdelrhman41620/FlowLock");
+  // The link gets its own line, laid out from the reading edge. Beside the
+  // label it ran off the card in Arabic, where the same-line chain pushed the
+  // address and the copy button past the edge and clipped the address.
+  {
+    const char* url = "github.com/Abdelrhman41620/FlowLock";
+    const float urlW = ImGui::CalcTextSize(url).x;
+    const char* copyLab = "copy###copyrepo";
+    const float copyW = ImGui::CalcTextSize("copy").x + ImGui::GetStyle().FramePadding.x * 2;
+    if (gRtl) ItemRight(urlW + 10 * scale_ + copyW);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+    Txt(url);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 10 * scale_);
+    if (ImGui::SmallButton(copyLab)) ImGui::SetClipboardText("https://github.com/Abdelrhman41620/FlowLock");
+  }
   ImGui::Dummy(ImVec2(0, 8 * scale_));
   TxtBody(Tr("support_hint", lang));
   if (ImGui::Button(Lbl("support_whatsapp", lang, "wa").c_str()))
