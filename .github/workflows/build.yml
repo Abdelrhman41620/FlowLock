@@ -784,7 +784,7 @@ jobs:
           Get-Process steam,Discord,DiscordPTB -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "APPS running $($_.ProcessName) -> $($_.Path)" }
       - name: Screenshot tour
         shell: pwsh
-        timeout-minutes: 10
+        timeout-minutes: 22
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           # The runner sometimes raises a Windows dialog (virtual-memory / paging
@@ -830,7 +830,7 @@ jobs:
             # state-firstrun shots force it back on with --banner-demo=5.
             # A previous instance is killed after its shot; give it a moment to
             # actually go away, or the next launch sees a live instance and exits.
-            Start-Sleep -Seconds 2
+            Start-Sleep -Seconds 1
             $appArgs = "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3]) --no-firstrun$extra"
             $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $appArgs -PassThru
             $wait = 5; if ($t[0] -like "*doctor*" -and $t[0] -notlike "*demo*") { $wait = 22 }
