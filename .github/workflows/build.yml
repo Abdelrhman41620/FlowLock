@@ -828,7 +828,11 @@ jobs:
             # The tour's profile is always fresh, so every launch would open
             # the first-run card over the tab being captured. The two
             # state-firstrun shots force it back on with --banner-demo=5.
-            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3]) --no-firstrun$extra" -PassThru
+            # A previous instance is killed after its shot; give it a moment to
+            # actually go away, or the next launch sees a live instance and exits.
+            Start-Sleep -Seconds 2
+            $args = "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3]) --no-firstrun$extra"
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $args -PassThru
             $wait = 5; if ($t[0] -like "*doctor*" -and $t[0] -notlike "*demo*") { $wait = 22 }
             # The apps screen is empty until the engine has sampled processes;
             # give the shell shots room so the table is never captured blank.
@@ -837,14 +841,31 @@ jobs:
             # processes before the window is up. A fixed sleep captured the bare
             # desktop once, which is a screenshot that proves nothing. Wait for
             # the window itself, then give the screen its usual settle time.
-            $until = (Get-Date).AddSeconds(45)
+            # Ten seconds is the cap: a launch that has not put a window up by
+            # then is not going to, and waiting longer per shot cost the whole
+            # tour its ten-minute budget.
+            $until = (Get-Date).AddSeconds(10)
             while ((Get-Date) -lt $until) {
               $p.Refresh()
               if ($p.HasExited) { break }
               if ($p.MainWindowHandle -ne [System.IntPtr]::Zero) { break }
               Start-Sleep -Milliseconds 250
             }
-            if ($p.HasExited) { throw "the app exited before the $($t[0]) shot" }
+            if ($p.HasExited) {
+              # One retry: the usual reason is the previous shot's instance still
+              # shutting down, and a second launch a moment later is fine.
+              Write-Host "SMOKE $($t[0]) exited on launch, retrying once"
+              Start-Sleep -Seconds 3
+              $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $args -PassThru
+              $until = (Get-Date).AddSeconds(10)
+              while ((Get-Date) -lt $until) {
+                $p.Refresh()
+                if ($p.HasExited) { break }
+                if ($p.MainWindowHandle -ne [System.IntPtr]::Zero) { break }
+                Start-Sleep -Milliseconds 250
+              }
+              if ($p.HasExited) { throw "the app exited before the $($t[0]) shot" }
+            }
             Start-Sleep -Seconds $wait
             $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
