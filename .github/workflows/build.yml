@@ -1756,6 +1756,9 @@ jobs:
             [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
             [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
             [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
           }
@@ -1791,20 +1794,42 @@ jobs:
           # The switch is the last control in the row, at the reading end; the
           # first row sits just under the card title. Rows are walked from there
           # because how many rows fit decides the row height.
-          $sx = [int]($org.X + $cw * 0.918)
+          # The switch is the last control in the row, at the reading end. The
+          # row height follows how many rows fit, so rows are walked from the
+          # first one down rather than assumed.
+          $sx = [int]($cw * 0.914)
+          # A click at a screen position goes to whatever window is on top, and
+          # the runner has browsers and chat windows open. So the window is
+          # raised first, and every row is also clicked by posting the press and
+          # release straight to its handle, which cannot land anywhere else.
+          [void][FLB]::ShowWindow($h, 9)
+          [void][FLB]::SetForegroundWindow($h)
+          Start-Sleep -Milliseconds 400
           $hit = $false
-          for ($k = 0; $k -lt 6 -and -not $hit; $k++) {
-            $sy = [int]($org.Y + $ch * (0.571 + 0.080 * $k))
-            [void][FLB]::SetCursorPos($sx, $sy)
-            Start-Sleep -Milliseconds 350
-            [FLB]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
-            Start-Sleep -Milliseconds 80
-            [FLB]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
-            Start-Sleep -Milliseconds 1500
-            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
-            $names = @($st.blockedNames)
-            Write-Host "TEST block click row=$k at=$sx,$sy blockedApps=$($st.blockedApps) names='$($names -join ',')'"
-            if ($names -contains $name) { $hit = $true }
+          for ($k = 0; $k -lt 7 -and -not $hit; $k++) {
+            $cy = [int]($ch * (0.569 + 0.0715 * $k))
+            $sy = [int]($org.Y + $cy)
+            $lp = [System.IntPtr](($cy -shl 16) -bor ($sx -band 0xFFFF))
+            foreach ($way in @("screen", "post")) {
+              if ($way -eq "screen") {
+                [void][FLB]::SetCursorPos([int]($org.X + $sx), $sy)
+                Start-Sleep -Milliseconds 250
+                [FLB]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+                Start-Sleep -Milliseconds 80
+                [FLB]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+              } else {
+                [void][FLB]::PostMessage($h, 0x0200, [System.IntPtr]::Zero, $lp)
+                Start-Sleep -Milliseconds 120
+                [void][FLB]::PostMessage($h, 0x0201, [System.IntPtr]1, $lp)
+                Start-Sleep -Milliseconds 80
+                [void][FLB]::PostMessage($h, 0x0202, [System.IntPtr]::Zero, $lp)
+              }
+              Start-Sleep -Milliseconds 1200
+              $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+              $names = @($st.blockedNames)
+              Write-Host "TEST block click row=$k via=$way at=$($org.X + $sx),$sy blockedApps=$($st.blockedApps) names='$($names -join ',')'"
+              if ($names -contains $name) { $hit = $true; break }
+            }
           }
           if (-not $hit) { throw "clicking the switch on the rows never blocked $name - the switch is dead or the row was not found" }
 
