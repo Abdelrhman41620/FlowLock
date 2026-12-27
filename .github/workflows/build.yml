@@ -1845,13 +1845,22 @@ jobs:
               Start-Sleep -Milliseconds 1200
               $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
               $names = @($st.blockedNames)
-              Write-Host "TEST block click row=$k via=$way at=$($org.X + $sx),$sy blockedApps=$($st.blockedApps) names='$($names -join ',')'"
+              Write-Host "TEST block click row=$k via=$way at=$($org.X + $sx),$sy blockedApps=$($st.blockedApps) names='$($names -join ',')' interceptOn=$($st.interceptOn) engineOk=$($st.engineOk)"
               if ($names -contains $name) { $hit = $true; break }
             }
           }
           if (-not $hit) { throw "clicking the switch on the rows never blocked $name - the switch is dead or the row was not found" }
 
           # The block has to be real: the download that was running must stop.
+          # The intercept is the thing that enforces it, so its state is logged
+          # with the numbers: a rule that is saved while the intercept is off is
+          # a row that says blocked and traffic that keeps moving.
+          for ($q = 0; $q -lt 6; $q++) {
+            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            Write-Host "TEST block enforce: t+$($q*2)s interceptOn=$($st.interceptOn) engineOk=$($st.engineOk) blockedApps=$($st.blockedApps)"
+            if ($st.interceptOn) { break }
+            Start-Sleep -Seconds 2
+          }
           $s1 = (Get-Item "$env:TEMP\b1.bin" -ErrorAction SilentlyContinue).Length
           Start-Sleep -Seconds 4
           $s2 = (Get-Item "$env:TEMP\b1.bin" -ErrorAction SilentlyContinue).Length
