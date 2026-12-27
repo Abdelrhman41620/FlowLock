@@ -3047,17 +3047,32 @@ void UiRuntime::drawGame() {
   const float gap = 12 * scale_;
   CardBeginAuto("##gmstate", cardW, t, scale_);
   if (gRtl) {
-    // Mirrored: switch at the far end, its state pill beside it, label right.
-    if (Toggle("##gm", &gm, t)) changed = true;
-    ImGui::SameLine(0, 26 * scale_);
+    // Mirrored row, built left to right because SameLine only ever advances to
+    // the right: pill, then the switch, then the words, with the whole cluster
+    // hugging the right edge. Measuring the pieces first is what keeps the
+    // words from landing on top of the pill.
+    const char* st = engaged ? Tr("gm_on", lang)
+                   : !det.empty() ? Tr("detected", lang)
+                                  : Tr("no_game", lang);
+    const float scl = ImGui::GetFontSize() / 13.f;
+    const float pw = ImGui::CalcTextSize(st).x + 30 * scl;
+    const float th = ImGui::GetFrameHeight() * 0.78f, tw = th * 1.85f;
+    const float lw = ImGui::CalcTextSize(Tr("game_toggle", lang)).x;
+    const float total = pw + 26 * scale_ + tw + 16 * scale_ + lw;
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    ImGui::AlignTextToFramePadding();
+    const float startX = maxX - total;
+    if (startX > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(startX);
     if (engaged)
-      Pill(Tr("gm_on", lang), Mix(t.card, t.good, 0.40f), t.text);
+      Pill(st, Mix(t.card, t.good, 0.40f), t.text);
     else if (!det.empty())
-      Pill(Tr("detected", lang), Mix(t.card, t.accent, 0.35f), t.text);
+      Pill(st, Mix(t.card, t.accent, 0.35f), t.text);
     else
-      Pill(Tr("no_game", lang), t.cardHi, t.dim);
+      Pill(st, t.cardHi, t.dim);
+    ImGui::SameLine(0, 26 * scale_);
+    if (Toggle("##gm", &gm, t)) changed = true;
     ImGui::SameLine(0, 16 * scale_);
-    TxtEnd(Tr("game_toggle", lang));
+    ImGui::TextUnformatted(Tr("game_toggle", lang));
   } else {
     ImGui::AlignTextToFramePadding();
     Txt(Tr("game_toggle", lang));
