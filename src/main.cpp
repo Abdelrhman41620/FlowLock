@@ -261,10 +261,7 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
 // the app comes back by itself. It never runs under a game: the swap closes the
 // app, which is the last thing a match needs.
 //
-// There are two downloads now. The small one is the app's own files as a zip, a
-// couple of megabytes; the installer is only fetched when the release has no
-// small update or when putting it in place failed. What will be downloaded is
-// shown in the About tab before the first byte moves.
+// What it downloads is the installer, and only the installer.
 std::mutex g_flowMutex;
 updater::Info g_offer;
 bool g_haveOffer = false;
@@ -338,25 +335,12 @@ void InstallNow() {
     u.got = 0;
     updater::SetUi(u);
   }
-  if (info.PrefersApp()) {
-    const updater::Result appRun = updater::FetchApp(info, &Progress);
-    if (appRun.ok) {
-      std::string err;
-      // Unpack beside the install folder, prove it starts, swap, keep the
-      // previous copy until the new build is up. If the folder is not writable
-      // the same swap goes through an elevated copy of the app.
-      if (appupdate::InstallBest(appRun.path, appupdate::SelfDir(), info.version, LaunchArgs(),
-                                 (unsigned long)GetCurrentProcessId(), err)) {
-        updater::Ui u = updater::GetUi();
-        u.phase = updater::Phase::Installing;
-        updater::SetUi(u);
-        if (g_tray) PostMessageW(g_tray, WM_UPDATE_QUIT, 0, 0);
-        return;
-      }
-      // Nothing was replaced (the swap unwinds itself), so the installer is
-      // still a way out: it does the same job with the driver and the runtime.
-    }
-  }
+  // One download, the installer, the way every Windows updater that people
+  // already trust does it: fetch it, check it, run it silently in place, and
+  // the app comes back as the new version. The install replaces the copy that
+  // is already here, so there is never a second copy of the app on the PC and
+  // nothing to explain if it does not work: a refused or failed install leaves
+  // the app that is here untouched.
   const updater::Result r = updater::Fetch(info);
   if (!r.ok) {
     MarkFailed(r.error, info.version);
