@@ -539,6 +539,11 @@ int Backend::queueTimeMs() const {
   std::lock_guard<std::mutex> lk(mu_);
   return r_.queueTimeMs;
 }
+uint64_t Backend::blockedPackets() {
+  if (eng_) return eng_->blockedPackets();
+  return 0;
+}
+
 int Backend::blockedApps() const {
   if (eng_) return eng_->blockedApps();
   std::lock_guard<std::mutex> lk(mu_);

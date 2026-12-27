@@ -190,6 +190,7 @@ class Engine {
   bool interceptOn() const { return interceptOn_; }
   bool sniffOn() const { return sniffOn_; }
   int blockedApps();
+  uint64_t blockedPackets();
   int throttledApps();
   std::vector<std::string> blockedNames();
 
@@ -217,6 +218,11 @@ class Engine {
     std::atomic<uint64_t> qUp{0}, qDown{0};  // billable bytes only (no LAN, no loopback)
     std::atomic<uint64_t> limUp{0}, limDown{0};  // bytes per second, 0 = unlimited
     std::atomic<bool> blocked{false};
+    // Packets actually thrown away because of that verdict. It is the one
+    // number that tells "the rule is set" apart from "the rule is enforced":
+    // a blocked row with this at zero means the packets never reached the
+    // verdict at all.
+    std::atomic<uint64_t> dropped{0};
     bool throttled = false;
     int saver = 0;  // Save Mode verdict, see ProcRow::saver
     std::atomic<int> choke{0};  // 0 not choking, 1 through, 2 cut off

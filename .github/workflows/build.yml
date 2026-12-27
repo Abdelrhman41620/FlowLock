@@ -1861,10 +1861,12 @@ jobs:
             if ($st.interceptOn) { break }
             Start-Sleep -Seconds 2
           }
+          $d0 = $st.blockedPackets
           $s1 = (Get-Item "$env:TEMP\b1.bin" -ErrorAction SilentlyContinue).Length
           Start-Sleep -Seconds 4
           $s2 = (Get-Item "$env:TEMP\b1.bin" -ErrorAction SilentlyContinue).Length
-          Write-Host "TEST block in-flight bytes $s1 -> $s2 (must stop growing)"
+          $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+          Write-Host "TEST block in-flight bytes $s1 -> $s2 (must stop growing) droppedPackets=$($st.blockedPackets) (0 = the packets never reached the verdict)"
           if ($s2 -gt $s1 + 200000) { throw "the download kept going after the block: $s1 -> $s2 bytes" }
 
           # A fresh download from the same program must fail.

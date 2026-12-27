@@ -191,6 +191,7 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   j["blockedApps"] = eng.blockedApps();
   j["throttledApps"] = eng.throttledApps();
   j["blockedNames"] = eng.blockedNames();
+  j["blockedPackets"] = eng.blockedPackets();
   j["pingMs"] = eng.pingMs();
   j["pingNormalMs"] = eng.pingBaseline();
   j["pingLossPct"] = eng.pingLossPct();
