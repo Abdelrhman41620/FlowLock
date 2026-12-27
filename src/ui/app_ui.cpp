@@ -449,6 +449,23 @@ bool ButtonStart(const char* label) {
   return ImGui::Button(label);
 }
 
+// The one action a page is for, drawn as a filled button you cannot miss. A
+// page's primary action used to look like every other control on it, which is
+// what he meant by a button that is buried in a list.
+bool PrimaryButton(const char* label, const Theme& t, float w, float scale) {
+  ImGui::PushStyleColor(ImGuiCol_Button, t.accent);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Mix(t.accent, ImVec4(1, 1, 1, 1), 0.12f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, Mix(t.accent, ImVec4(0, 0, 0, 1), 0.10f));
+  ImGui::PushStyleColor(ImGuiCol_Text, IsLight(t) ? ImVec4(0.07f, 0.09f, 0.10f, 1.0f)
+                                                  : ImVec4(0.05f, 0.07f, 0.07f, 1.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 9 * scale);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(18 * scale, 10 * scale));
+  bool hit = ImGui::Button(label, ImVec2(w, 0));
+  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor(4);
+  return hit;
+}
+
 // A setting row reads as one control: the label at the reading edge and its
 // switch immediately beside it. Drawn as a pair, not as a switch at one edge
 // and a label pushed to the other, which left a card-wide gap between them.
@@ -3572,7 +3589,7 @@ void UiRuntime::drawSettings() {
   // The page is taller than the window, so it scrolls; what it must not do is
   // cut a card in half at the edge. A card whose whole height will not fit
   // starts below the fold instead, and the scroll brings it in whole.
-  static float cardH[4] = {0, 0, 0, 0};
+  static float cardH[5] = {0, 0, 0, 0, 0};
   auto cardFits = [&](int i) {
     if (cardH[i] <= 0.f) return true;
     const float top = ImGui::GetCursorScreenPos().y;
@@ -3583,6 +3600,57 @@ void UiRuntime::drawSettings() {
   // The page has more to say than the window has height, so the vertical
   // rhythm is tighter here: the type is bigger, the air between lines is not.
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 5 * scale_));
+  // ---- the one action this page is for -----------------------------------
+  // He asked for the most important button to sit in Settings the way POOF
+  // does it: one card, one button, no hunting. Game mode is the only action
+  // here that changes the network now rather than storing a preference, so it
+  // gets the card, and it drives the same engine call the Game Mode page does.
+  {
+    const bool mainShown = cardFits(cardIndex);
+    const float mainTop = ImGui::GetCursorPosY();
+    if (!mainShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
+    CardBeginAuto("##setmain", placeCard(360), t, scale_);
+    CardTitle(Tr("set_main_t", lang), nullptr, t, scale_);
+    TxtWrap(Tr("set_main_d", lang));
+    const bool engaged = st_->eng->engaged();
+    const std::string det = st_->eng->detectedGame();
+    ImGui::Dummy(ImVec2(0, 6 * scale_));
+    if (engaged) {
+      Pill(Tr("gm_on", lang), Mix(t.card, t.good, 0.40f), t.text);
+    } else if (!det.empty()) {
+      Pill(Tr("detected", lang), Mix(t.card, t.accent, 0.35f), t.text);
+    } else {
+      Pill(Tr("no_game", lang), t.cardHi, t.dim);
+    }
+    // The game name gets its own line and is cut to the card, never run beside
+    // the pill: a long executable name beside a pill pushed past the card edge
+    // in Arabic, where the name sits to the left of it.
+    if (!det.empty()) {
+      const float room4 = ImGui::GetContentRegionAvail().x - 2 * scale_;
+      std::string shown = RtlText(det);
+      while (!shown.empty() && ImGui::CalcTextSize((shown + "...").c_str()).x > room4) PopUtf8(shown);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      if (gRtl) ItemRight(ImGui::CalcTextSize(shown.c_str()).x);
+      Txt(shown.c_str());
+      ImGui::PopStyleColor();
+    }
+    ImGui::Dummy(ImVec2(0, 8 * scale_));
+    const bool canPress = engaged || !det.empty();
+    if (!canPress) ImGui::BeginDisabled();
+    const char* btn = engaged ? "set_main_off" : "set_main_on";
+    const float bw = ImGui::CalcTextSize(Tr(btn, lang)).x + 40 * scale_;
+    const float bx = gRtl ? ImGui::GetWindowContentRegionMax().x - bw : ImGui::GetCursorPosX();
+    if (gRtl) ImGui::SetCursorPosX(bx);
+    if (PrimaryButton(Lbl(btn, lang, "setmaingo").c_str(), t, bw, scale_)) {
+      if (engaged) st_->eng->disengage();
+      else st_->eng->engage(det);
+    }
+    if (!canPress) ImGui::EndDisabled();
+    CardEnd();
+    cardH[cardIndex] = ImGui::GetCursorPosY() - mainTop;
+    if (!mainShown) ImGui::PopClipRect();
+    cardIndex++;
+  }
   const float lookW = placeCard(360);
   const bool lookShown = cardFits(cardIndex);
   const float lookTop = ImGui::GetCursorPosY();
