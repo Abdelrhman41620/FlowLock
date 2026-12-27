@@ -911,7 +911,7 @@ void CardEnd() {
 // The segmented choice, defined further down with the other controls: the
 // Game screen uses it before its definition.
 bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const* labels, int n,
-            bool quiet = false);
+            bool quiet = false, bool selfPlace = true);
 
 // The mono face the mock sets every number in. The free helpers below cannot
 // reach the class member, so the handle is mirrored at file scope when the
@@ -3606,8 +3606,16 @@ std::string LowerName(std::string s) {
   for (char& c : s) c = (char)std::tolower((unsigned char)c);
   return s;
 }
+// How wide the cluster with this id actually came out on the last frame, so a
+// row can reserve the room before it places anything beside it. Zero until the
+// first draw.
+std::unordered_map<std::string, float> gSegW;
+float SegWidth(const char* id) {
+  auto it = gSegW.find(id);
+  return it == gSegW.end() ? 0.f : it->second;
+}
 bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const* labels, int n,
-          bool quiet) {
+          bool quiet, bool selfPlace) {
   bool changed = false;
   ImGui::PushID(id);
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4 * scale, 4 * scale));
@@ -3621,10 +3629,9 @@ bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const
   // measured from what was actually drawn on the previous frame rather than
   // guessed from the font, because a guessed width left a gap that grew with
   // the label.
-  static std::unordered_map<std::string, float> segW;
-  if (gRtl) {
-    auto it = segW.find(id);
-    if (it != segW.end()) {
+  if (gRtl && selfPlace) {
+    auto it = gSegW.find(id);
+    if (it != gSegW.end()) {
       const float maxX = ImGui::GetWindowContentRegionMax().x;
       if (maxX - it->second > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(maxX - it->second);
     }
@@ -3649,15 +3656,15 @@ bool SegN(const char* id, int* v, const Theme& t, float scale, const char* const
     }
     ImGui::PopStyleColor(quiet ? 5 : 4);
   }
-  if (gRtl) segW[id] = ImGui::GetItemRectMax().x - segStartX;
+  if (gRtl) gSegW[id] = ImGui::GetItemRectMax().x - segStartX;
   if (quiet) ImGui::PopStyleVar();
   ImGui::PopStyleVar();
   ImGui::PopID();
   return changed;
 }
 bool Seg4(const char* id, int* v, const Theme& t, float scale, const char* const labels[4],
-          bool quiet = false) {
-  return SegN(id, v, t, scale, labels, 4, quiet);
+          bool quiet = false, bool selfPlace = true) {
+  return SegN(id, v, t, scale, labels, 4, quiet, selfPlace);
 }
 void QuotaBar(double used, double limit, const Theme& t, float w, float h) {
   ImVec2 p = ImGui::GetCursorScreenPos();
@@ -3774,7 +3781,10 @@ void UiRuntime::drawLimits() {
       // this is a dash, not the last rate it managed to send.
       const std::string rateTxt =
           (eng->remote() && !eng->connected()) ? std::string("-") : Rate(r.downBps + r.upBps);
-      const float cw = 4 * 74 * scale_ + 12 * scale_;
+      // The room the four pills need is what they actually measured last frame,
+      // not a guess at 74px a pill. The guess was short in Arabic, and the
+      // cluster was laid over the name and its rate.
+      const float need = SegWidth("lv") > 0 ? SegWidth("lv") : 4 * 74 * scale_ + 12 * scale_;
       const float maxX = ImGui::GetWindowContentRegionMax().x;
       const float minX = ImGui::GetWindowContentRegionMin().x;
       // The four level pills sit at the reading end of the row, which is the
@@ -3782,10 +3792,19 @@ void UiRuntime::drawLimits() {
       const std::string prioName = RtlText(r.name);
       const float pairLeft =
           TxtPairCol(prioName.c_str(), t.text, rateTxt.c_str(), t.dim, 10 * scale_, 12.f / 15.f);
-      const bool room = gRtl ? (minX + cw + 8 * scale_ <= pairLeft)
-                             : (maxX - cw > ImGui::GetCursorPosX() + 8);
-      if (room) ImGui::SameLine(gRtl ? minX : maxX - cw);
-      if (Seg4("lv", &lvl, t, scale_, labels, true)) {
+      const bool room = gRtl ? (minX + need + 8 * scale_ <= pairLeft)
+                             : (maxX - need > ImGui::GetCursorPosX() + 8);
+      if (room) {
+        ImGui::SameLine(gRtl ? minX : maxX - need);
+      } else {
+        // No room beside the name: the pills take their own line at the reading
+        // edge rather than being drawn over it.
+        ImGui::NewLine();
+        ImGui::SetCursorPosX(minX);
+      }
+      // This row has placed the cluster, so the cluster must not place itself
+      // again at the right edge, which is where the name is.
+      if (Seg4("lv", &lvl, t, scale_, labels, true, false)) {
         std::lock_guard<std::mutex> lk(cfg.m);
         cfg.prioOn = true;
         if (lvl == 2) cfg.prio.erase(r.name);
@@ -4243,7 +4262,7 @@ void UiRuntime::drawSaveMode() {
     // under it is written in that mode's own colour. A person must never have
     // to wonder which of the two he is looking at.
     const char* modeLabels[2] = {Tr("saver_soft", lang), Tr("saver_choke", lang)};
-    if (SegN("##savermode", &mode, t, scale_, modeLabels, 2)) changed = true;
+    if (SegN("##savermode", &mode, t, scale_, modeLabels, 2, false, true)) changed = true;
     const bool choke = mode == 1;
     if (choke) Pill(Tr("saver_choke_band", lang), Mix(t.card, t.danger, 0.55f), t.text);
     ImGui::PushStyleColor(ImGuiCol_Text, choke ? t.danger : t.text);
@@ -4380,7 +4399,7 @@ void UiRuntime::drawSaveMode() {
     std::snprintf(lv2, sizeof lv2, "%s · %s", Tr("saver_lv_medium", lang),
                   Rate((double)saver::LevelBytes(2, lineB, slowB)).c_str());
     const char* lvLabels[3] = {lv0, lv1, lv2};
-    if (SegN("##saverlv", &level, t, scale_, lvLabels, 3)) changed = true;
+    if (SegN("##saverlv", &level, t, scale_, lvLabels, 3, false, true)) changed = true;
 
     RowSep(scale_);
     // What it is holding back right now, from the engine's own verdict per
