@@ -426,7 +426,7 @@ void RunUpdate(bool manual) {
   ready.phase = updater::Phase::Ready;
   ready.version = info.version;
   ready.size = info.DownloadSize();
-  ready.appOnly = info.PrefersApp();
+  ready.appOnly = false;  // one download now: the installer, whatever the feed carries
   ready.current = FLOWLOCK_VERSION;
   ready.notes = info.notes;
   updater::SetUi(ready);  // the size is on screen before anything is downloaded

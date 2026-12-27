@@ -19,7 +19,7 @@ OutputBaseFilename=FlowLock-Setup
 SetupIconFile=..\assets\flowlock.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName} {#AppVersion}
-Compression=lzma2/max
+Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 ; The user asked for the classic wizard shape: Welcome first, then the license.
