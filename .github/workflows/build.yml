@@ -1844,9 +1844,19 @@ jobs:
           [void][FLB]::ShowWindow($h, 9)
           [void][FLB]::SetForegroundWindow($h)
           Start-Sleep -Milliseconds 400
+          # The list keeps the rows where they were and appends a new program at
+          # the bottom, so the download this test started is the LAST row, not
+          # the first. Scroll the list to its end and walk the rows upward from
+          # the bottom of the list area.
+          for ($w = 0; $w -lt 12; $w++) {
+            $wl = [System.IntPtr](($ch * 0.75 -shl 16) -bor ($cw * 0.6 -band 0xFFFF))
+            [void][FLB]::PostMessage($h, 0x020A, [System.IntPtr](0xFF88 -shl 16), $wl)
+            Start-Sleep -Milliseconds 120
+          }
+          Start-Sleep -Milliseconds 600
           $hit = $false
-          for ($k = 0; $k -lt 7 -and -not $hit; $k++) {
-            $cy = [int]($ch * (0.569 + 0.0715 * $k))
+          for ($k = 0; $k -lt 9 -and -not $hit; $k++) {
+            $cy = [int]($ch * (0.905 - 0.045 * $k))
             $sy = [int]($org.Y + $cy)
             $lp = [System.IntPtr](($cy -shl 16) -bor ($sx -band 0xFFFF))
             foreach ($way in @("screen", "post")) {
