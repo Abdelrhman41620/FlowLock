@@ -192,6 +192,24 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   j["throttledApps"] = eng.throttledApps();
   j["blockedNames"] = eng.blockedNames();
   j["blockedPackets"] = eng.blockedPackets();
+  // The busiest rows, so a test outside the app can read one program's bytes
+  // instead of the machine total. That is what proves a per-app control changed
+  // that app's traffic and not something else's.
+  {
+    std::vector<ProcRow> rows = eng.snapshot();
+    std::sort(rows.begin(), rows.end(), [](const ProcRow& a, const ProcRow& b) {
+      return (a.downBps + a.upBps) > (b.downBps + b.upBps);
+    });
+    nlohmann::json arr = nlohmann::json::array();
+    for (size_t i = 0; i < rows.size() && i < 10; i++) {
+      arr.push_back({{"name", rows[i].name},
+                     {"downBps", rows[i].downBps},
+                     {"upBps", rows[i].upBps},
+                     {"blocked", rows[i].blocked},
+                     {"choke", rows[i].choke}});
+    }
+    j["apps"] = arr;
+  }
   j["pingMs"] = eng.pingMs();
   j["pingNormalMs"] = eng.pingBaseline();
   j["pingLossPct"] = eng.pingLossPct();
