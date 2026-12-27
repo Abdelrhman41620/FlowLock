@@ -5629,6 +5629,16 @@ void UiRuntime::drawVpn() {
 
   const float boxW = 260 * scale_;
   const float boxH = 34 * scale_;
+  // In Arabic the words that name this field hold the reading edge and the box
+  // sits beside them. Drawn from the plain cursor the box landed at the card's
+  // far left with its label alone at the right, which read as two unrelated
+  // things on one line.
+  if (gRtl) {
+    const float lw = ImGui::CalcTextSize(Tr("vpn_location", lang)).x;
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    const float bx = maxX - lw - 14 * scale_ - boxW;
+    if (bx > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(bx);
+  }
   const ImVec2 boxPos = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton("##vpnlocbox", ImVec2(boxW, boxH));
   const bool boxHover = ImGui::IsItemHovered();
