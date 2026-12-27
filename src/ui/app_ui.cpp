@@ -4661,29 +4661,121 @@ void UiRuntime::drawSpeedTest() {
   CardBeginAuto("##line", cardW, t, scale_);
   CardTitle(Tr("speedtest", lang), nullptr, t, scale_);
 
-  // Which measurement runs. Two, as he asked: the official service, and the
-  // router's own test.
+  // Three ways to get a number, and each one says where the number came from:
+  // the official test on their own page, a measurement FlowLock runs here, and
+  // the router's own test.
   {
-    static const char* const kModes[2] = {"st_mode_service", "st_mode_router"};
-    const char* labels[2] = {Tr(kModes[0], lang), Tr(kModes[1], lang)};
+    static const char* const kModes[3] = {"st_mode_official", "st_mode_here", "st_mode_router"};
+    const char* labels[3] = {Tr(kModes[0], lang), Tr(kModes[1], lang), Tr(kModes[2], lang)};
     int sel = mode;
-    const float pw = ImGui::CalcTextSize(labels[0]).x + 28 * scale_;
-    const float pw2 = ImGui::CalcTextSize(labels[1]).x + 28 * scale_;
-    const float total = pw + pw2 + 8 * scale_;
-    const float maxX = ImGui::GetWindowContentRegionMax().x;
-    const float startX = rtl ? maxX - total : ImGui::GetCursorPosX();
-    if (SegN("##stmode", &sel, t, scale_, labels, 2, false)) {
+    if (SegN("##stmode", &sel, t, scale_, labels, 3, false)) {
       std::lock_guard<std::mutex> lk(cfg.m);
       cfg.lineTestMode = sel;
       cfg.dirty = true;
+      mode = sel;
     }
-    (void)startX;
   }
   ImGui::Dummy(ImVec2(0, 6 * scale_));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr(mode == 1 ? "st_note_router" : "st_note_service", lang));
+  TxtWrap(Tr(mode == 2 ? "st_note_router" : (mode == 0 ? "st_note_official" : "st_note_here"), lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 12 * scale_));
+
+  // ---- the official page, and the result he read off it -------------------
+  // Ookla's own test needs their page, their servers and their licence to be
+  // called theirs, so FlowLock opens their page in the browser he already has
+  // instead of pretending to be it. The number he gets there is his to record,
+  // and the card keeps it labelled as the official test.
+  if (mode == 0) {
+    float offDown = 0.f, offUp = 0.f;
+    long long offAt = 0;
+    {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      offDown = cfg.stOffDownMbps;
+      offUp = cfg.stOffUpMbps;
+      offAt = cfg.stOffAt;
+    }
+    static char bufDown[32] = "";
+    static char bufUp[32] = "";
+    static bool filled = false;
+    if (!filled) {
+      std::snprintf(bufDown, sizeof bufDown, offDown > 0.f ? "%.1f" : "", (double)offDown);
+      std::snprintf(bufUp, sizeof bufUp, offUp > 0.f ? "%.1f" : "", (double)offUp);
+      filled = true;
+    }
+    if (gRtl) ItemRight(ImGui::CalcTextSize(Tr("st_open_official", lang)).x + ImGui::GetStyle().FramePadding.x * 2);
+    if (ImGui::Button(Tr("st_open_official", lang)))
+      ShellExecuteW(hwnd_, L"open", L"https://www.speedtest.net/", nullptr, nullptr, SW_SHOWNORMAL);
+    if (offDown > 0.f) {
+      char big[64];
+      std::snprintf(big, sizeof big, "%.1f / %.1f", (double)offDown, (double)offUp);
+      ImGui::Dummy(ImVec2(0, 10 * scale_));
+      SetSize(1.85f);
+      if (gRtl) ItemRight(ImGui::CalcTextSize(big).x);
+      Txt(big);
+      SetSize(1.0f);
+      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+      char when[64] = "";
+      if (offAt > 0) {
+        const std::time_t tt = (std::time_t)offAt;
+        std::tm tmv{};
+#if defined(_WIN32)
+        localtime_s(&tmv, &tt);
+#else
+        localtime_r(&tt, &tmv);
+#endif
+        std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tmv);
+      }
+      char sub[160];
+      std::snprintf(sub, sizeof sub, "%s  ·  %s", Tr("st_official_src", lang), when);
+      if (gRtl) ItemRight(ImGui::CalcTextSize(sub).x);
+      Txt(sub);
+      ImGui::PopStyleColor();
+    }
+    ImGui::Dummy(ImVec2(0, 12 * scale_));
+    RowSep(scale_);
+    // Two fields, because the page reports two numbers and he is the one who
+    // read them. Nothing here guesses a value he did not type.
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("st_record", lang));
+    ImGui::PopStyleColor();
+    const float fw = 120 * scale_;
+    // The row is laid out from the reading edge, and its width is measured from
+    // the pieces it actually draws: two fields, two labels, the Save button and
+    // the gaps between them. An estimate here pushed Save past the card edge in
+    // Arabic.
+    const float saveW = ImGui::CalcTextSize(Tr("st_save_result", lang)).x + ImGui::GetStyle().FramePadding.x * 2;
+    const float rowW = fw * 2 + ImGui::CalcTextSize(Tr("st_down_short", lang)).x +
+                       ImGui::CalcTextSize(Tr("st_up_short", lang)).x + saveW + 36 * scale_;
+    if (gRtl) ItemRight(rowW);
+    ImGui::SetNextItemWidth(fw);
+    ImGui::InputText("##offdown", bufDown, sizeof bufDown, ImGuiInputTextFlags_CharsDecimal);
+    ImGui::SameLine(0, 6 * scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("st_down_short", lang));
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 12 * scale_);
+    ImGui::SetNextItemWidth(fw);
+    ImGui::InputText("##offup", bufUp, sizeof bufUp, ImGuiInputTextFlags_CharsDecimal);
+    ImGui::SameLine(0, 6 * scale_);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("st_up_short", lang));
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0, 12 * scale_);
+    if (ImGui::Button(Tr("st_save_result", lang))) {
+      const float d = (float)std::atof(bufDown);
+      const float u = (float)std::atof(bufUp);
+      if (d > 0.f || u > 0.f) {
+        std::lock_guard<std::mutex> lk(cfg.m);
+        cfg.stOffDownMbps = d;
+        cfg.stOffUpMbps = u;
+        cfg.stOffAt = (long long)std::time(nullptr);
+        cfg.dirty = true;
+      }
+    }
+    CardEnd();
+    return;
+  }
 
   // ---- the gauge ---------------------------------------------------------
   const bool haveValue = lt.phase == 3 && (lt.downBps > 0 || lt.upBps > 0);
@@ -4829,9 +4921,9 @@ void UiRuntime::drawSpeedTest() {
   }
 
   RowSep(scale_);
-  // The endpoint is a setting for the service mode only: the router mode reads
-  // the router, and an address here would mean nothing to it.
-  if (mode == 0) {
+  // The endpoint is a setting for the measurement FlowLock runs itself: the
+  // router mode reads the router, and an address here would mean nothing to it.
+  if (mode == 1) {
     char host[128] = "";
     {
       std::lock_guard<std::mutex> lk(cfg.m);

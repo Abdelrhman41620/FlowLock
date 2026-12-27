@@ -74,6 +74,12 @@ struct Config {
   // Which measurement the Speed Test page runs: 0 = the official Speedtest
   // service, 1 = the router's own test. Persisted, and it must round-trip.
   int lineTestMode = 0;
+  // The result he read off the official test page and put in by hand. Kept
+  // apart from the measurement FlowLock runs itself, so the page can say which
+  // number came from where.
+  float stOffDownMbps = 0.f;
+  float stOffUpMbps = 0.f;
+  long long stOffAt = 0;
   int pingThreshold = 15;                  // ms above baseline
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting
   // Save Mode: everything that can be limited is held to one low rate, except

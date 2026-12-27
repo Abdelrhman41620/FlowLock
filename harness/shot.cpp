@@ -63,6 +63,7 @@ int main(int argc, char** argv) {
   // which. Prints the rules afterwards so the answer is in the output.
   float clickX = -1.f, clickY = -1.f;
   int speedDemo = 0;
+  int stMode = 0;
   int tab = 0, theme = 0, lang = 1, frames = 90, w = 1040, h = 680;
   float scale = 2.0f;
   const char* out = "/tmp/shot.png";
@@ -96,6 +97,7 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--iconpx")) g_appIconPx = std::atoi(val());
     else if (!std::strcmp(argv[i], "--click")) std::sscanf(val(), "%f,%f", &clickX, &clickY);
     else if (!std::strcmp(argv[i], "--speed-demo")) speedDemo = std::atoi(val());
+    else if (!std::strcmp(argv[i], "--st-mode")) stMode = std::atoi(val());
   }
 
   Config cfg;
@@ -123,6 +125,7 @@ int main(int argc, char** argv) {
   cfg.rules["chrome.exe"] = Rule{512, 128, false};
   cfg.rules["steam.exe"] = Rule{2048, 0, false};
   cfg.rules["epicgameslauncher.exe"] = Rule{0, 0, true};
+  cfg.lineTestMode = stMode;
 
   // A non-null pointer makes the backend report itself local rather than a
   // service client, which is what the drawing code branches on.
