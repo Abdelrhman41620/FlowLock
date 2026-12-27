@@ -2347,6 +2347,12 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
     ImGui::PushID(r.name.c_str());
     const ImVec2 rp = ImGui::GetCursorScreenPos();
     const float rowW = ImGui::GetContentRegionAvail().x;
+    // This button covers the whole row and exists to catch the hover wash, but
+    // the limits and the block switch are submitted after it and sit inside it.
+    // Without AllowOverlap the row button holds HoveredId and ActiveId, and
+    // ImGui refuses hover to every later item that overlaps an active one, so
+    // the switch was dead to the mouse: the click never reached it.
+    ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##row", ImVec2(rowW, rowH2));
     const bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -2582,13 +2588,10 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
       if (changed) {
         rule.downKB = std::clamp(rule.downKB, 0, 10000000);
         rule.upKB = std::clamp(rule.upKB, 0, 10000000);
-        // Below 200 KB/s the shaping layer does not hold the number (measured:
-        // 50 KB/s ran at full line speed while 200 and 1024 held within five
-        // percent), and a limit the app cannot enforce is worse than a higher
-        // one it can: the row would read as protected and not be. 0 still means
-        // no limit.
-        if (rule.downKB > 0 && rule.downKB < 200) rule.downKB = 200;
-        if (rule.upKB > 0 && rule.upKB < 200) rule.upKB = 200;
+        // The 200 KB/s floor is applied where the value is enforced, not here:
+        // flipping the block switch on a row that carries an older number must
+        // not quietly rewrite his rate. The fields clamp when he finishes
+        // editing them, which is the only moment he is asking for a number.
         std::lock_guard<std::mutex> lk(cfg.m);
         cfg.rules[r.name] = rule;
         cfg.dirty = true;

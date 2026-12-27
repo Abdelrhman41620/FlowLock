@@ -58,6 +58,10 @@ ImFont* AddFace(const char* latin, const char* arabic, float px, bool mergeArabi
 }  // namespace
 
 int main(int argc, char** argv) {
+  // Optional synthetic click, in the pixels of the finished image: a control
+  // that draws correctly can still be dead to the mouse, and only a click says
+  // which. Prints the rules afterwards so the answer is in the output.
+  float clickX = -1.f, clickY = -1.f;
   int tab = 0, theme = 0, lang = 1, frames = 90, w = 1040, h = 680;
   float scale = 2.0f;
   const char* out = "/tmp/shot.png";
@@ -89,6 +93,7 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--sheet")) sheet = std::atoi(val());
     else if (!std::strcmp(argv[i], "--caption")) caption = val();
     else if (!std::strcmp(argv[i], "--iconpx")) g_appIconPx = std::atoi(val());
+    else if (!std::strcmp(argv[i], "--click")) std::sscanf(val(), "%f,%f", &clickX, &clickY);
   }
 
   Config cfg;
@@ -182,6 +187,11 @@ int main(int argc, char** argv) {
 
   for (int f = 0; f < frames; f++) {
     g_harnessTime = 30.0 + (double)f / 60.0;
+    if (clickX >= 0) {
+      io.AddMousePosEvent(clickX, clickY);
+      if (f == frames / 2) io.AddMouseButtonEvent(0, true);
+      if (f == frames / 2 + 1) io.AddMouseButtonEvent(0, false);
+    }
     ImGui::NewFrame();
     if (caption) {
       // A caption strip for the review set: the same shaped Arabic and the same
@@ -199,6 +209,13 @@ int main(int argc, char** argv) {
     }
     ImGui::Render();
     if (f == frames - 1) RasterizeDrawData(ImGui::GetDrawData(), rt, pixels, aw, ah);
+  }
+  if (clickX >= 0) {
+    // What the click actually did, in the config the interface writes to.
+    std::printf("HARNESS gameMode=%d showAll=%d\n", (int)cfg.gameMode, (int)cfg.showAll);
+    for (const auto& kv : cfg.rules)
+      std::printf("HARNESS rule %s down=%d up=%d block=%d\n", kv.first.c_str(), kv.second.downKB,
+                  kv.second.upKB, (int)kv.second.block);
   }
   bool ok = WritePng(out, rt);
   ImGui::DestroyContext();
