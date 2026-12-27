@@ -280,7 +280,9 @@ DoctorSnapshot Doctor::snapshot() {
   s.in.wifi = false;
   s.in.gw.sent = 45; s.in.gw.lost = 0; s.in.gw.avg = 1.2; s.in.gw.jitter = 0.4; s.in.gw.maxMs = 3;
   s.in.net[0].sent = 45; s.in.net[0].lost = 0; s.in.net[0].avg = 24.6; s.in.net[0].jitter = 2.1; s.in.net[0].maxMs = 41;
-  s.in.net[1].sent = 45; s.in.net[1].lost = 1; s.in.net[1].avg = 27.3; s.in.net[1].jitter = 3.4; s.in.net[1].maxMs = 55;
+  // A healthy verdict with a lost probe in the table was the harness telling two
+  // stories at once: the real Judge() calls any loss at or above 1.5% a problem.
+  s.in.net[1].sent = 45; s.in.net[1].lost = 0; s.in.net[1].avg = 27.3; s.in.net[1].jitter = 3.4; s.in.net[1].maxMs = 55;
   return s;
 }
 void Doctor::demo(int) {}

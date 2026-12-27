@@ -1877,7 +1877,12 @@ void UiRuntime::drawPingChart(const Theme& t, float w, float h, float threshold)
       if (over && !inRun) { inRun = true; runStart = i; }
       if (inRun && (!over || i + 1 == hist.size())) {
         size_t end = over ? i : (i ? i - 1 : 0);
-        dl->AddRectFilled(ImVec2(xOf(runStart), p.y), ImVec2(xOf(end), p.y + h), band);
+        // From the trigger line up, not the full height of the plot: a
+        // full-height block read as a stray rectangle dropped behind the line,
+        // and several of them read as a broken chart. This shades the zone the
+        // reading was above, which is what the band was always meant to say.
+        const float yTrig = yOf(trigger);
+        dl->AddRectFilled(ImVec2(xOf(runStart), p.y), ImVec2(xOf(end), yTrig), band);
         inRun = false;
       }
     }
