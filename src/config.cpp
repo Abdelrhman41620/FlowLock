@@ -129,6 +129,7 @@ bool Config::loadText(const std::string& text) {
     }
     pingTarget = j.value("pingTarget", pingTarget);
     lineTestHost = j.value("lineTestHost", lineTestHost);
+    lineTestMode = j.value("lineTestMode", lineTestMode);
     pingThreshold = j.value("pingThreshold", pingThreshold);
     bgLimitKB = j.value("bgLimitKB", bgLimitKB);
     saverSlowKB = j.value("saverSlowKB", saverSlowKB);
@@ -224,6 +225,7 @@ std::string Config::saveText() {
     }
     j["pingTarget"] = pingTarget;
     j["lineTestHost"] = lineTestHost;
+    j["lineTestMode"] = lineTestMode;
     j["pingThreshold"] = pingThreshold;
     j["bgLimitKB"] = bgLimitKB;
     j["saverOn"] = saverOn;

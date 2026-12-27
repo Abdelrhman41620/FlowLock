@@ -444,6 +444,7 @@ void RunUpdate(bool manual) {
   ready.size = info.DownloadSize();
   ready.appOnly = info.PrefersApp();
   ready.current = FLOWLOCK_VERSION;
+  ready.notes = info.notes;
   updater::SetUi(ready);  // the size is on screen before anything is downloaded
   if (!manual) InstallNow();
 }

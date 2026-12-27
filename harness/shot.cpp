@@ -62,6 +62,7 @@ int main(int argc, char** argv) {
   // that draws correctly can still be dead to the mouse, and only a click says
   // which. Prints the rules afterwards so the answer is in the output.
   float clickX = -1.f, clickY = -1.f;
+  int speedDemo = 0;
   int tab = 0, theme = 0, lang = 1, frames = 90, w = 1040, h = 680;
   float scale = 2.0f;
   const char* out = "/tmp/shot.png";
@@ -94,6 +95,7 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--caption")) caption = val();
     else if (!std::strcmp(argv[i], "--iconpx")) g_appIconPx = std::atoi(val());
     else if (!std::strcmp(argv[i], "--click")) std::sscanf(val(), "%f,%f", &clickX, &clickY);
+    else if (!std::strcmp(argv[i], "--speed-demo")) speedDemo = std::atoi(val());
   }
 
   Config cfg;
@@ -131,6 +133,7 @@ int main(int argc, char** argv) {
   st.engineOk = true;
   st.startTab = tab;
   st.limitsDemo = limitsPill;
+  st.speedDemo = speedDemo;
   st.vpnDemo = vpnDemo;
   st.bannerDemo = bannerDemo;
   st.demoDoctor = doctorDemo;

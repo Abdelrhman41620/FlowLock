@@ -390,6 +390,22 @@ Info Check(const std::string& currentVersion) {
   info.sha256 = Lower(j.value("sha256", std::string()));
   info.sig = Lower(j.value("sig", std::string()));
   info.size = j.value("size", (long long)0);
+  // Release notes: a string with newlines, or an array of lines. Display only,
+  // so it is kept as text and never interpreted.
+  if (j.contains("notes")) {
+    const json& n = j["notes"];
+    if (n.is_string()) {
+      info.notes = n.get<std::string>();
+    } else if (n.is_array()) {
+      for (const json& line : n) {
+        if (!line.is_string()) continue;
+        if (!info.notes.empty()) info.notes += "\n";
+        info.notes += line.get<std::string>();
+      }
+    }
+    while (!info.notes.empty() && (info.notes.back() == '\n' || info.notes.back() == '\r'))
+      info.notes.pop_back();
+  }
   std::string file = j.value("file", std::string());
   if (info.version.empty() || info.sha256.empty() || file.empty()) {
     info.error = "feed is missing version, sha256 or file";

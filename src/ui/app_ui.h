@@ -22,6 +22,7 @@ struct AppState {
   int vpnList = 0;            // CI only: open the VPN country list on the first frame
   int autoDoctor = 0;       // seconds; >0 starts a test at launch (CI screenshots)
   int limitsDemo = 0;       // CI only: which Limits pill to open (0 priorities, 1 quotas, 2 filters)
+  int speedDemo = 0;        // CI only: preset Speed Test state (1 finished, 2 running, 3 failed, 4 never)
   bool firstRun = false;    // no config file existed at launch: show the setup card
   int bannerDemo = 0;       // CI only: force one state banner (1 engine/UAC, 2 light, 3 vpn, 4 panic, 5 first run)
 };
@@ -63,6 +64,7 @@ class UiRuntime {
   void drawHistory();
   void drawSettings();
   void drawAbout();
+  void drawUpdateCard(float w, const Theme& t, int lang);
   void drawVoiceFix();
   void drawVpn();
   bool createDevice();

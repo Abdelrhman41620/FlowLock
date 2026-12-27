@@ -9,7 +9,7 @@
 #include "core/quota.h"
 #include "core/connlimit.h"
 
-#define FLOWLOCK_VERSION "2.0.1"
+#define FLOWLOCK_VERSION "2.0.2"
 #if __has_include("flowlock_build.h")
 #include "flowlock_build.h"
 #endif
@@ -71,6 +71,9 @@ struct Config {
   // an address that is blocked or filtered here would leave the test unable to
   // run at all.
   std::string lineTestHost = "speed.cloudflare.com";
+  // Which measurement the Speed Test page runs: 0 = the official Speedtest
+  // service, 1 = the router's own test. Persisted, and it must round-trip.
+  int lineTestMode = 0;
   int pingThreshold = 15;                  // ms above baseline
   int bgLimitKB = 64;                      // limit for background apps when game mode slows instead of cutting
   // Save Mode: everything that can be limited is held to one low rate, except

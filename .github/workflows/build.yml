@@ -2280,6 +2280,20 @@ jobs:
           $feed = @{ version = $version; file = "/downloads/$bin"; exe_name = $exeName;
                      size = $bytes; size_text = $size; sha256 = $sha; published = $false }
           if ($app) { $feed["app"] = $app }
+          # What changed, straight from docs/RELEASE-NOTES.md, so the update card
+          # can say what is new before anything is downloaded. Only the section
+          # for this version is taken; a version with no section carries none,
+          # and the card then shows the version and its size alone.
+          $notes = @()
+          if (Test-Path docs/RELEASE-NOTES.md) {
+            $inSection = $false
+            foreach ($ln in (Get-Content docs/RELEASE-NOTES.md)) {
+              if ($ln -match '^##\s+(\S+)') { $inSection = ($Matches[1] -eq $version); continue }
+              if ($inSection -and $ln.Trim()) { $notes += $ln.Trim() }
+            }
+          }
+          if ($notes.Count -gt 0) { $feed["notes"] = $notes; Write-Host "RELEASE notes: $($notes.Count) lines for $version" }
+          else { Write-Host "RELEASE no notes for $version" }
           $feed | ConvertTo-Json -Depth 4 | Set-Content -Path "dist/release/flowlock/version.json" -Encoding utf8
           $sums = @("$sha  $bin")
           if ($app) { $sums += "$($app.sha256)  $($app.file.Split('/')[-1])" }

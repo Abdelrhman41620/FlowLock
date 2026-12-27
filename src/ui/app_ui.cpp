@@ -75,6 +75,33 @@ std::string Rate(double bps) {
   return b;
 }
 
+// The caption is Windows' own strip above the client area. Left alone it is a
+// flat system band sitting on top of a glass window, which is what he pointed
+// at. These are Windows 11's own window attributes: the caption takes the app's
+// colour, its text takes the theme's, and the system backdrop puts the same
+// material behind the frame as the app draws inside it. Older Windows ignores
+// them and keeps its own caption, which is the safe fallback.
+void ApplyWindowMaterial(HWND h, int theme, const Theme& t) {
+  if (!h) return;
+  BOOL dark = (theme != 1) ? TRUE : FALSE;
+  DwmSetWindowAttribute(h, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+  // COLORREF is a plain 0x00BBGGRR DWORD; written out so this compiles in the
+  // harness, whose Windows stubs carry no GDI colour helpers.
+  auto cref = [](const ImVec4& c) -> DWORD {
+    DWORD r = (DWORD)std::lround(std::clamp(c.x, 0.f, 1.f) * 255.f);
+    DWORD g = (DWORD)std::lround(std::clamp(c.y, 0.f, 1.f) * 255.f);
+    DWORD b = (DWORD)std::lround(std::clamp(c.z, 0.f, 1.f) * 255.f);
+    return r | (g << 8) | (b << 16);
+  };
+  DWORD cap = cref(t.bg);
+  DWORD txt = cref(t.text);
+  DwmSetWindowAttribute(h, 35 /* DWMWA_CAPTION_COLOR */, &cap, sizeof(cap));
+  DwmSetWindowAttribute(h, 36 /* DWMWA_TEXT_COLOR */, &txt, sizeof(txt));
+  DwmSetWindowAttribute(h, 34 /* DWMWA_BORDER_COLOR */, &cap, sizeof(cap));
+  int backdrop = 3;  // DWMSBT_TRANSIENTWINDOW: the same acrylic the app draws over
+  DwmSetWindowAttribute(h, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop));
+}
+
 bool Toggle(const char* id, bool* v, const Theme& t) {
   const float h = ImGui::GetFrameHeight() * 0.78f, w = h * 1.85f;
   ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (ImGui::GetFrameHeight() - h) * 0.5f);
@@ -1204,8 +1231,7 @@ void UiRuntime::frame() {
   if (theme != appliedTheme_) {
     ApplyTheme(theme, scale_);
     appliedTheme_ = theme;
-    BOOL dark = (theme != 1) ? TRUE : FALSE;
-    DwmSetWindowAttribute(hwnd_, 20, &dark, sizeof(dark));
+    ApplyWindowMaterial(hwnd_, theme, GetTheme(theme));
   }
   ImGui_ImplDX11_NewFrame();
   ImGui_ImplWin32_NewFrame();
@@ -2128,6 +2154,10 @@ void DrawRateArrow(ImDrawList* dl, ImVec2 c, float h, ImU32 col, bool up, float 
   }
 }
 
+ImVec2 GaugeFreeHead(bool rtl, ImVec2 p0, ImVec2 p1, float base, float amp, float live) {
+  const float x = rtl ? p0.x : p1.x;
+  return ImVec2(x, base - amp * live);
+}
 void DrawTrace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float v, double t, ImU32 col, bool flat, float th,
                bool rtl) {
   const float w = p1.x - p0.x, h = p1.y - p0.y;
@@ -2154,6 +2184,69 @@ void DrawTrace(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float v, double t, ImU32 co
     if (have) dl->AddLine(prev, cur, col, th);
     prev = cur;
     have = true;
+  }
+}
+
+// The same trace, drawn from the app's own history instead of a beat that runs
+// whether or not anything is moving. The height comes from that app's own
+// busiest sample in the window, so an app pulling a lot pulses across the row
+// and an app pulling a little keeps to its own scale. An app registered on the
+// network and pulling nothing draws a flat line: there is no motion to show,
+// and inventing one would be the opposite of what the line is for.
+void DrawTraceHistory(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const TraceRing& ring, ImU32 col, bool blocked,
+                      float th, bool rtl, float nowBps, float busiestBps) {
+  const float w = p1.x - p0.x, h = p1.y - p0.y;
+  if (w < 8 || h < 8) return;
+  const float base = p0.y + h * 0.80f;
+  float peak = 0.f;
+  for (int i = 0; i < ring.n; i++) peak = std::max(peak, ring.v[i]);
+  // How tall this app's line is allowed to be: its own shape, scaled by how much
+  // it pulls next to the busiest app on screen. A heavy app pulses across the
+  // row, a light one keeps its own shape at a third of the height instead of
+  // vanishing, and one pulling nothing is a flat line below.
+  const float share = busiestBps > 1.f ? std::clamp(peak / busiestBps, 0.f, 1.f) : 1.f;
+  const float amp = h * 0.66f * (0.34f + 0.66f * std::sqrt(share));
+  // 4 KB/s is the floor the height is measured against: below it a trickle must
+  // not be drawn as if it were the whole line, and above it the app's own peak
+  // sets the scale.
+  const float scale = std::max(peak, 4096.f);
+  const int n = ring.n;
+  if (blocked || n < 2 || peak <= 1.f) {
+    const ImVec2 a(p0.x, base), b(p1.x, base);
+    dl->AddLine(a, b, col, th);
+    return;
+  }
+  const int steps = (int)std::max(24.0f, w / 1.5f);
+  ImVec2 prev;
+  bool have = false;
+  for (int i = 0; i <= steps; i++) {
+    const float f = (float)i / steps;
+    // Oldest sample at the reading start, newest at the end.
+    const float pos = f * (float)(n - 1);
+    const int i0 = (int)pos;
+    const int i1 = std::min(i0 + 1, n - 1);
+    const float frac = pos - (float)i0;
+    auto sample = [&](int idx) {
+      const int ringIdx = (ring.head - n + idx + 90 * 2) % 90;
+      return ring.v[ringIdx];
+    };
+    const float val = sample(i0) * (1.f - frac) + sample(i1) * frac;
+    const float t01 = std::clamp(val / scale, 0.f, 1.f);
+    const float x = rtl ? (p1.x - w * f) : (p0.x + f * w);
+    const float y = base - amp * t01;
+    const ImVec2 cur(x, y);
+    if (have) dl->AddLine(prev, cur, col, th);
+    prev = cur;
+    have = true;
+  }
+  // A soft head on the newest sample, its strength from the live rate: the line
+  // reads as moving because the data moves, not because a clock moves it.
+  const float live = std::clamp(nowBps / scale, 0.f, 1.f);
+  if (live > 0.02f) {
+    const ImVec2 head = GaugeFreeHead(rtl, p0, p1, base, amp, live);
+    ImVec4 c4 = ImGui::ColorConvertU32ToFloat4(col);
+    c4.w = 0.20f + 0.55f * live;
+    dl->AddCircleFilled(head, std::max(2.f, th * 1.6f), ImGui::ColorConvertFloat4ToU32(c4));
   }
 }
 
@@ -2340,7 +2433,9 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
 
     TraceRing& ring = g_traces[r.name];
     if (nowT - ring.at > 0.25) {
-      ring.push((float)std::min(1.0, std::max(r.downBps, r.upBps) / mx));
+      // Raw bytes per second, not a share of the busiest app on screen: the
+      // row's height is scaled to this app's own traffic when it is drawn.
+      ring.push((float)std::max(r.downBps, r.upBps));
       ring.at = nowT;
     }
 
@@ -2518,8 +2613,8 @@ void UiRuntime::drawAppsTable(const Theme& t, int lang, bool showAll, float w, f
                     : ((r.isGame || IsLight(t)) ? t.accent : Mix(t.accent, t.text, 0.25f));
       if (r.throttled) line = t.accent2;
       if (r.allowed && st_->eng->engaged()) line = t.good;
-      DrawTrace(dl, t0, t1, (float)std::min(1.0, std::max(r.downBps, r.upBps) / mx), nowT,
-                ImGui::ColorConvertFloat4ToU32(line), r.blocked, 1.6f * scale_, rtl);
+      DrawTraceHistory(dl, t0, t1, ring, ImGui::ColorConvertFloat4ToU32(line), r.blocked, 1.6f * scale_, rtl,
+                       (float)std::max(r.downBps, r.upBps), (float)mx);
     }
 
     // The numbers, beside the trace. This is what a narrow row keeps beside its
@@ -3460,7 +3555,7 @@ void UiRuntime::drawSettings() {
   // The page is taller than the window, so it scrolls; what it must not do is
   // cut a card in half at the edge. A card whose whole height will not fit
   // starts below the fold instead, and the scroll brings it in whole.
-  static float cardH[3] = {0, 0, 0};
+  static float cardH[4] = {0, 0, 0, 0};
   auto cardFits = [&](int i) {
     if (cardH[i] <= 0.f) return true;
     const float top = ImGui::GetCursorScreenPos().y;
@@ -3552,6 +3647,16 @@ void UiRuntime::drawSettings() {
   CardEnd();
   cardH[cardIndex] = ImGui::GetCursorPosY() - panicTop;
   if (!panicShown) ImGui::PopClipRect();
+  cardIndex++;
+  // The same card About shows: the version on this PC, whether a check is
+  // running, and what a newer version would change. It is here because this is
+  // where someone looks for it, and it draws the one implementation.
+  const float updShown = cardFits(cardIndex);
+  const float updTop = ImGui::GetCursorPosY();
+  if (!updShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
+  drawUpdateCard(placeCard(360), t, lang);
+  cardH[cardIndex] = ImGui::GetCursorPosY() - updTop;
+  if (!updShown) ImGui::PopClipRect();
   cardIndex++;
   ImGui::PopStyleVar();
   if (changed) {
@@ -4488,74 +4593,200 @@ void UiRuntime::drawSaveMode() {
 // Its own page: the line's own numbers, from a run started here. A number
 // appears only when a run measured it, and a run that measured nothing says so
 // instead of leaving the previous numbers standing as if they were live.
+namespace {
+// A speedometer, drawn from the number it is given: the arc, the ticks, the
+// needle, and the value in the middle. Nothing here invents a reading - the
+// caller passes what was measured and the scale that fits it, and the needle
+// points at that value and no other.
+float GaugeMaxMbps(double mbps) {
+  static const double kSteps[] = {10, 25, 50, 100, 200, 300, 500, 750, 1000, 2000, 2500, 5000, 10000};
+  const double want = mbps * 1.08;
+  for (double s : kSteps)
+    if (s >= want) return (float)s;
+  return 10000.f;
+}
+std::string GaugeNumber(double mbps) {
+  char b[32];
+  if (mbps >= 100) std::snprintf(b, sizeof b, "%.0f", mbps);
+  else if (mbps >= 10) std::snprintf(b, sizeof b, "%.1f", mbps);
+  else std::snprintf(b, sizeof b, "%.2f", mbps);
+  return b;
+}
+struct GaugeGeom {
+  ImVec2 center;
+  float radius = 0.f;
+};
+// Screen position of a value on the arc. 150 degrees is the left end, the sweep
+// is 240 degrees through the top, so 30 degrees is the right end.
+ImVec2 GaugePoint(const GaugeGeom& g, float t01, float rr) {
+  const float a = (150.f + 240.f * t01) * 3.14159265f / 180.f;
+  return ImVec2(g.center.x + std::cos(a) * g.radius * rr, g.center.y + std::sin(a) * g.radius * rr);
+}
+}  // namespace
+
 void UiRuntime::drawSpeedTest() {
   Config& cfg = *st_->cfg;
   Backend* eng = st_->eng;
-  int lang, theme;
+  int lang, theme, mode;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     lang = cfg.lang;
     theme = cfg.theme;
+    mode = cfg.lineTestMode;
   }
   const Theme& t = GetTheme(theme);
   const float cardW = ImGui::GetContentRegionAvail().x;
-  // The speed test: the line's own numbers, from a run started here. A number
-  // appears only when a run measured it, and a run that measured nothing says
-  // so instead of leaving the previous numbers standing as if they were live.
-  const LineTestInfo lt = eng->lineTest();
-  char host[128] = "";
-  {
-    std::lock_guard<std::mutex> lk(cfg.m);
-    std::snprintf(host, sizeof host, "%s", cfg.lineTestHost.c_str());
-  }
-  CardBeginAuto("##line", cardW, t, scale_);
-  // The page is the speed test he asked for, so its title is the rail's word
-  // rather than the card's old one.
-  CardTitle(Tr("speedtest", lang), nullptr, t, scale_);
-  const bool lineRunning = lt.phase == 1 || lt.phase == 2;
-  if (lineRunning) {
-    // Which half is running, then the sentence that explains why other apps
-    // look slow: the test fills the line on purpose, it does not measure in
-    // the gaps.
-    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-    Txt(Tr(lt.phase == 2 ? "line_phase_up" : "line_phase_down", lang));
-    ImGui::PopStyleColor();
-    ImGui::Dummy(ImVec2(0, 10 * scale_));
-    // A quiet sweep across the card. The run has no percentage worth showing,
-    // and a made-up one would be a number nothing measured.
-    const float bw = ImGui::GetContentRegionAvail().x;
-    const float bh = 4 * scale_;
-    ImVec2 bp = ImGui::GetCursorScreenPos();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(bp, ImVec2(bp.x + bw, bp.y + bh),
-                      ImGui::ColorConvertFloat4ToU32(Mix(t.cardHi, t.dim, 0.18f)), bh * 0.5f);
-    const float segW = bw * 0.26f;
-    const float t01 = (float)std::fmod((double)ImGui::GetTime() * 0.45, 1.0);
-    const float x0 = bp.x + (bw + segW) * t01 - segW;
-    const float xa = std::clamp(x0, bp.x, bp.x + bw);
-    const float xb = std::clamp(x0 + segW, bp.x, bp.x + bw);
-    if (xb > xa)
-      dl->AddRectFilled(ImVec2(xa, bp.y), ImVec2(xb, bp.y + bh),
-                        ImGui::ColorConvertFloat4ToU32(t.accent), bh * 0.5f);
-    ImGui::Dummy(ImVec2(bw, bh));
-    ImGui::Dummy(ImVec2(0, 10 * scale_));
-    TxtBody(Tr("line_busy", lang));
-  } else if (lt.phase == 3) {
-    // The value, then the word that says which direction it is, twice.
-    const double vals[2] = {lt.downBps, lt.upBps};
-    const char* labs[2] = {"line_down_lbl", "line_up_lbl"};
-    for (int i = 0; i < 2; i++) {
-      if (i) ImGui::Dummy(ImVec2(0, 8 * scale_));
-      SetSize(2.1f);
-      ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-      Txt(Rate(vals[i]).c_str());
-      ImGui::PopStyleColor();
-      SetSize(1.0f);
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      Txt(Tr(labs[i], lang));
-      ImGui::PopStyleColor();
+  const bool rtl = lang == 1;
+
+  // The page shows what a run measured, or nothing. The demo states are for the
+  // screenshot run only: they stand in for a measurement that has not happened
+  // on the machine taking the picture.
+  LineTestInfo lt = eng->lineTest();
+  if (st_->speedDemo) {
+    lt = LineTestInfo{};
+    if (st_->speedDemo == 1) {
+      lt.phase = 3;
+      lt.downBps = 92.4e6 / 8.0;
+      lt.upBps = 18.7e6 / 8.0;
+      lt.atUnix = (double)std::time(nullptr);
+    } else if (st_->speedDemo == 2) {
+      lt.phase = 1;
+    } else if (st_->speedDemo == 3) {
+      lt.phase = 4;
+      lt.failCode = 1;
     }
-    // A speed with no time on it reads as if it were being measured now.
+  }
+  const bool running = lt.phase == 1 || lt.phase == 2;
+
+  CardBeginAuto("##line", cardW, t, scale_);
+  CardTitle(Tr("speedtest", lang), nullptr, t, scale_);
+
+  // Which measurement runs. Two, as he asked: the official service, and the
+  // router's own test.
+  {
+    static const char* const kModes[2] = {"st_mode_service", "st_mode_router"};
+    const char* labels[2] = {Tr(kModes[0], lang), Tr(kModes[1], lang)};
+    int sel = mode;
+    const float pw = ImGui::CalcTextSize(labels[0]).x + 28 * scale_;
+    const float pw2 = ImGui::CalcTextSize(labels[1]).x + 28 * scale_;
+    const float total = pw + pw2 + 8 * scale_;
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    const float startX = rtl ? maxX - total : ImGui::GetCursorPosX();
+    if (SegN("##stmode", &sel, t, scale_, labels, 2, false)) {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      cfg.lineTestMode = sel;
+      cfg.dirty = true;
+    }
+    (void)startX;
+  }
+  ImGui::Dummy(ImVec2(0, 6 * scale_));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  TxtWrap(Tr(mode == 1 ? "st_note_router" : "st_note_service", lang));
+  ImGui::PopStyleColor();
+  ImGui::Dummy(ImVec2(0, 12 * scale_));
+
+  // ---- the gauge ---------------------------------------------------------
+  const bool haveValue = lt.phase == 3 && (lt.downBps > 0 || lt.upBps > 0);
+  // Which of the two numbers the needle points at. Download first, because that
+  // is the one a person means by "my speed".
+  static int which = 0;
+  if (!haveValue) which = 0;
+  const double mbps = haveValue ? (which == 0 ? lt.downBps : lt.upBps) * 8.0 / 1e6 : 0.0;
+  const float R = std::min(104 * scale_, cardW * 0.26f);
+  const float gaugeH = R * 1.80f;
+  {
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    GaugeGeom g;
+    g.center = ImVec2(origin.x + avail * 0.5f, origin.y + R * 1.12f);
+    g.radius = R;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 colTrack = ImGui::ColorConvertFloat4ToU32(Mix(t.cardHi, t.dim, 0.22f));
+    const ImU32 colFill = ImGui::ColorConvertFloat4ToU32(t.accent);
+    const ImU32 colTick = ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.55f));
+    const ImU32 colText = ImGui::ColorConvertFloat4ToU32(t.dim);
+    const float thick = std::max(6.f, R * 0.085f);
+    // Track as one stroke, then the part of it the reading covers as a second
+    // one: segment-by-segment strokes left a scalloped edge.
+    const int segs = 96;
+    const float t01 = haveValue ? (float)std::clamp(mbps / (double)GaugeMaxMbps(mbps), 0.0, 1.0) : 0.f;
+    dl->PathClear();
+    for (int i = 0; i <= segs; i++) dl->PathLineTo(GaugePoint(g, (float)i / segs, 1.f));
+    dl->PathStroke(colTrack, 0, thick);
+    if (haveValue && t01 > 0.f) {
+      const int lit = std::max(1, (int)std::round(t01 * segs));
+      dl->PathClear();
+      for (int i = 0; i <= lit; i++) dl->PathLineTo(GaugePoint(g, (float)i / segs, 1.f));
+      dl->PathStroke(colFill, 0, thick);
+    }
+    // Ticks and their labels: five stops, 0 to the scale's own top.
+    const float maxMbps = GaugeMaxMbps(mbps);
+    for (int i = 0; i <= 4; i++) {
+      const float f = (float)i / 4.f;
+      dl->AddLine(GaugePoint(g, f, 0.86f), GaugePoint(g, f, 0.96f), colTick, 1.5f);
+      char lb[16];
+      std::snprintf(lb, sizeof lb, "%d", (int)(maxMbps * f));
+      const ImVec2 p = GaugePoint(g, f, 0.72f);
+      const ImVec2 ts = ImGui::CalcTextSize(lb);
+      dl->AddText(ImVec2(p.x - ts.x * 0.5f, p.y - ts.y * 0.5f), colText, lb);
+    }
+    // The needle, only when there is a value for it to point at.
+    if (haveValue) {
+      const ImVec2 tip = GaugePoint(g, t01, 0.80f);
+      const ImVec2 tail = GaugePoint(g, t01, -0.06f);
+      dl->AddLine(tail, tip, ImGui::ColorConvertFloat4ToU32(t.text), std::max(2.f, R * 0.022f));
+      dl->AddCircleFilled(g.center, std::max(4.f, R * 0.055f), ImGui::ColorConvertFloat4ToU32(t.text));
+    }
+    // The middle: the number and what it is, or the state of the run.
+    const char* midBig = nullptr;
+    char bigBuf[32];
+    const char* midSmall = nullptr;
+    if (haveValue) {
+      std::snprintf(bigBuf, sizeof bigBuf, "%s", GaugeNumber(mbps).c_str());
+      midBig = bigBuf;
+      midSmall = Tr(which == 0 ? "st_download" : "st_upload", lang);
+    } else if (running) {
+      midSmall = Tr(lt.phase == 2 ? "line_phase_up" : "line_phase_down", lang);
+    } else if (lt.phase == 4) {
+      midSmall = Tr("line_failed_t", lang);
+    } else {
+      midSmall = Tr("st_not_measured", lang);
+    }
+    if (midBig) {
+      SetSize(1.85f);
+      const ImVec2 ts = ImGui::CalcTextSize(midBig);
+      dl->AddText(ImVec2(g.center.x - ts.x * 0.5f, g.center.y - R * 0.40f - ts.y * 0.5f),
+                  ImGui::ColorConvertFloat4ToU32(t.text), midBig);
+      SetSize(1.0f);
+      const ImVec2 us = ImGui::CalcTextSize("Mbps");
+      dl->AddText(ImVec2(g.center.x - us.x * 0.5f, g.center.y - R * 0.02f), colText, "Mbps");
+      const ImVec2 ms = ImGui::CalcTextSize(midSmall);
+      dl->AddText(ImVec2(g.center.x - ms.x * 0.5f, g.center.y + R * 0.26f), ImGui::ColorConvertFloat4ToU32(t.dim),
+                  midSmall);
+    } else {
+      const ImVec2 ts = ImGui::CalcTextSize(midSmall);
+      dl->AddText(ImVec2(g.center.x - ts.x * 0.5f, g.center.y - R * 0.42f - ts.y * 0.5f),
+                  ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.35f)), midSmall);
+    }
+    ImGui::Dummy(ImVec2(avail, gaugeH));
+  }
+
+  // Which number the needle shows, once there are two to choose from.
+  if (haveValue) {
+    static const char* const kWhich[2] = {"st_download", "st_upload"};
+    const char* labels[2] = {Tr(kWhich[0], lang), Tr(kWhich[1], lang)};
+    const float w0 = ImGui::CalcTextSize(labels[0]).x + 24 * scale_;
+    const float w1 = ImGui::CalcTextSize(labels[1]).x + 24 * scale_;
+    const float total = w0 + w1 + 8 * scale_;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - total) * 0.5f);
+    int sel = which;
+    if (SegN("##stwhich", &sel, t, scale_, labels, 2, true)) which = sel;
+    ImGui::Dummy(ImVec2(0, 8 * scale_));
+  }
+
+  // The rest of the measurement, in words, only when it exists.
+  if (lt.phase == 3) {
     char when[32] = "";
     if (lt.atUnix > 0) {
       const std::time_t tt = (std::time_t)lt.atUnix;
@@ -4567,60 +4798,72 @@ void UiRuntime::drawSpeedTest() {
 #endif
       std::strftime(when, sizeof when, "%H:%M", &tmv);
     }
-    char atTxt[96];
-    std::snprintf(atTxt, sizeof atTxt, Tr("line_at", lang), when);
-    ImGui::Dummy(ImVec2(0, 6 * scale_));
+    char line[160];
+    std::snprintf(line, sizeof line, "%s %s  ·  %s %s  ·  %s", Tr("st_down_short", lang),
+                  Rate(lt.downBps).c_str(), Tr("st_up_short", lang), Rate(lt.upBps).c_str(), when);
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    Txt(atTxt);
+    if (gRtl) ItemRight(ImGui::CalcTextSize(line).x);
+    Txt(line);
     ImGui::PopStyleColor();
-    TxtBody(Tr("line_done_note", lang));
   } else if (lt.phase == 4) {
-    // Named failure, and no numbers at all: nothing was measured, so nothing
-    // is put on screen for him to mistake for a reading.
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 0.55f, 0.22f, 1.0f));
-    Txt(Tr("line_failed_t", lang));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("line_failed_d", lang));
     ImGui::PopStyleColor();
-    TxtBody(Tr("line_failed_d", lang));
-  } else {
-    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-    Txt(Tr("line_never", lang));
+  } else if (!running && lt.phase == 0) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("line_never_d", lang));
     ImGui::PopStyleColor();
-    TxtBody(Tr("line_never_d", lang));
+  } else if (running) {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("line_busy", lang));
+    ImGui::PopStyleColor();
   }
+
   ImGui::Dummy(ImVec2(0, 10 * scale_));
-  if (!lineRunning) {
+  if (!running) {
     const char* btn = (lt.phase == 3 || lt.phase == 4) ? "line_again" : "line_run";
-    // The one action on the card sits at the reading start, not at the far
-    // end where a lone button reads as an afterthought.
     if (gRtl) ItemRight(ImGui::CalcTextSize(Tr(btn, lang)).x + ImGui::GetStyle().FramePadding.x * 2);
     if (ImGui::Button(Tr(btn, lang))) eng->measureLineNow();
   }
+
   RowSep(scale_);
-  // The endpoint is a setting: an address that is blocked or filtered here
-  // would leave the test unable to run at all, and Cloudflare is the way back.
-  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  Txt(Tr("line_endpoint", lang));
-  ImGui::PopStyleColor();
-  ImGui::SetNextItemWidth(280 * scale_);
-  ItemRight(280 * scale_);
-  bool hostChanged = false;
-  if (ImGui::InputText("##lthost", host, sizeof host)) hostChanged = true;
-  if (gRtl) {
-    const char* rb = Tr("line_reset_host", lang);
-    ItemRight(ImGui::CalcTextSize(rb).x + ImGui::GetStyle().FramePadding.x * 2);
-  }
-  if (ImGui::Button(Tr("line_reset_host", lang))) {
-    std::snprintf(host, sizeof host, "%s", "speed.cloudflare.com");
-    hostChanged = true;
-  }
-  TxtBody(Tr("line_endpoint_hint", lang));
-  if (hostChanged) {
-    std::lock_guard<std::mutex> lk(cfg.m);
-    cfg.lineTestHost = host;
-    cfg.dirty = true;
+  // The endpoint is a setting for the service mode only: the router mode reads
+  // the router, and an address here would mean nothing to it.
+  if (mode == 0) {
+    char host[128] = "";
+    {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      std::snprintf(host, sizeof host, "%s", cfg.lineTestHost.c_str());
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("line_endpoint", lang));
+    ImGui::PopStyleColor();
+    ImGui::SetNextItemWidth(280 * scale_);
+    ItemRight(280 * scale_);
+    bool hostChanged = false;
+    if (ImGui::InputText("##lthost", host, sizeof host)) hostChanged = true;
+    if (gRtl) {
+      const char* rb = Tr("line_reset_host", lang);
+      ItemRight(ImGui::CalcTextSize(rb).x + ImGui::GetStyle().FramePadding.x * 2);
+    }
+    if (ImGui::Button(Tr("line_reset_host", lang))) {
+      std::snprintf(host, sizeof host, "%s", "speed.cloudflare.com");
+      hostChanged = true;
+    }
+    TxtBody(Tr("line_endpoint_hint", lang));
+    if (hostChanged) {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      cfg.lineTestHost = host;
+      cfg.dirty = true;
+    }
+  } else {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("st_router_hint", lang));
+    ImGui::PopStyleColor();
   }
   CardEnd();
 }
+
 // --------------------------------------------------------------- History tab
 namespace {
 // Both exports land in Downloads, where he will look for them, and the button
@@ -4916,6 +5159,86 @@ void UiRuntime::drawHistory() {
   CardEnd();
 }
 
+// One card, two places: About has carried the update state since the updater
+// landed, and Settings shows the same card so the check is where he looks for
+// settings. Both draw this, so they can never disagree.
+void UiRuntime::drawUpdateCard(float w, const Theme& t, int lang) {
+  CardBeginAuto("##updcard", w, t, scale_);
+  CardTitle(Tr("upd_head", lang), nullptr, t, scale_);
+  const updater::Ui u = updater::GetUi();
+  auto fill = [](const char* fmt, const std::string& value) {
+    std::string out = fmt ? fmt : "";
+    const size_t at = out.find("%s");
+    if (at == std::string::npos) return out + " " + value;
+    return out.substr(0, at) + value + out.substr(at + 2);
+  };
+  // The version on this PC is always on the card, whatever the check says: it
+  // is the first thing anyone wants from an update screen.
+  {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(fill(Tr("upd_current", lang), u.current.empty() ? std::string(FLOWLOCK_VERSION) : u.current).c_str());
+    ImGui::PopStyleColor();
+  }
+  char mb[64];
+  std::snprintf(mb, sizeof mb, "%.1f MB", u.size / 1048576.0);
+  if (u.phase == updater::Phase::Ready) {
+    Pill(fill(Tr("upd_ready", lang), u.version).c_str(), Mix(t.card, t.accent, 0.35f), t.text);
+    ImGui::Dummy(ImVec2(0, 6));
+    Txt(fill(Tr("upd_size_fmt", lang), mb).c_str());
+    TxtBody(Tr(u.appOnly ? "upd_app_note" : "upd_installer_note", lang));
+    // What changed, when the feed carries it. Plain text, never markup: it
+    // comes off the network, and it is shown as the release wrote it.
+    if (!u.notes.empty()) {
+      ImGui::Dummy(ImVec2(0, 6));
+      Txt(Tr("upd_changes", lang));
+      ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.text, t.dim, 0.35f));
+      TxtWrap(u.notes.c_str());
+      ImGui::PopStyleColor();
+    }
+    ImGui::Dummy(ImVec2(0, 6));
+    if (ButtonStart(Lbl("upd_install", lang, "updinst").c_str())) updater::StartInstall();
+  } else if (u.phase == updater::Phase::Downloading) {
+    Txt(fill(Tr("upd_ready", lang), u.version).c_str());
+    char ov[96];
+    std::snprintf(ov, sizeof ov, "%.1f / %.1f MB", u.got / 1048576.0, u.size / 1048576.0);
+    const float frac = u.size > 0 ? (float)((double)u.got / (double)u.size) : 0.f;
+    ImGui::ProgressBar(frac, ImVec2(-1, 0), ov);
+  } else if (u.phase == updater::Phase::Installing) {
+    Txt(Tr("upd_installing", lang));
+  } else if (u.phase == updater::Phase::Checking) {
+    Txt(Tr("upd_checking", lang));
+  } else if (u.phase == updater::Phase::Failed) {
+    Pill(Tr("upd_failed", lang), Mix(t.card, ImVec4(0.85f, 0.35f, 0.30f, 1.0f), 0.35f), t.text);
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("upd_failed_keep", lang));
+    if (!u.error.empty()) TxtWrap(u.error.c_str());
+    ImGui::PopStyleColor();
+  } else if (u.phase == updater::Phase::CheckFailed) {
+    Pill(Tr("upd_check_failed", lang), Mix(t.card, t.accent2, 0.25f), t.text);
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    TxtWrap(Tr("upd_check_failed_hint", lang));
+    if (!u.error.empty()) TxtWrap(u.error.c_str());
+    ImGui::PopStyleColor();
+  } else if (u.phase == updater::Phase::Installed) {
+    Txt(fill(Tr("upd_installed", lang), u.version).c_str());
+  } else if (u.phase == updater::Phase::UpToDate) {
+    Txt(Tr("upd_uptodate", lang));
+  } else {
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    Txt(Tr("upd_idle", lang));
+    ImGui::PopStyleColor();
+  }
+  const bool busy = u.phase == updater::Phase::Checking || u.phase == updater::Phase::Downloading ||
+                    u.phase == updater::Phase::Installing;
+  if (!busy) {
+    ImGui::Dummy(ImVec2(0, 6));
+    if (ButtonStart(Lbl("upd_check", lang, "updcheck").c_str())) updater::StartCheck(true);
+  }
+  CardEnd();
+}
+
 void UiRuntime::drawAbout() {
   Config& cfg = *st_->cfg;
   int lang, theme;
@@ -4990,70 +5313,8 @@ void UiRuntime::drawAbout() {
     ShellExecuteW(hwnd_, L"open", L"mailto:vyron.tvn@gmail.com", nullptr, nullptr, SW_SHOWNORMAL);
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
-  {
-    // Updates: what is on offer, and what it costs to install, before a byte is
-    // downloaded. The number beside "Size" is the download the app will make:
-    // the app's own files when the release has them, the installer when it does
-    // not.
-    CardBeginAuto("##aboutupdates", cardW, t, scale_);
-    CardTitle(Tr("upd_head", lang), nullptr, t, scale_);
-    const updater::Ui u = updater::GetUi();
-    auto fill = [](const char* fmt, const std::string& value) {
-      std::string out = fmt ? fmt : "";
-      const size_t at = out.find("%s");
-      if (at == std::string::npos) return out + " " + value;
-      return out.substr(0, at) + value + out.substr(at + 2);
-    };
-    char mb[64];
-    std::snprintf(mb, sizeof mb, "%.1f MB", u.size / 1048576.0);
-    if (u.phase == updater::Phase::Ready) {
-      Pill(fill(Tr("upd_ready", lang), u.version).c_str(), Mix(t.card, t.accent, 0.35f), t.text);
-      ImGui::Dummy(ImVec2(0, 6));
-      Txt(fill(Tr("upd_size_fmt", lang), mb).c_str());
-      TxtBody(Tr(u.appOnly ? "upd_app_note" : "upd_installer_note", lang));
-      ImGui::Dummy(ImVec2(0, 6));
-      if (ButtonStart(Lbl("upd_install", lang, "updinst").c_str())) updater::StartInstall();
-    } else if (u.phase == updater::Phase::Downloading) {
-      Txt(fill(Tr("upd_ready", lang), u.version).c_str());
-      char ov[96];
-      std::snprintf(ov, sizeof ov, "%.1f / %.1f MB", u.got / 1048576.0, u.size / 1048576.0);
-      const float frac = u.size > 0 ? (float)((double)u.got / (double)u.size) : 0.f;
-      ImGui::ProgressBar(frac, ImVec2(-1, 0), ov);
-    } else if (u.phase == updater::Phase::Installing) {
-      Txt(Tr("upd_installing", lang));
-    } else if (u.phase == updater::Phase::Checking) {
-      Txt(Tr("upd_checking", lang));
-    } else if (u.phase == updater::Phase::Failed) {
-      Pill(Tr("upd_failed", lang), Mix(t.card, ImVec4(0.85f, 0.35f, 0.30f, 1.0f), 0.35f), t.text);
-      ImGui::Dummy(ImVec2(0, 6));
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      TxtWrap(Tr("upd_failed_keep", lang));
-      if (!u.error.empty()) TxtWrap(u.error.c_str());
-      ImGui::PopStyleColor();
-    } else if (u.phase == updater::Phase::CheckFailed) {
-      Pill(Tr("upd_check_failed", lang), Mix(t.card, t.accent2, 0.25f), t.text);
-      ImGui::Dummy(ImVec2(0, 6));
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      TxtWrap(Tr("upd_check_failed_hint", lang));
-      if (!u.error.empty()) TxtWrap(u.error.c_str());
-      ImGui::PopStyleColor();
-    } else if (u.phase == updater::Phase::Installed) {
-      Txt(fill(Tr("upd_installed", lang), u.version).c_str());
-    } else if (u.phase == updater::Phase::UpToDate) {
-      Txt(Tr("upd_uptodate", lang));
-    } else {
-      ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-      Txt(Tr("upd_idle", lang));
-      ImGui::PopStyleColor();
-    }
-    const bool busy = u.phase == updater::Phase::Checking || u.phase == updater::Phase::Downloading ||
-                      u.phase == updater::Phase::Installing;
-    if (!busy) {
-      ImGui::Dummy(ImVec2(0, 6));
-      if (ButtonStart(Lbl("upd_check", lang, "updcheck").c_str())) updater::StartCheck(true);
-    }
-    CardEnd();
-  }
+  ImGui::Dummy(ImVec2(0, gap));
+  drawUpdateCard(cardW, t, lang);
 }
 
 void UiRuntime::drawVpn() {

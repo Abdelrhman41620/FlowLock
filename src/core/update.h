@@ -29,6 +29,9 @@ struct Info {
   std::string sha256;   // lowercase hex
   std::string sig;      // lowercase hex, raw r||s
   long long size = 0;
+  // What changed in this version, as the release wrote it. Plain text, one
+  // line per point, empty when the feed carries none.
+  std::string notes;
   bool newer = false;   // version is newer than the one running
   // The small update: the app's own files and nothing else.
   bool hasApp = false;
@@ -96,6 +99,7 @@ struct Ui {
   long long got = 0;
   bool appOnly = false;
   std::string current;
+  std::string notes;    // what changed in the version on offer
 };
 
 Ui GetUi();
