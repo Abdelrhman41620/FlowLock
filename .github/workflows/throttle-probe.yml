@@ -86,3 +86,34 @@ jobs:
 
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Write-Host "PROBE verdict: $unshaped of 8 runs over 400 KB/s against a 200 KB/s cap (baseline was $baseRate KB/s)"
+
+          # The other explanation for the one bad build run, tested directly: if
+          # an instance of the app is already running, a second one exits on the
+          # single-instance mutex, the config written for the test is never
+          # loaded by the instance that is actually shaping, and the download
+          # runs uncapped while status.json still says the intercept is on.
+          Write-Host "PROBE stale-instance: starting an instance with no rule for pwsh first"
+          Start-Sleep -Seconds 2
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+          '{"rules":{}}' | Set-Content (Join-Path $dir "config.json")
+          $old = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 6
+          $oldStatus = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+          $oldPid = if ($oldStatus) { [int]$oldStatus.pid } else { -1 }
+          Write-Host "PROBE stale-instance: running instance pid=$oldPid (started $($old.Id)), intercept=$($oldStatus.interceptOn)"
+          '{"rules":{"pwsh.exe":{"downKB":200,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
+          $second = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 6
+          $secondAlive = -not $second.HasExited
+          $nowStatus = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+          Write-Host "PROBE stale-instance: second launch alive=$secondAlive pid=$($second.Id); status.json pid=$($nowStatus.pid) intercept=$($nowStatus.interceptOn)"
+          $t0 = Get-Date
+          try { Invoke-WebRequest $small -OutFile $env:TEMP\probe-stale.bin -TimeoutSec 60 }
+          catch { Write-Host "PROBE stale-instance download error $($_.Exception.Message)" }
+          $lim = ((Get-Date) - $t0).TotalSeconds
+          $sz = (Get-Item $env:TEMP\probe-stale.bin -ErrorAction SilentlyContinue).Length
+          $rate = if ($lim -gt 0) { [math]::Round($sz / 1024 / $lim, 1) } else { 0 }
+          Write-Host "PROBE stale-instance: seconds=$([math]::Round($lim,3)) size=$sz rate=$rate KB/s (a rule written while it was running; 200 KB/s means the rule was picked up, thousands means it was not)"
+          Stop-Process -Id $old.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $second.Id -Force -ErrorAction SilentlyContinue
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
