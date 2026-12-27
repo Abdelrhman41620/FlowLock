@@ -9,7 +9,7 @@ before anything is downloaded. One section per version, `## <version>`.
 
 - The on/off switch on an app row now works. It was dead to the mouse: the row's own hover button held the click, so the switch, and both rate fields beside it, refused it.
 - The block switch keeps the rate you typed. 128 KB/s no longer comes back as 200.
-- The Speed Test page has a gauge, and two ways to measure: an official speed test, and your own router.
+- The Speed Test page has a gauge and three ways to get a number: the official test opens speedtest.net in your browser and keeps the result you read off it, FlowLock measures here through Cloudflare and says so, and the router tab is on the way.
 - The line beside an app is its own heartbeat now: it rises with that app's traffic, and goes flat and quiet when the app is idle.
 - The title bar is the same glass as the rest of the window, in dark and light.
 - Settings shows the update card: the version on this PC, the check, and what a newer version changes.

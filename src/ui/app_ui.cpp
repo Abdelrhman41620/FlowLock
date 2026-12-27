@@ -2216,34 +2216,42 @@ void DrawTraceHistory(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const TraceRing& rin
     dl->AddLine(a, b, col, th);
     return;
   }
-  const int steps = (int)std::max(24.0f, w / 1.5f);
-  ImVec2 prev;
+  // Straight runs only. The line used to be interpolated across two dozen
+  // points, which drew a wave; he wants a line that steps. Each sample holds
+  // its height for its own slot, the line jumps to the next height, and there
+  // is no blend anywhere, so the shape is a staircase that moves as traffic
+  // arrives and never a curve.
+  auto sampleAt = [&](int idx) {
+    const int ringIdx = (ring.head - n + idx + 90 * 2) % 90;
+    return ring.v[ringIdx];
+  };
+  // Wide slots, so each run is a visible straight line rather than a wobble:
+  // one slot per thirteen logical pixels (th is the stroke width, 1.6 px at
+  // scale 1), and never more slots than there are samples.
+  const int steps = std::clamp((int)(w / (13.f * std::max(0.5f, th / 1.6f))), 6, n);
+  float prevY = 0.f;
   bool have = false;
-  for (int i = 0; i <= steps; i++) {
-    const float f = (float)i / steps;
-    // Oldest sample at the reading start, newest at the end.
-    const float pos = f * (float)(n - 1);
-    const int i0 = (int)pos;
-    const int i1 = std::min(i0 + 1, n - 1);
-    const float frac = pos - (float)i0;
-    auto sample = [&](int idx) {
-      const int ringIdx = (ring.head - n + idx + 90 * 2) % 90;
-      return ring.v[ringIdx];
-    };
-    const float val = sample(i0) * (1.f - frac) + sample(i1) * frac;
+  for (int i = 0; i < steps; i++) {
+    // The newest sample in this slice sets the height for the whole run.
+    const int idx = std::min(n - 1, (int)std::lround(((double)i + 1.0) * (double)n / (double)steps) - 1);
+    const float val = sampleAt(std::max(0, idx));
     const float t01 = std::clamp(val / scale, 0.f, 1.f);
-    const float x = rtl ? (p1.x - w * f) : (p0.x + f * w);
     const float y = base - amp * t01;
-    const ImVec2 cur(x, y);
-    if (have) dl->AddLine(prev, cur, col, th);
-    prev = cur;
+    const float f0 = (float)i / steps, f1 = (float)(i + 1) / steps;
+    const float xa = rtl ? (p1.x - w * f0) : (p0.x + w * f0);
+    const float xb = rtl ? (p1.x - w * f1) : (p0.x + w * f1);
+    dl->AddLine(ImVec2(xa, y), ImVec2(xb, y), col, th);
+    if (have) dl->AddLine(ImVec2(xa, prevY), ImVec2(xa, y), col, th);
+    prevY = y;
     have = true;
   }
   // A soft head on the newest sample, its strength from the live rate: the line
   // reads as moving because the data moves, not because a clock moves it.
   const float live = std::clamp(nowBps / scale, 0.f, 1.f);
   if (live > 0.02f) {
-    const ImVec2 head = GaugeFreeHead(rtl, p0, p1, base, amp, live);
+    // The head sits on the newest run, where the line actually is, not on a
+    // point of its own.
+    const ImVec2 head(rtl ? p0.x : p1.x, prevY);
     ImVec4 c4 = ImGui::ColorConvertU32ToFloat4(col);
     c4.w = 0.20f + 0.55f * live;
     dl->AddCircleFilled(head, std::max(2.f, th * 1.6f), ImGui::ColorConvertFloat4ToU32(c4));
@@ -2315,7 +2323,10 @@ void TotalCard(const char* id, float w, float h, bool down, const Theme& t, floa
     float peak = 1024.0f;
     for (int i = 0; i < ring.n; i++) peak = std::max(peak, ring.v[i]);
     peak *= 1.12f;
-    const int N = 120;
+    // Thirty slots of four samples each, so every run is a visible straight
+    // line. The drawing that follows steps between them; nothing here is
+    // smoothed or interpolated.
+    const int N = 30;
     std::vector<ImVec2> pts;
     pts.reserve(N);
     // The part of the minute that has not happened yet is drawn as the current
@@ -2323,21 +2334,27 @@ void TotalCard(const char* id, float w, float h, bool down, const Theme& t, floa
     // the last second reads as a fault, not as a fresh reading.
     const float latest = ring.n ? ring.v[(ring.head - 1 + 120) % 120] : (float)bps;
     for (int i = 0; i < N; i++) {
-      const int idx = (ring.head - N + i + 240) % 120;
-      const float v = (i < N - ring.n) ? latest : ring.v[idx];
-      const float x = p.x + pw * (float)i / (N - 1);
+      // The last sample of the pair is the height for that slot: the newest
+      // reading wins, and the line holds it flat until the next one.
+      const int last = std::min(119, i * 4 + 3);
+      const int idx = (ring.head - 120 + last + 240) % 120;
+      const float v = ((N - ring.n / 4) > i) ? latest : ring.v[idx];
+      const float x = p.x + pw * (float)i / (float)(N - 1);
       const float y = p.y + ph - (v / peak) * (ph - 6 * scale);
       pts.push_back(ImVec2(x, y));
     }
     ImVec4 fill = accent;
     fill.w = IsLight(t) ? 0.14f : 0.10f;
+    const ImU32 fillU = ImGui::ColorConvertFloat4ToU32(fill);
+    const ImU32 lineU = ImGui::ColorConvertFloat4ToU32(accent);
+    // Each slot is a flat run at its own height with a square step down to the
+    // next one: a straight line that moves, never a drawn curve.
     for (int i = 0; i + 1 < (int)pts.size(); i++) {
-      dl->AddQuadFilled(ImVec2(pts[i].x, pts[i].y), ImVec2(pts[i + 1].x, pts[i + 1].y),
-                        ImVec2(pts[i + 1].x, p.y + ph), ImVec2(pts[i].x, p.y + ph),
-                        ImGui::ColorConvertFloat4ToU32(fill));
+      dl->AddRectFilled(ImVec2(pts[i].x, pts[i].y), ImVec2(pts[i + 1].x, p.y + ph), fillU);
+      dl->AddLine(ImVec2(pts[i].x, pts[i].y), ImVec2(pts[i + 1].x, pts[i].y), lineU, 1.8f * scale);
+      if (i + 2 < (int)pts.size())
+        dl->AddLine(ImVec2(pts[i + 1].x, pts[i].y), ImVec2(pts[i + 1].x, pts[i + 1].y), lineU, 1.8f * scale);
     }
-    for (int i = 0; i + 1 < (int)pts.size(); i++)
-      dl->AddLine(pts[i], pts[i + 1], ImGui::ColorConvertFloat4ToU32(accent), 1.8f * scale);
     ImGui::Dummy(ImVec2(pw, ph));
   }
   CardEnd();
