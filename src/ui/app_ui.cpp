@@ -4730,13 +4730,6 @@ void UiRuntime::drawSpeedTest() {
       const ImVec2 ts = ImGui::CalcTextSize(lb);
       dl->AddText(ImVec2(p.x - ts.x * 0.5f, p.y - ts.y * 0.5f), colText, lb);
     }
-    // The needle, only when there is a value for it to point at.
-    if (haveValue) {
-      const ImVec2 tip = GaugePoint(g, t01, 0.80f);
-      const ImVec2 tail = GaugePoint(g, t01, -0.06f);
-      dl->AddLine(tail, tip, ImGui::ColorConvertFloat4ToU32(t.text), std::max(2.f, R * 0.022f));
-      dl->AddCircleFilled(g.center, std::max(4.f, R * 0.055f), ImGui::ColorConvertFloat4ToU32(t.text));
-    }
     // The middle: the number and what it is, or the state of the run.
     const char* midBig = nullptr;
     char bigBuf[32];
@@ -4767,6 +4760,15 @@ void UiRuntime::drawSpeedTest() {
       const ImVec2 ts = ImGui::CalcTextSize(midSmall);
       dl->AddText(ImVec2(g.center.x - ts.x * 0.5f, g.center.y - R * 0.42f - ts.y * 0.5f),
                   ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.35f)), midSmall);
+    }
+    // The needle lives in the ring, not across the middle: the number and its
+    // unit sit where a hub would be, and a needle drawn from the centre ran
+    // straight through the word Mbps.
+    if (haveValue) {
+      const ImVec2 tip = GaugePoint(g, t01, 0.955f);
+      const ImVec2 tail = GaugePoint(g, t01, 0.60f);
+      dl->AddLine(tail, tip, ImGui::ColorConvertFloat4ToU32(t.text), std::max(2.5f, R * 0.026f));
+      dl->AddCircleFilled(tail, std::max(3.f, R * 0.026f), ImGui::ColorConvertFloat4ToU32(t.text));
     }
     ImGui::Dummy(ImVec2(avail, gaugeH));
   }
