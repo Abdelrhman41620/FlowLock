@@ -831,8 +831,8 @@ jobs:
             # A previous instance is killed after its shot; give it a moment to
             # actually go away, or the next launch sees a live instance and exits.
             Start-Sleep -Seconds 2
-            $args = "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3]) --no-firstrun$extra"
-            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $args -PassThru
+            $appArgs = "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3]) --no-firstrun$extra"
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $appArgs -PassThru
             $wait = 5; if ($t[0] -like "*doctor*" -and $t[0] -notlike "*demo*") { $wait = 22 }
             # The apps screen is empty until the engine has sampled processes;
             # give the shell shots room so the table is never captured blank.
@@ -856,7 +856,7 @@ jobs:
               # shutting down, and a second launch a moment later is fine.
               Write-Host "SMOKE $($t[0]) exited on launch, retrying once"
               Start-Sleep -Seconds 3
-              $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $args -PassThru
+              $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $appArgs -PassThru
               $until = (Get-Date).AddSeconds(10)
               while ((Get-Date) -lt $until) {
                 $p.Refresh()
