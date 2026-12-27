@@ -1735,7 +1735,23 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public class FLB {
-            [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string n);
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            // The window carries its version in the title ("FlowLock 2.0.2"), so
+            // matching on the exact name found nothing and the test threw before
+            // it clicked anything. Find it by the process that started it.
+            public static IntPtr FindByPid(uint pid) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows((h, l) => {
+                uint p = 0; GetWindowThreadProcessId(h, out p);
+                if (p == pid && IsWindowVisible(h) && GetWindowText(h, new System.Text.StringBuilder(8), 8) > 0) { found = h; return false; }
+                return true;
+              }, IntPtr.Zero);
+              return found;
+            }
             [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
             [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -1766,7 +1782,7 @@ jobs:
           $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
           Write-Host "TEST block before-click: app-pid=$($st.pid) blockedApps=$($st.blockedApps) names='$($st.blockedNames -join ',')'"
 
-          $h = [FLB]::FindWindow($null, "FlowLock")
+          $h = [FLB]::FindByPid([uint32]$app.Id)
           if ($h -eq [System.IntPtr]::Zero) { throw "no FlowLock window to click" }
           $cr = New-Object FLB+RECT; [void][FLB]::GetClientRect($h, [ref]$cr)
           $org = New-Object FLB+POINT; [void][FLB]::ClientToScreen($h, [ref]$org)
