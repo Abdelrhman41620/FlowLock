@@ -1,0 +1,88 @@
+name: throttle probe (does the cap bite the moment it says it is on)
+
+# One question, asked in numbers: after the app reports the intercept as up,
+# does a download that starts right then actually come through capped? The
+# build test waits six seconds and pulls once, which passed eight times out of
+# nine and then let a 500 KB download through at 2714 KB/s. This asks it eight
+# times in a row and prints every measurement, so a window shows up as a
+# pattern instead of a single bad run.
+#
+# It never fails on a bad number: it is a probe, and the numbers are the result.
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch dependencies
+        shell: pwsh
+        run: ./scripts/fetch_deps.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_BUILD=${{ github.sha }}
+      - name: Build
+        run: cmake --build build
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/FlowLock | Out-Null
+          Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
+          Copy-Item LICENSE, README.md dist/FlowLock/ -ErrorAction SilentlyContinue
+      - name: Probe
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+
+          $big   = "https://speed.cloudflare.com/__down?bytes=3000000"
+          $small = "https://speed.cloudflare.com/__down?bytes=500000"
+
+          # Baseline with the app not running at all: what an uncapped line does.
+          $t0 = Get-Date
+          Invoke-WebRequest $big -OutFile $env:TEMP\probe-base.bin -TimeoutSec 120
+          $base = ((Get-Date) - $t0).TotalSeconds
+          $baseRate = [math]::Round((Get-Item $env:TEMP\probe-base.bin).Length / 1024 / $base, 1)
+          Write-Host "PROBE baseline seconds=$([math]::Round($base,2)) rate=$baseRate KB/s (no app running)"
+
+          '{"rules":{"pwsh.exe":{"downKB":200,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
+
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          $ready = -1.0
+          $readyThrottled = -1
+          while ($sw.Elapsed.TotalSeconds -lt 40) {
+            $s = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if ($s -and $s.interceptOn) {
+              $ready = $sw.Elapsed.TotalSeconds
+              $readyThrottled = [int]$s.throttledApps
+              break
+            }
+            Start-Sleep -Milliseconds 50
+          }
+          Write-Host "PROBE app says interceptOn after=$([math]::Round($ready,2))s throttledApps=$readyThrottled"
+
+          $unshaped = 0
+          for ($i = 1; $i -le 8; $i++) {
+            $before = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            $bThr = if ($before) { [int]$before.throttledApps } else { -1 }
+            $t0 = Get-Date
+            try { Invoke-WebRequest $small -OutFile $env:TEMP\probe-run.bin -TimeoutSec 60 }
+            catch { Write-Host "PROBE run=$i error $($_.Exception.Message)" }
+            $lim = ((Get-Date) - $t0).TotalSeconds
+            $sz = (Get-Item $env:TEMP\probe-run.bin -ErrorAction SilentlyContinue).Length
+            $rate = if ($lim -gt 0) { [math]::Round($sz / 1024 / $lim, 1) } else { 0 }
+            if ($rate -gt 400) { $unshaped++ }
+            Write-Host "PROBE run=$i at=$([math]::Round($sw.Elapsed.TotalSeconds,2))s seconds=$([math]::Round($lim,3)) size=$sz rate=$rate KB/s throttledApps-before=$bThr"
+            Start-Sleep -Milliseconds 300
+          }
+
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "PROBE verdict: $unshaped of 8 runs over 400 KB/s against a 200 KB/s cap (baseline was $baseRate KB/s)"
