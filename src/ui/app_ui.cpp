@@ -491,6 +491,30 @@ bool ToggleRow(const char* id, bool* v, const char* label, const Theme& t, float
   return changed;
 }
 
+// A switch with its label after it, as the English pages write them: the
+// switch first, the sentence beside it. In Arabic the row has to start from the
+// right edge, so the label is placed there and the switch sits immediately to
+// its left. Drawing the switch first and only right-aligning the label left a
+// gap as wide as the card between a control and the words that name it.
+bool ToggleEndRow(const char* id, bool* v, const char* label, const Theme& t, float scale) {
+  if (gRtl) {
+    const float maxX = ImGui::GetWindowContentRegionMax().x;
+    const float lw = ImGui::CalcTextSize(label).x;
+    const float tw = ImGui::GetFrameHeight() * 0.78f * 1.85f;
+    const float gap = 16 * scale;
+    ImGui::AlignTextToFramePadding();
+    const float labelX = maxX - lw;
+    if (labelX > ImGui::GetCursorPosX()) ImGui::SetCursorPosX(labelX);
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), labelX - gap - tw));
+    return Toggle(id, v, t);
+  }
+  const bool changed = Toggle(id, v, t);
+  ImGui::SameLine(0, 16 * scale);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(label);
+  return changed;
+}
 // Wraps a paragraph by hand so every line can be placed against the right
 // edge; ImGui's own wrapper only ever starts lines at the left margin.
 void TxtWrap(const char* s) {
@@ -3131,31 +3155,23 @@ void UiRuntime::drawGame() {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     Txt(Tr("bg_limit", lang));
     ImGui::PopStyleColor();
+    if (gRtl) ItemRight(320 * scale_);
     ImGui::SetNextItemWidth(320 * scale_);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * scale_, 5 * scale_));
     if (ImGui::SliderInt("##bg", &bg, 8, 1024, "%d KB/s")) changed = true;
     ImGui::PopStyleVar();
   }
   ImGui::Dummy(ImVec2(0, 6));
-  if (Toggle("##ov", &ov, t)) changed = true;
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("overlay_btn", lang));
+  if (ToggleEndRow("##ov", &ov, Tr("overlay_btn", lang), t, scale_)) changed = true;
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("overlay_hint", lang));
   Txt(Tr("gm_hotkey", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 6));
-  if (Toggle("##autogm", &autoGm, t)) changed = true;
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("autogm_btn", lang));
+  if (ToggleEndRow("##autogm", &autoGm, Tr("autogm_btn", lang), t, scale_)) changed = true;
   TxtBody(Tr("autogm_hint", lang));
   ImGui::Dummy(ImVec2(0, 6));
-  if (Toggle("##osdin", &osdIn, t)) changed = true;
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("osd_btn", lang));
+  if (ToggleEndRow("##osdin", &osdIn, Tr("osd_btn", lang), t, scale_)) changed = true;
   TxtBody(Tr("osd_hint", lang));
   {
     const char* lay[3] = {"osd_row", "osd_stack", "osd_grid"};
@@ -3358,25 +3374,13 @@ void UiRuntime::drawPing() {
   drawPingHero(t, lang, availW, heroH, th);
   ImGui::Dummy(ImVec2(0, gap));
   CardBeginAuto("##pingctl", availW, t, scale_);
-  if (gRtl) {
-    // Mirrored: the switch sits at the far end, the label against the right.
-    if (Toggle("##pg", &on, t)) changed = true;
-    ImGui::SameLine(0, 16 * scale_);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-    TxtEnd(Tr("ping_toggle", lang));
-    ImGui::PopStyleColor();
-  } else {
-    ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-    Txt(Tr("ping_toggle", lang));
-    ImGui::PopStyleColor();
-    ImGui::SameLine(0, 16 * scale_);
-    if (Toggle("##pg", &on, t)) changed = true;
-  }
+  if (ToggleEndRow("##pg", &on, Tr("ping_toggle", lang), t, scale_)) changed = true;
   TxtBody(Tr("ping_hint", lang));
   ImGui::Dummy(ImVec2(0, 4 * scale_));
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   Txt(Tr("ping_target", lang));
   ImGui::PopStyleColor();
+  if (gRtl) ItemRight(260 * scale_);
   ImGui::SetNextItemWidth(260 * scale_);
   ItemRight(260 * scale_);
   if (ImGui::InputText("##pt", target, sizeof target)) changed = true;
@@ -3666,6 +3670,7 @@ void UiRuntime::drawSettings() {
   if (!lookShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
   CardBeginAuto("##setlook", lookW, t, scale_);
   Txt(Tr("theme", lang));
+  if (gRtl) ItemRight(300 * scale_);
   ImGui::SetNextItemWidth(300 * scale_);
   // The two glass palettes are named in the interface's own language. The
   // older palettes keep their names: the design did not rename them.
@@ -4453,10 +4458,7 @@ void UiRuntime::drawSaveMode() {
 
   CardBeginAuto("##saver", cardW, t, scale_);
   CardTitle(Tr("saver_title", lang), nullptr, t, scale_);
-  if (Toggle("##saveron", &on, t)) changed = true;
-  ImGui::SameLine();
-  ImGui::AlignTextToFramePadding();
-  TxtEnd(Tr("saver_lbl", lang));
+  if (ToggleEndRow("##saveron", &on, Tr("saver_lbl", lang), t, scale_)) changed = true;
   if (!on || (mode == 0)) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     TxtWrap(Tr("saver_off_note", lang));
