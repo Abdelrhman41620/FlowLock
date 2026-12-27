@@ -2338,6 +2338,67 @@ jobs:
           } finally {
             Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
           }
+      - name: Save Mode keeps a tray app alive (Telegram, real bytes)
+        shell: pwsh
+        timeout-minutes: 14
+        run: |
+          # The user's report: with Save Mode on, Telegram showed no traffic at
+          # all, and the browser and Discord were fine. Telegram is a chat client
+          # that closes to the tray, so it has no window on screen - which is
+          # exactly what the choke used to require. This test puts a real
+          # Telegram on the machine, lets it connect, closes its window, turns
+          # Choke on, and reads Telegram's own bytes from the app's state file.
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Get-Process FlowLock,Telegram -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+
+          $setup = Join-Path $env:TEMP "tsetup.exe"
+          if (-not (Test-Path $setup)) {
+            Invoke-WebRequest "https://telegram.org/dl/desktop/win64" -OutFile $setup -TimeoutSec 180
+          }
+          Write-Host "TEST telegram installer $((Get-Item $setup).Length) bytes"
+          Start-Process $setup -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait
+          $tgExe = Join-Path $env:APPDATA "Telegram Desktop\Telegram.exe"
+          if (-not (Test-Path $tgExe)) { throw "Telegram did not install at $tgExe" }
+
+          # Choke is on before the app starts, so nothing is grandfathered in.
+          '{"saverOn":true,"saverMode":1,"lang":0,"theme":0}' | Set-Content (Join-Path $dir "config.json")
+          $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 8
+          if ($app.HasExited) { throw "FlowLock exited on start" }
+
+          $tg = Start-Process $tgExe -PassThru
+          Start-Sleep -Seconds 25
+          function Read-Apps {
+            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            return @($st.apps)
+          }
+          $rows = Read-Apps
+          $row = $rows | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
+          Write-Host "TEST telegram before-close name=$($row.name) down=$([math]::Round($row.downBps,0)) choke=$($row.choke) (must be seen with bytes moving)"
+          if (-not $row) { throw "Telegram never appeared in the app's own table - it is not being counted at all" }
+          if ($row.downBps -le 0) { Write-Host "TEST telegram has no traffic yet, waiting" ; Start-Sleep -Seconds 15; $rows = Read-Apps; $row = $rows | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1 }
+
+          # Close its window: Telegram goes to the tray, which is how he runs it.
+          $p2 = Get-Process Telegram -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($p2) { [void]$p2.CloseMainWindow() }
+          Start-Sleep -Seconds 12
+          $alive = Get-Process Telegram -ErrorAction SilentlyContinue
+          if (-not $alive) { throw "Telegram quit instead of going to the tray; the test cannot say anything" }
+          $before = (Read-Apps) | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
+          Start-Sleep -Seconds 20
+          $after = (Read-Apps) | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
+          Write-Host "TEST telegram in tray choke=$($after.choke) downBps $([math]::Round($before.downBps,0)) -> $([math]::Round($after.downBps,0))"
+          if ($after.choke -eq 2) { throw "Save Mode cut Telegram once its window closed - the silent dead app the user reported" }
+          if ($after.downBps -le 0 -and $before.downBps -le 0) { throw "Telegram has no traffic with Save Mode on" }
+          Write-Host "TEST telegram PASS (kept its network after closing to the tray)"
+
+          Get-Process Telegram -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
         run: |
