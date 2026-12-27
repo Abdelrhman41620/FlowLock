@@ -1734,9 +1734,23 @@ jobs:
           $t0 = Get-Date; Invoke-WebRequest $url -OutFile $env:TEMP\a.bin -TimeoutSec 120; $base = ((Get-Date) - $t0).TotalSeconds
           Write-Host "TEST baseline seconds=$base size=$((Get-Item $env:TEMP\a.bin).Length)"
           $dir = Join-Path $env:APPDATA "FlowLock"; New-Item -ItemType Directory -Force $dir | Out-Null
+          # An instance left running by an earlier step owns the config and the
+          # status file: a second launch exits on the single-instance mutex, the
+          # rule written below is never loaded by the instance that is shaping,
+          # and the download runs uncapped while status.json still says the
+          # intercept is on. That is a stale instance, not a broken cap, and it
+          # cost a release build a false red once. Clear it, then prove the app
+          # answering is the one this step started.
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
           '{"rules":{"pwsh.exe":{"downKB":200,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 6
+          $who = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+          if (-not $who) { throw "the app wrote no status.json" }
+          Write-Host "TEST instance started=$($p.Id) answering=$($who.pid)"
+          if ([int]$who.pid -ne $p.Id) { throw "another FlowLock instance answered (pid $($who.pid), this step started $($p.Id)): a stale instance owns the config, so this run says nothing about the cap" }
           # With a rule in force the intercept is open, so this is where the queue
           # time the driver actually applied can be read: WinDivert refuses
           # anything under its floor without saying so, which is how the shaping
