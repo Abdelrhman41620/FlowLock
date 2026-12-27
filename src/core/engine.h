@@ -260,6 +260,9 @@ class Engine {
     int saverMode = 0;  // 0 Soft, 1 Choke
     std::unordered_set<std::string> chokeKeep;
     std::unordered_set<uint32_t> chokeVisiblePids;  // processes with a window on screen
+    // Programs that had a window in the last ten minutes, by name. A chat client
+    // that closes to the tray is still the program he is using.
+    std::unordered_set<std::string> chokeRecentNames;
   };
 
   void netLoop();
@@ -410,6 +413,12 @@ class Engine {
   // The scan's own state, so it belongs to the engine rather than to a static
   // inside the loop that fills it.
   std::unordered_set<uint32_t> visiblePids_;
+  // When each program was last on screen. A program that closes to the tray -
+  // Telegram does, and so do most chat and game clients - has no visible window
+  // any more, and a choke that only allows what it can see takes that program's
+  // network away while he is still using it. The window stays a door for a
+  // while after it is gone.
+  std::unordered_map<std::string, std::chrono::steady_clock::time_point> seenOnScreen_;
   std::chrono::steady_clock::time_point lastVisibleScan_{};
   mutable std::mutex chokeMu_;
   std::vector<std::string> chokeExempt_;

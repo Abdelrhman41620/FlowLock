@@ -1593,7 +1593,11 @@ void Engine::applyPolicy(Proc& p, const Policy& pol, bool pingActive) {
                IsTunnelProcess(p.name) || (p.name == "flowlock.exe") || (p.name == "unknown") || systemPath;
     const std::string chExempt = pol.saverApp.empty() ? pol.saverFg : pol.saverApp;
     cf.inFront = !chExempt.empty() && p.name == chExempt;
-    cf.visible = pol.chokeVisiblePids.count(p.pid) > 0;
+    // A program that was on screen in the last ten minutes keeps its network
+    // even after it puts its window away. Without this, a chat client that
+    // closes to the tray went silent the moment he closed it, with the screen
+    // still saying the mode was on and nothing saying why.
+    cf.visible = pol.chokeVisiblePids.count(p.pid) > 0 || pol.chokeRecentNames.count(p.name) > 0;
     cf.keep = pol.chokeKeep.count(p.name) > 0;
     chokeNow = saver::ChokeDecide(cf) == saver::ChokeAllow ? 1 : 2;
   }
@@ -2146,6 +2150,20 @@ void Engine::controlLoop() {
       visiblePids_.clear();
       EnumWindows(CollectVisiblePids, (LPARAM)&visiblePids_);
       lastVisibleScan_ = now;
+      // Remember which programs these are, not just their pids: the pid of a
+      // program that closed to the tray is the same pid, but the window is
+      // gone, and the name is what the choke decides on.
+      {
+        std::lock_guard<std::mutex> dl(detMu_);
+        for (uint32_t vp : visiblePids_) {
+          auto it = detPidName_.find(vp);
+          if (it != detPidName_.end() && !it->second.empty()) seenOnScreen_[it->second] = now;
+        }
+      }
+      for (auto it = seenOnScreen_.begin(); it != seenOnScreen_.end();) {
+        if (std::chrono::duration<double>(now - it->second).count() > 1800.0) it = seenOnScreen_.erase(it);
+        else ++it;
+      }
     }
     auto pol = std::make_shared<Policy>();
     int saverSlowNow = 0;
@@ -2177,7 +2195,12 @@ void Engine::controlLoop() {
       for (auto& k : cfg_.saverKeep) pol->saverKeep.insert(k);
       pol->saverMode = cfg_.saverMode == 1 ? 1 : 0;
       for (auto& k : cfg_.chokeKeep) pol->chokeKeep.insert(k);
-      if (chokeWanted) pol->chokeVisiblePids = visiblePids_;
+      if (chokeWanted) {
+        pol->chokeVisiblePids = visiblePids_;
+        for (const auto& kv : seenOnScreen_)
+          if (std::chrono::duration<double>(now - kv.second).count() < 600.0)
+            pol->chokeRecentNames.insert(kv.first);
+      }
       // The program in front, for Save Mode's exemption. The pid map is the
       // detection snapshot's, refreshed when the foreground changes and every
       // five seconds; when it has no answer the page says nothing is exempt
