@@ -1726,6 +1726,113 @@ jobs:
           Remove-Item $blob -Force -ErrorAction SilentlyContinue
           Write-Host "TEST ping delta-p50-ms=$([math]::Round($b.p50 - $a.p50, 1)) delta-p95-ms=$([math]::Round($b.p95 - $a.p95, 1)) (clamp-on minus off)"
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: Apps block switch test (a real click on a real row, real traffic, and a restart)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class FLB {
+            [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string n);
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+            [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+          }
+          "@
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+
+          # A real program with a real name, downloading for real: the switch on
+          # its row is what this clicks.
+          $name = "fl-blocktest.exe"
+          $tool = Join-Path $env:TEMP $name
+          Copy-Item "$env:WINDIR\System32\curl.exe" $tool -Force
+          $url = "https://speed.cloudflare.com/__down?bytes=80000000"
+
+          $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0" -PassThru
+          Start-Sleep -Seconds 5
+          if ($app.HasExited) { throw "the app exited on start" }
+          $dl = Start-Process $tool -ArgumentList "-s","-o","$env:TEMP\b1.bin","--max-time","180","--limit-rate","3M",$url -PassThru
+          Start-Sleep -Seconds 5
+          $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+          Write-Host "TEST block before-click: app-pid=$($st.pid) blockedApps=$($st.blockedApps) names='$($st.blockedNames -join ',')'"
+
+          $h = [FLB]::FindWindow($null, "FlowLock")
+          if ($h -eq [System.IntPtr]::Zero) { throw "no FlowLock window to click" }
+          $cr = New-Object FLB+RECT; [void][FLB]::GetClientRect($h, [ref]$cr)
+          $org = New-Object FLB+POINT; [void][FLB]::ClientToScreen($h, [ref]$org)
+          $cw = $cr.Right - $cr.Left; $ch = $cr.Bottom - $cr.Top
+          Write-Host "TEST block client=${cw}x${ch} origin=$($org.X),$($org.Y)"
+          # The switch is the last control in the row, at the reading end; the
+          # first row sits just under the card title. Rows are walked from there
+          # because how many rows fit decides the row height.
+          $sx = [int]($org.X + $cw * 0.918)
+          $hit = $false
+          for ($k = 0; $k -lt 6 -and -not $hit; $k++) {
+            $sy = [int]($org.Y + $ch * (0.571 + 0.080 * $k))
+            [void][FLB]::SetCursorPos($sx, $sy)
+            Start-Sleep -Milliseconds 350
+            [FLB]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 80
+            [FLB]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 1500
+            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            $names = @($st.blockedNames)
+            Write-Host "TEST block click row=$k at=$sx,$sy blockedApps=$($st.blockedApps) names='$($names -join ',')'"
+            if ($names -contains $name) { $hit = $true }
+          }
+          if (-not $hit) { throw "clicking the switch on the rows never blocked $name - the switch is dead or the row was not found" }
+
+          # The block has to be real: the download that was running must stop.
+          $s1 = (Get-Item "$env:TEMP\b1.bin" -ErrorAction SilentlyContinue).Length
+          Start-Sleep -Seconds 4
+          $s2 = (Get-Item "$env:TEMP\b1.bin" -ErrorAction SilentlyContinue).Length
+          Write-Host "TEST block in-flight bytes $s1 -> $s2 (must stop growing)"
+          if ($s2 -gt $s1 + 200000) { throw "the download kept going after the block: $s1 -> $s2 bytes" }
+
+          # A fresh download from the same program must fail.
+          $again = Start-Process $tool -ArgumentList "-s","-o","$env:TEMP\b2.bin","--max-time","20",$url -PassThru -Wait
+          $b2 = (Get-Item "$env:TEMP\b2.bin" -ErrorAction SilentlyContinue).Length
+          Write-Host "TEST block fresh download exit=$($again.ExitCode) bytes=$b2 (must fail, or be a sliver)"
+          if ($again.ExitCode -eq 0 -and $b2 -gt 200000) { throw "a fresh download got through a blocked program: $b2 bytes" }
+
+          # The row says so, in the app's own words.
+          $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+          Write-Host "TEST block row state: blockedApps=$($st.blockedApps) names='$($st.blockedNames -join ',')'"
+
+          # And it survives a restart, from the config it wrote.
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          $cfg = Get-Content (Join-Path $dir "config.json") -Raw | ConvertFrom-Json
+          $rule = $cfg.rules.$name
+          Write-Host "TEST block saved rule: block=$($rule.block) downKB=$($rule.downKB) upKB=$($rule.upKB)"
+          if (-not $rule.block) { throw "the switch did not write a block rule for $name" }
+          $app2 = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0" -PassThru
+          Start-Sleep -Seconds 6
+          $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+          $names = @($st.blockedNames)
+          Write-Host "TEST block after-restart: pid=$($st.pid) blockedApps=$($st.blockedApps) names='$($names -join ',')'"
+          if (-not ($names -contains $name)) { throw "the block did not come back after a restart" }
+          $after = Start-Process $tool -ArgumentList "-s","-o","$env:TEMP\b3.bin","--max-time","20",$url -PassThru -Wait
+          $b3 = (Get-Item "$env:TEMP\b3.bin" -ErrorAction SilentlyContinue).Length
+          Write-Host "TEST block after-restart download exit=$($after.ExitCode) bytes=$b3 (must fail, or be a sliver)"
+          if ($after.ExitCode -eq 0 -and $b3 -gt 200000) { throw "a blocked program downloaded after a restart: $b3 bytes" }
+
+          # Leave the machine as it was for the steps after this one.
+          Stop-Process -Id $app2.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Write-Host "TEST block PASS"
+
       - name: Throttle test (real traffic through WinDivert)
         shell: pwsh
         timeout-minutes: 8
