@@ -605,8 +605,11 @@ jobs:
           Get-Content (Join-Path $env:APPDATA "FlowLock\matchping-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST matchping $_" }
       - name: "Light mode test (no driver: detection, button, real firewall block)"
         shell: pwsh
-        timeout-minutes: 8
+        timeout-minutes: 14
         run: |
+          # Invoke-WebRequest draws a progress bar per chunk and turns a pull into
+          # minutes of drawing for a check that needs a few MB.
+          $ProgressPreference = "SilentlyContinue"
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           Add-Type -Namespace FL -Name WL -MemberDefinition @'
           [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string name);
@@ -696,7 +699,7 @@ jobs:
             Write-Host "TEST light blocked-new-conn curl exit=$($c.ExitCode) size=$((Get-Item $env:TEMP\l2b.bin -ErrorAction SilentlyContinue).Length) of 50000000 (must fail or be partial = block works)"
             Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
             Remove-Item "$env:TEMP\l2.bin" -Force -ErrorAction SilentlyContinue
-            $t0 = Get-Date; $r2 = "fail"; try { Invoke-WebRequest $url -OutFile $env:TEMP\l3.bin -TimeoutSec 60; $r2 = "ok" } catch { $r2 = "fail" }
+            $t0 = Get-Date; $r2 = "fail"; try { Invoke-WebRequest "https://speed.cloudflare.com/__down?bytes=5000000" -OutFile $env:TEMP\l3.bin -TimeoutSec 60; $r2 = "ok" } catch { $r2 = "fail" }
             Write-Host "TEST light allowed-app download=$r2 seconds=$([math]::Round(((Get-Date)-$t0).TotalSeconds,1))"
             Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 8
