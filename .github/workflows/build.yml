@@ -1826,8 +1826,10 @@ jobs:
           if (-not (Test-Path $tgExe)) { throw "Telegram did not install at $tgExe" }
 
           # Choke is on before the app starts, so nothing is grandfathered in.
-          '{"saverOn":true,"saverMode":1,"lang":0,"theme":0}' | Set-Content (Join-Path $dir "config.json")
-          $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          # The app starts with Save Mode off on purpose, so the mode is turned
+          # on from the command line the way the choke live test does it. A
+          # config file alone would leave this test measuring nothing.
+          $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--saver-on","--saver-mode=1","--tray" -PassThru
           Start-Sleep -Seconds 8
           if ($app.HasExited) { throw "FlowLock exited on start" }
           $st0 = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
