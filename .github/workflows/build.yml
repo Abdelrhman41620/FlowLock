@@ -1878,42 +1878,59 @@ jobs:
           # The claim that matters: a block rule for a running program stops its
           # traffic, and taking the rule away lets it flow again. No clicking, so
           # this cannot fail on where a row happens to be.
+          #
+          # The stimulus is the one the choke test proved: a hidden console curl
+          # started BEFORE the app, so it is a running process with no window and
+          # no place on any exempt set. The measurement is the app's own per-app
+          # counter, not a file size, and both cases print whether the downloader
+          # was still alive - a dead stimulus measures nothing.
+          $ErrorActionPreference = "Stop"
           $dir = Join-Path $env:APPDATA "FlowLock"
           New-Item -ItemType Directory -Force $dir | Out-Null
-          $name = "fl-blocktest.exe"
-          $tool = Join-Path $env:TEMP $name
-          Copy-Item "$env:WINDIR\System32\curl.exe" $tool -Force
+          $status = Join-Path $dir "status.json"
           $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
+          $tool = Join-Path $env:TEMP "fl-blocktest.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $tool -Force
+
+          function Down($st, $n) {
+            $row = $st.apps | Where-Object { $_.name -eq $n } | Select-Object -First 1
+            if ($null -eq $row -or $null -eq $row.totalDown) { return 0 }
+            return [int64]$row.totalDown
+          }
 
           function Run-Case($blocked) {
-            Get-Process FlowLock,$name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Get-Process -Name "fl-blocktest" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 3
-            Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+            Remove-Item $status -Force -ErrorAction SilentlyContinue
             $cfg = if ($blocked) { '{"rules":{"fl-blocktest.exe":{"block":true}},"lang":0,"theme":0}' } else { '{"lang":0,"theme":0}' }
             $cfg | Set-Content (Join-Path $dir "config.json")
-            $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
-            Start-Sleep -Seconds 6
+
+            $dl = Start-Process $tool -ArgumentList "-s","-o","NUL","--max-time","200","--limit-rate","2000k",$url -WindowStyle Hidden -PassThru
+            Start-Sleep -Seconds 3
+            $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray --no-firstrun" -PassThru
+            Start-Sleep -Seconds 10
             if ($app.HasExited) { throw "FlowLock exited on start" }
-            $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
-            Write-Host "TEST rule blocked=$blocked blockedNames='$($st.blockedNames -join ',')' interceptOn=$($st.interceptOn)"
-            $f = Join-Path $env:TEMP "b-$blocked.bin"
-            Remove-Item $f -Force -ErrorAction SilentlyContinue
-            $dl = Start-Process $tool -ArgumentList "-s","-o",$f,"--max-time","300","--limit-rate","2000k",$url -PassThru
-            Start-Sleep -Seconds 6
-            $s1 = (Get-Item $f -ErrorAction SilentlyContinue).Length
-            Start-Sleep -Seconds 8
-            $s2 = (Get-Item $f -ErrorAction SilentlyContinue).Length
-            $pv = (Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json).packetVerdicts
-            Write-Host "TEST rule blocked=$blocked bytes $s1 -> $s2 verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
+            if (-not (Test-Path $status)) { throw "FlowLock wrote no status.json" }
+            $st1 = Get-Content $status -Raw | ConvertFrom-Json
+            Write-Host "TEST rule blocked=$blocked blockedNames='$($st1.blockedNames -join ',')' interceptOn=$($st1.interceptOn) alive=$(-not $dl.HasExited)"
+            $d1 = Down $st1 "fl-blocktest.exe"
+            Start-Sleep -Seconds 10
+            $st2 = Get-Content $status -Raw | ConvertFrom-Json
+            $d2 = Down $st2 "fl-blocktest.exe"
+            $pv = $st2.packetVerdicts
+            Write-Host "TEST rule blocked=$blocked totalDown $d1 -> $d2 alive=$(-not $dl.HasExited) verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
             Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2
-            return @{ grew = ($s2 - $s1); from = $s1; to = $s2 }
+            return @{ grew = ($d2 - $d1); from = $d1; to = $d2; alive = (-not $dl.HasExited) }
           }
 
           $b = Run-Case $true
           $o = Run-Case $false
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          if (-not $b.alive) { throw "the blocked case's downloader had already finished - the window measured nothing" }
+          if (-not $o.alive) { throw "the unblocked case's downloader had already finished - the window measured nothing" }
           if ($b.grew -gt 300000) { throw "a blocked program kept downloading: $($b.from) -> $($b.to) bytes with the rule on" }
           if ($o.grew -lt 1000000) { throw "an unblocked program did not download: $($o.from) -> $($o.to) bytes with no rule" }
           Write-Host "TEST rule PASS: blocked grew $($b.grew) bytes, unblocked grew $($o.grew) bytes"
