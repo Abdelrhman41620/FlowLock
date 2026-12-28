@@ -1830,6 +1830,9 @@ jobs:
           $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
           Start-Sleep -Seconds 8
           if ($app.HasExited) { throw "FlowLock exited on start" }
+          $st0 = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+          Write-Host "TEST telegram mode chokeOn=$($st0.chokeOn) saverOn=$($st0.saverOn) (must be True: the test is meaningless without it)"
+          if (-not $st0.chokeOn) { throw "Save Mode Choke is not on, so this test would prove nothing" }
 
           $tg = Start-Process $tgExe -PassThru
           Start-Sleep -Seconds 25
@@ -1843,12 +1846,17 @@ jobs:
           if (-not $row) { throw "Telegram never appeared in the app's own table - it is not being counted at all" }
           if ($row.downBps -le 0) { Write-Host "TEST telegram has no traffic yet, waiting" ; Start-Sleep -Seconds 15; $rows = Read-Apps; $row = $rows | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1 }
 
-          # Close its window: Telegram goes to the tray, which is how he runs it.
+          # Take its window away without closing it: that is the tray case he
+          # reported - the program is running, he is using it, and it has no
+          # window on screen. Closing it would test a program that is not there.
+          if (-not ([System.Management.Automation.PSTypeName]'TgWin').Type) {
+            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class TgWin { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); }'
+          }
           $p2 = Get-Process Telegram -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($p2) { [void]$p2.CloseMainWindow() }
+          if ($p2) { $p2.Refresh(); if ($p2.MainWindowHandle -ne [IntPtr]::Zero) { [void][TgWin]::ShowWindow($p2.MainWindowHandle, 0) } }
           Start-Sleep -Seconds 12
           $alive = Get-Process Telegram -ErrorAction SilentlyContinue
-          if (-not $alive) { throw "Telegram quit instead of going to the tray; the test cannot say anything" }
+          if (-not $alive) { throw "Telegram quit when its window was hidden; the test cannot say anything" }
           $before = (Read-Apps) | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
           Start-Sleep -Seconds 20
           $after = (Read-Apps) | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
