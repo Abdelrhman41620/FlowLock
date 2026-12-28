@@ -1806,10 +1806,7 @@ jobs:
             Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
           }
           if (-not ([System.Management.Automation.PSTypeName]'FG').Type) {
-            Add-Type @"
-            using System; using System.Runtime.InteropServices;
-            public class FG { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
-            "@
+            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class FG { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }'
           }
           function Front($p) {
             $p.Refresh()
