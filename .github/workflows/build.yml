@@ -402,7 +402,7 @@ jobs:
 
           # Traffic that must be cut: a hidden console app, so no window and no
           # place on the exempt set.
-          $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
+          $url = "https://speed.cloudflare.com/__down?bytes=80000000"
           $a = Join-Path $env:TEMP "zz-choke-a.exe"
           Copy-Item "$env:WINDIR\System32\curl.exe" $a -Force
           $pa = Start-Process $a -ArgumentList "-s","-o","NUL","--max-time","150","--limit-rate","2000k",$url -WindowStyle Hidden -PassThru
@@ -880,7 +880,7 @@ jobs:
           # Row-order stability: ONE app instance, two captures, a new online
           # process spawned in between. Existing rows must not move; the new
           # app appends at the bottom. Verified visually from the two shots.
-          $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
+          $url = "https://speed.cloudflare.com/__down?bytes=80000000"
           $mk1 = Join-Path $env:TEMP "zz-order-marker.exe"
           $mk2 = Join-Path $env:TEMP "zz-order-late.exe"
           Copy-Item "$env:WINDIR\System32\curl.exe" $mk1 -Force
@@ -1891,7 +1891,7 @@ jobs:
           $dir = Join-Path $env:APPDATA "FlowLock"
           New-Item -ItemType Directory -Force $dir | Out-Null
           $status = Join-Path $dir "status.json"
-          $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
+          $url = "https://speed.cloudflare.com/__down?bytes=80000000"
           $tool = Join-Path $env:TEMP "fl-blocktest.exe"
           Copy-Item "$env:WINDIR\System32\curl.exe" $tool -Force
           $err = Join-Path $env:TEMP "fl-blocktest.err"
@@ -2023,7 +2023,7 @@ jobs:
           # A download that outlasts the sweep. At 80 MB it finished in half a
           # minute and the row went quiet before the walk reached it, which is
           # why the switch was never found on the row under test.
-          $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
+          $url = "https://speed.cloudflare.com/__down?bytes=80000000"
 
           # Fewer rows means the row this test cares about is on screen without
           # a scroll: the tour started these programs for its pictures, and every
