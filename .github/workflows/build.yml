@@ -1879,11 +1879,11 @@ jobs:
           # traffic, and taking the rule away lets it flow again. No clicking, so
           # this cannot fail on where a row happens to be.
           #
-          # The stimulus is the one the choke test proved: a hidden console curl
-          # started BEFORE the app, so it is a running process with no window and
-          # no place on any exempt set. The measurement is the app's own per-app
-          # counter, not a file size, and both cases print whether the downloader
-          # was still alive - a dead stimulus measures nothing.
+          # Two runs before this one measured nothing and said so: the downloader
+          # was dead in both cases (1 -> 1 bytes, then 0 -> 0 with alive=False),
+          # so the failure was in the stimulus, not in the app. This version
+          # proves the stimulus first, in the open, and prints the downloader's
+          # exit code and stderr when it dies instead of leaving a zero to guess at.
           $ErrorActionPreference = "Stop"
           $dir = Join-Path $env:APPDATA "FlowLock"
           New-Item -ItemType Directory -Force $dir | Out-Null
@@ -1891,11 +1891,23 @@ jobs:
           $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
           $tool = Join-Path $env:TEMP "fl-blocktest.exe"
           Copy-Item "$env:WINDIR\System32\curl.exe" $tool -Force
+          $err = Join-Path $env:TEMP "fl-blocktest.err"
 
           function Down($st, $n) {
             $row = $st.apps | Where-Object { $_.name -eq $n } | Select-Object -First 1
             if ($null -eq $row -or $null -eq $row.totalDown) { return 0 }
             return [int64]$row.totalDown
+          }
+
+          function Start-Dl {
+            Remove-Item $err -Force -ErrorAction SilentlyContinue
+            $p = Start-Process $tool -ArgumentList "-s","-S","-o","NUL","--max-time","240","--limit-rate","2000k","--retry","3","--retry-all-errors",$url -WindowStyle Hidden -RedirectStandardError $err -PassThru
+            Start-Sleep -Seconds 4
+            if ($p.HasExited) {
+              $e = (Get-Content $err -Raw -ErrorAction SilentlyContinue)
+              throw "the downloader died before it moved anything: exit=$($p.ExitCode) stderr=$e"
+            }
+            return $p
           }
 
           function Run-Case($blocked) {
@@ -1906,31 +1918,33 @@ jobs:
             $cfg = if ($blocked) { '{"rules":{"fl-blocktest.exe":{"block":true}},"lang":0,"theme":0}' } else { '{"lang":0,"theme":0}' }
             $cfg | Set-Content (Join-Path $dir "config.json")
 
-            $dl = Start-Process $tool -ArgumentList "-s","-o","NUL","--max-time","200","--limit-rate","2000k",$url -WindowStyle Hidden -PassThru
-            Start-Sleep -Seconds 3
             $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray --no-firstrun" -PassThru
             Start-Sleep -Seconds 10
             if ($app.HasExited) { throw "FlowLock exited on start" }
             if (-not (Test-Path $status)) { throw "FlowLock wrote no status.json" }
+
+            $dl = Start-Dl
             $st1 = Get-Content $status -Raw | ConvertFrom-Json
-            Write-Host "TEST rule blocked=$blocked blockedNames='$($st1.blockedNames -join ',')' interceptOn=$($st1.interceptOn) alive=$(-not $dl.HasExited)"
             $d1 = Down $st1 "fl-blocktest.exe"
-            Start-Sleep -Seconds 10
+            Write-Host "TEST rule blocked=$blocked seen=$((($st1.apps | Where-Object { $_.name -eq 'fl-blocktest.exe' }) | Measure-Object).Count) blockedNames='$($st1.blockedNames -join ',')' interceptOn=$($st1.interceptOn)"
+            Start-Sleep -Seconds 12
+            if ($dl.HasExited) {
+              $e = (Get-Content $err -Raw -ErrorAction SilentlyContinue)
+              throw "the downloader died during the window: exit=$($dl.ExitCode) stderr=$e"
+            }
             $st2 = Get-Content $status -Raw | ConvertFrom-Json
             $d2 = Down $st2 "fl-blocktest.exe"
             $pv = $st2.packetVerdicts
-            Write-Host "TEST rule blocked=$blocked totalDown $d1 -> $d2 alive=$(-not $dl.HasExited) verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
+            Write-Host "TEST rule blocked=$blocked totalDown $d1 -> $d2 alive=True verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
             Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2
-            return @{ grew = ($d2 - $d1); from = $d1; to = $d2; alive = (-not $dl.HasExited) }
+            return @{ grew = ($d2 - $d1); from = $d1; to = $d2 }
           }
 
           $b = Run-Case $true
           $o = Run-Case $false
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
-          if (-not $b.alive) { throw "the blocked case's downloader had already finished - the window measured nothing" }
-          if (-not $o.alive) { throw "the unblocked case's downloader had already finished - the window measured nothing" }
           if ($b.grew -gt 300000) { throw "a blocked program kept downloading: $($b.from) -> $($b.to) bytes with the rule on" }
           if ($o.grew -lt 1000000) { throw "an unblocked program did not download: $($o.from) -> $($o.to) bytes with no rule" }
           Write-Host "TEST rule PASS: blocked grew $($b.grew) bytes, unblocked grew $($o.grew) bytes"
