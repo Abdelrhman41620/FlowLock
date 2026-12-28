@@ -1910,6 +1910,26 @@ jobs:
             return $p
           }
 
+          # Pre-flight, with no app involved: if a renamed curl cannot pull bytes
+          # on this runner at all, every measurement below is a zero that means
+          # nothing. This says which of the two it is before anything is claimed.
+          Remove-Item $err -Force -ErrorAction SilentlyContinue
+          $probe = Join-Path $env:TEMP "fl-blocktest-probe.bin"
+          Remove-Item $probe -Force -ErrorAction SilentlyContinue
+          $pp = Start-Process $tool -ArgumentList "-s","-S","-o",$probe,"--max-time","20","--limit-rate","2000k",$url -WindowStyle Hidden -RedirectStandardError $err -PassThru
+          Start-Sleep -Seconds 5
+          $pg = (Get-Item $probe -ErrorAction SilentlyContinue).Length
+          if ($null -eq $pg) { $pg = 0 }
+          Write-Host "TEST rule preflight alive=$(-not $pp.HasExited) bytes=$pg"
+          if ($pg -lt 100000) {
+            $e = (Get-Content $err -Raw -ErrorAction SilentlyContinue)
+            Stop-Process -Id $pp.Id -Force -ErrorAction SilentlyContinue
+            throw "a renamed curl pulled $pg bytes in 5s with no app running: exit=$($pp.ExitCode) stderr=$e"
+          }
+          Stop-Process -Id $pp.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item $probe -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+
           function Run-Case($blocked) {
             Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             Get-Process -Name "fl-blocktest" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
