@@ -760,8 +760,13 @@ void Engine::flowLoop() {
       Sleep(5);
       continue;
     }
-    uint64_t key = ((uint64_t)addr.Flow.Protocol << 32) | ((uint64_t)addr.Flow.LocalPort << 16) |
-                   (uint64_t)addr.Flow.RemotePort;
+    // WinDivert reports every port in network byte order; the packet path
+    // converts with WinDivertHelperNtohs before it looks a flow up. Without the
+    // same conversion here the two key spaces never met, so this table was dead
+    // weight and every lookup fell through to the slower port table.
+    const uint16_t fl = WinDivertHelperNtohs(addr.Flow.LocalPort);
+    const uint16_t fr = WinDivertHelperNtohs(addr.Flow.RemotePort);
+    uint64_t key = ((uint64_t)addr.Flow.Protocol << 32) | ((uint64_t)fl << 16) | (uint64_t)fr;
     std::lock_guard<std::mutex> lk(flowMu_);
     if (addr.Event == WINDIVERT_EVENT_FLOW_ESTABLISHED) {
       // The remote address is kept with the entry: a local port reused by a
