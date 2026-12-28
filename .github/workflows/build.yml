@@ -106,68 +106,6 @@ jobs:
             if (-not (Test-Path (Join-Path $dst $need))) { throw "bundled client incomplete: $need" }
           }
 
-      - name: OpenVPN over TCP 443 connect test (the bundled client, the app's own path)
-        shell: pwsh
-        timeout-minutes: 14
-        run: |
-          # The same test as the L2TP one, but through the bundled client: the app
-          # writes the relay's config with proto tcp and port 443, starts the
-          # client it ships with, and proves traffic leaves from the relay.
-          $ErrorActionPreference = 'Stop'
-          foreach ($f in @('dist/FlowLock/openvpn/openvpn.exe','dist/FlowLock/openvpn/tapctl.exe',
-                           'dist/FlowLock/openvpn/driver/OemVista.inf')) {
-            if (-not (Test-Path $f)) { Write-Host "TEST ovpn-connect MISSING $f"; exit 1 }
-          }
-          $pp = Start-Process pnputil.exe -ArgumentList '/add-driver',"`"$PWD\dist\FlowLock\openvpn\driver\OemVista.inf`"",'/install' -Wait -PassThru -NoNewWindow
-          Write-Host "TEST ovpn-driver pnputil exit=$($pp.ExitCode)"
-          $tapctl = "$PWD\dist\FlowLock\openvpn\tapctl.exe"
-          & $tapctl create --name "FlowLock VPN" 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter $_" }
-          & $tapctl list 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter-list $_" }
-          # The bundled client on its own: if it cannot print its version, it never
-          # had a chance to connect and the app's failure is a packaging problem.
-          & "$PWD\dist\FlowLock\openvpn\openvpn.exe" --version 2>&1 | Select-Object -First 2 | ForEach-Object { Write-Host "TEST ovpn-version $_" }
-          Write-Host "TEST ovpn-version exit=$LASTEXITCODE"
-          # A relay that refuses the login is not this build failing: VPNGate
-          # servers answer AUTH_FAILED when they are full. The app already walks
-          # four relays inside its minute; this is the second round for a list
-          # that went bad while the suite ran. Both transcripts are printed.
-          $txt = Join-Path $env:APPDATA "FlowLock\vpn-connect.txt"
-          # Three relays in three countries: a public relay pool that went bad
-          # for one country is not this build failing, and a whole pipeline run
-          # dies behind this step.
-          $relayCountries = @("JP","KR","TH")
-          $attempt = 0
-          do {
-            $attempt++
-            $cc = $relayCountries[[Math]::Min($attempt - 1, $relayCountries.Count - 1)]
-            if (Test-Path $txt) { Remove-Item $txt -Force }
-            Write-Host "TEST ovpn-connect attempt=$attempt country=$cc"
-            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=$cc","--vpn-mode=ovpn" -PassThru -Wait
-            Write-Host "TEST ovpn-connect exit=$($p.ExitCode) (0 = connected over TCP 443 through the bundled client, watchdog caught a hangup, internet back)"
-            if (Test-Path $txt) { Get-Content $txt | ForEach-Object { Write-Host "TEST ovpn-connect $_" } }
-            else { Write-Host "TEST ovpn-connect NO-TRANSCRIPT" }
-            if ($p.ExitCode -eq 0) { break }
-            if ($attempt -lt $relayCountries.Count) { Write-Host "TEST ovpn-connect retry"; Start-Sleep -Seconds 5 }
-          } while ($attempt -lt $relayCountries.Count)
-          # What the app left behind on disk: the client's own log is the ground
-          # truth about whether the bundled client ever started.
-          $ovpnd = Join-Path $env:ProgramData "FlowLock\openvpn"
-          if (Test-Path $ovpnd) {
-            Get-ChildItem $ovpnd -File | ForEach-Object { Write-Host "TEST ovpn-file $($_.Name) $($_.Length)" }
-            $cf = Join-Path $ovpnd "relay.ovpn"
-            if (Test-Path $cf) { Get-Content $cf -TotalCount 30 | ForEach-Object { Write-Host "TEST ovpn-config $_" } }
-            $ce = Join-Path $ovpnd "client-err.txt"
-            if (Test-Path $ce) { Get-Content $ce -Tail 25 | ForEach-Object { Write-Host "TEST ovpn-stderr $_" } }
-            else { Write-Host "TEST ovpn-stderr NONE" }
-            $cl = Join-Path $ovpnd "client.log"
-            if (Test-Path $cl) { Get-Content $cl -Tail 25 | ForEach-Object { Write-Host "TEST ovpn-clientlog $_" } }
-            else { Write-Host "TEST ovpn-clientlog NONE" }
-          } else { Write-Host "TEST ovpn-file NONE" }
-          Get-Process openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          & $tapctl delete "FlowLock VPN" 2>&1 | Out-Null
-          # A failed run must be a failed step, not a green tick.
-          if ($p.ExitCode -ne 0) { Write-Host "TEST ovpn-connect GATE-FAILED"; exit 1 }
-
       - name: Relay config guard self-test (hostile relay configs are refused)
         shell: pwsh
         timeout-minutes: 3
@@ -1785,6 +1723,68 @@ jobs:
           Remove-Item $blob -Force -ErrorAction SilentlyContinue
           Write-Host "TEST ping delta-p50-ms=$([math]::Round($b.p50 - $a.p50, 1)) delta-p95-ms=$([math]::Round($b.p95 - $a.p95, 1)) (clamp-on minus off)"
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: OpenVPN over TCP 443 connect test (the bundled client, the app's own path)
+        shell: pwsh
+        timeout-minutes: 14
+        run: |
+          # The same test as the L2TP one, but through the bundled client: the app
+          # writes the relay's config with proto tcp and port 443, starts the
+          # client it ships with, and proves traffic leaves from the relay.
+          $ErrorActionPreference = 'Stop'
+          foreach ($f in @('dist/FlowLock/openvpn/openvpn.exe','dist/FlowLock/openvpn/tapctl.exe',
+                           'dist/FlowLock/openvpn/driver/OemVista.inf')) {
+            if (-not (Test-Path $f)) { Write-Host "TEST ovpn-connect MISSING $f"; exit 1 }
+          }
+          $pp = Start-Process pnputil.exe -ArgumentList '/add-driver',"`"$PWD\dist\FlowLock\openvpn\driver\OemVista.inf`"",'/install' -Wait -PassThru -NoNewWindow
+          Write-Host "TEST ovpn-driver pnputil exit=$($pp.ExitCode)"
+          $tapctl = "$PWD\dist\FlowLock\openvpn\tapctl.exe"
+          & $tapctl create --name "FlowLock VPN" 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter $_" }
+          & $tapctl list 2>&1 | ForEach-Object { Write-Host "TEST ovpn-adapter-list $_" }
+          # The bundled client on its own: if it cannot print its version, it never
+          # had a chance to connect and the app's failure is a packaging problem.
+          & "$PWD\dist\FlowLock\openvpn\openvpn.exe" --version 2>&1 | Select-Object -First 2 | ForEach-Object { Write-Host "TEST ovpn-version $_" }
+          Write-Host "TEST ovpn-version exit=$LASTEXITCODE"
+          # A relay that refuses the login is not this build failing: VPNGate
+          # servers answer AUTH_FAILED when they are full. The app already walks
+          # four relays inside its minute; this is the second round for a list
+          # that went bad while the suite ran. Both transcripts are printed.
+          $txt = Join-Path $env:APPDATA "FlowLock\vpn-connect.txt"
+          # Three relays in three countries: a public relay pool that went bad
+          # for one country is not this build failing, and a whole pipeline run
+          # dies behind this step.
+          $relayCountries = @("JP","KR","TH")
+          $attempt = 0
+          do {
+            $attempt++
+            $cc = $relayCountries[[Math]::Min($attempt - 1, $relayCountries.Count - 1)]
+            if (Test-Path $txt) { Remove-Item $txt -Force }
+            Write-Host "TEST ovpn-connect attempt=$attempt country=$cc"
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=$cc","--vpn-mode=ovpn" -PassThru -Wait
+            Write-Host "TEST ovpn-connect exit=$($p.ExitCode) (0 = connected over TCP 443 through the bundled client, watchdog caught a hangup, internet back)"
+            if (Test-Path $txt) { Get-Content $txt | ForEach-Object { Write-Host "TEST ovpn-connect $_" } }
+            else { Write-Host "TEST ovpn-connect NO-TRANSCRIPT" }
+            if ($p.ExitCode -eq 0) { break }
+            if ($attempt -lt $relayCountries.Count) { Write-Host "TEST ovpn-connect retry"; Start-Sleep -Seconds 5 }
+          } while ($attempt -lt $relayCountries.Count)
+          # What the app left behind on disk: the client's own log is the ground
+          # truth about whether the bundled client ever started.
+          $ovpnd = Join-Path $env:ProgramData "FlowLock\openvpn"
+          if (Test-Path $ovpnd) {
+            Get-ChildItem $ovpnd -File | ForEach-Object { Write-Host "TEST ovpn-file $($_.Name) $($_.Length)" }
+            $cf = Join-Path $ovpnd "relay.ovpn"
+            if (Test-Path $cf) { Get-Content $cf -TotalCount 30 | ForEach-Object { Write-Host "TEST ovpn-config $_" } }
+            $ce = Join-Path $ovpnd "client-err.txt"
+            if (Test-Path $ce) { Get-Content $ce -Tail 25 | ForEach-Object { Write-Host "TEST ovpn-stderr $_" } }
+            else { Write-Host "TEST ovpn-stderr NONE" }
+            $cl = Join-Path $ovpnd "client.log"
+            if (Test-Path $cl) { Get-Content $cl -Tail 25 | ForEach-Object { Write-Host "TEST ovpn-clientlog $_" } }
+            else { Write-Host "TEST ovpn-clientlog NONE" }
+          } else { Write-Host "TEST ovpn-file NONE" }
+          Get-Process openvpn -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          & $tapctl delete "FlowLock VPN" 2>&1 | Out-Null
+          # A failed run must be a failed step, not a green tick.
+          if ($p.ExitCode -ne 0) { Write-Host "TEST ovpn-connect GATE-FAILED"; exit 1 }
+
       - name: Game detection says no to a maximised app and yes to a game
         shell: pwsh
         timeout-minutes: 10
