@@ -775,7 +775,22 @@ void Engine::flowLoop() {
       uint32_t remote = (addr.Flow.RemoteAddr[1] || addr.Flow.RemoteAddr[2] || addr.Flow.RemoteAddr[3])
                             ? 0u
                             : WinDivertHelperNtohl(addr.Flow.RemoteAddr[0]);
-      flows_[key] = FlowEntry{addr.Flow.ProcessId, remote, Clock::now()};
+      uint64_t remote6 = 0;
+      {
+        const uint8_t* a = (const uint8_t*)addr.Flow.RemoteAddr;
+        uint64_t h = 1469598103934665603ull;
+        for (int b = 0; b < 16; b++) {
+          h ^= a[b];
+          h *= 1099511628211ull;
+        }
+        remote6 = h;
+      }
+      FlowEntry fe;
+      fe.pid = addr.Flow.ProcessId;
+      fe.remote = remote;
+      fe.remote6 = remote6;
+      fe.seen = Clock::now();
+      flows_[key] = fe;
       // Identify the process now, before its first packet needs a decision.
       queueResolve(addr.Flow.ProcessId);
     } else if (addr.Event == WINDIVERT_EVENT_FLOW_DELETED) {
@@ -784,14 +799,18 @@ void Engine::flowLoop() {
   }
 }
 
-uint32_t Engine::lookupPid(uint8_t proto, uint16_t lport, uint16_t rport, uint32_t remote) {
+uint32_t Engine::lookupPid(uint8_t proto, uint16_t lport, uint16_t rport, uint32_t remote,
+                           uint64_t remote6) {
   {
     uint64_t key = ((uint64_t)proto << 32) | ((uint64_t)lport << 16) | rport;
     std::lock_guard<std::mutex> lk(flowMu_);
     auto it = flows_.find(key);
     if (it != flows_.end()) {
       FlowEntry& f = it->second;
-      if (f.remote && remote && f.remote != remote) {
+      if (f.remote6 && remote6 && f.remote6 != remote6) {
+        // Same ports, a different IPv6 server: this entry is another connection.
+        flows_.erase(it);
+      } else if (f.remote && remote && f.remote != remote) {
         // Same local port and port pair, a different server: this entry belongs
         // to a connection that is already gone.
         flows_.erase(it);
@@ -1095,8 +1114,20 @@ void Engine::countPacket(char* data, unsigned len, void* vaddr) {
   uint16_t lport = outbound ? src : dst;
   uint16_t rport = outbound ? dst : src;
   if (lport == 53 || rport == 53 || lport == 67 || rport == 67 || lport == 68 || rport == 68) return;
+  uint64_t r6 = 0;
+  if (ip6) {
+    // The same hash the flow layer stores, so an IPv6 flow is matched to its
+    // own connection and not to whatever used that local port before it.
+    const uint8_t* a = (const uint8_t*)(outbound ? ip6->DstAddr : ip6->SrcAddr);
+    uint64_t h = 1469598103934665603ull;
+    for (int b = 0; b < 16; b++) {
+      h ^= a[b];
+      h *= 1099511628211ull;
+    }
+    r6 = h;
+  }
   uint32_t pid = lookupPid(proto, lport, rport,
-                             ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0);
+                             ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0, r6);
   if (pid <= 4 || pid == selfPid_) return;
   auto p = getProc(pid);
   (outbound ? p->up : p->down).fetch_add(len, std::memory_order_relaxed);
@@ -1170,8 +1201,20 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
       return;
     }
   }
+  uint64_t r6 = 0;
+  if (ip6) {
+    // The same hash the flow layer stores, so an IPv6 flow is matched to its
+    // own connection and not to whatever used that local port before it.
+    const uint8_t* a = (const uint8_t*)(outbound ? ip6->DstAddr : ip6->SrcAddr);
+    uint64_t h = 1469598103934665603ull;
+    for (int b = 0; b < 16; b++) {
+      h ^= a[b];
+      h *= 1099511628211ull;
+    }
+    r6 = h;
+  }
   uint32_t pid = lookupPid(proto, lport, rport,
-                             ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0);
+                             ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0, r6);
   if (pid == selfPid_) {
     sendPacket(data, len, addr);
     return;

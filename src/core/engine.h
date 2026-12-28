@@ -301,7 +301,8 @@ class Engine {
   void swapSniff(const std::string& filter);        // tapMu_ held
   void openInterceptLocked(const std::string& filter);  // tapMu_ held
   std::shared_ptr<Proc> getProc(uint32_t pid);
-  uint32_t lookupPid(uint8_t proto, uint16_t lport, uint16_t rport, uint32_t remote);
+  uint32_t lookupPid(uint8_t proto, uint16_t lport, uint16_t rport, uint32_t remote,
+                     uint64_t remote6 = 0);
   void refreshFallback();
   void applyPolicy(Proc& p, const Policy& pol, bool pingActive);
 
@@ -471,6 +472,11 @@ class Engine {
   struct FlowEntry {
     uint32_t pid = 0;
     uint32_t remote = 0;  // remote IPv4, 0 when unknown (IPv6 or no address)
+    // An IPv6 flow is a different flow from any IPv4 one, and two of them on the
+    // same ports are different flows too. Without this the entry could not tell
+    // them apart, and a reused local port inherited whichever process was there
+    // first - which is how a browser's download was charged to another program.
+    uint64_t remote6 = 0;
     std::chrono::steady_clock::time_point seen{};
   };
   std::unordered_map<uint64_t, FlowEntry> flows_;
