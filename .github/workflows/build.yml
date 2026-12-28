@@ -1920,7 +1920,10 @@ jobs:
           $name = "fl-blocktest.exe"
           $tool = Join-Path $env:TEMP $name
           Copy-Item "$env:WINDIR\System32\curl.exe" $tool -Force
-          $url = "https://speed.cloudflare.com/__down?bytes=80000000"
+          # A download that outlasts the sweep. At 80 MB it finished in half a
+          # minute and the row went quiet before the walk reached it, which is
+          # why the switch was never found on the row under test.
+          $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
 
           # Fewer rows means the row this test cares about is on screen without
           # a scroll: the tour started these programs for its pictures, and every
@@ -1931,7 +1934,7 @@ jobs:
           $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0" -PassThru
           Start-Sleep -Seconds 5
           if ($app.HasExited) { throw "the app exited on start" }
-          $dl = Start-Process $tool -ArgumentList "-s","-o","$env:TEMP\b1.bin","--max-time","180","--limit-rate","3M",$url -PassThru
+          $dl = Start-Process $tool -ArgumentList "-s","-o","$env:TEMP\b1.bin","--max-time","600","--limit-rate","1500k",$url -PassThru
           Start-Sleep -Seconds 5
           $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
           Write-Host "TEST block before-click: app-pid=$($st.pid) blockedApps=$($st.blockedApps) names='$($st.blockedNames -join ',')'"
