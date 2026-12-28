@@ -151,6 +151,10 @@ bool Config::loadText(const std::string& text) {
       games.clear();
       for (auto& g : j["games"]) games.push_back(Lower(g.get<std::string>()));
     }
+    if (j.contains("gameExclude") && j["gameExclude"].is_array()) {
+      gameExclude.clear();
+      for (auto& g : j["gameExclude"]) gameExclude.push_back(Lower(g.get<std::string>()));
+    }
     if (j.contains("allow") && j["allow"].is_array()) {
       allow.clear();
       for (auto& g : j["allow"]) allow.push_back(Lower(g.get<std::string>()));
@@ -245,6 +249,7 @@ std::string Config::saveText() {
     j["strictCut"] = strictCut;
     j["overlay"] = overlay;
     j["games"] = games;
+    j["gameExclude"] = gameExclude;
     j["allow"] = allow;
     json r = json::object();
     for (auto& kv : rules) {

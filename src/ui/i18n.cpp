@@ -364,6 +364,11 @@ const Entry kEntries[] = {
     {"saver_add", "Add a program", "ضيف برنامج"},
     {"saver_remove", "Remove", "شيل"},
     {"saver_allow", "Allow", "اسمح"},
+    {"games_never", "Never treated as a game", "عمره ما يتحسب لعبة"},
+    {"games_never_note",
+     "A program here is never taken for a game, even when it fills the screen and draws with the GPU. "
+     "Anything that is not a game belongs here.",
+     "أي برنامج هنا عمره ما يتحسب لعبة، حتى لو مالّي الشاشة وبيرسم بالكارت. أي حاجة مش لعبة مكانها هنا."},
     {"saver_cannot",
      "Not touched: Windows itself, security products, the VPN tunnel, Voice Fix and anything FlowLock cannot "
      "identify. Nothing here can cut your internet.",

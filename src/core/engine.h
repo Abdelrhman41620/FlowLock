@@ -279,6 +279,8 @@ class Engine {
     // Programs that had a window in the last ten minutes, by name. A chat client
     // that closes to the tray is still the program he is using.
     std::unordered_set<std::string> chokeRecentNames;
+    // Programs that are never a game: the built-in list plus the ones he added.
+    std::vector<std::string> gameExclude;
   };
 
   void netLoop();

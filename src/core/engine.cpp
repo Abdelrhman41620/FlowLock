@@ -45,9 +45,18 @@ bool IsDesktopDrawer(const std::string& n) {
       "systemsettings.exe", "applicationframehost.exe", "lockapp.exe", "taskmgr.exe",
       "resolve.exe", "blender.exe", "sldworks.exe", "mstsc.exe", "riotclientservices.exe", "riotclientux.exe",
       "epicgameslauncher.exe", "battle.net.exe", "steamwebhelper.exe", "unrealeditor.exe", "unity.exe", "vmware.exe", "vmware-vmx.exe",
+      // The user's own programs: an Electron app draws its whole interface
+      // through the GPU and, maximised, covers the screen - which is a game by
+      // the shape test and nothing like a game in fact.
+      "poof.exe", "vyron.exe", "vision.exe", "vyron-app.exe",
   };
   for (const char* x : kNo)
     if (n == x) return true;
+  // An installer or an updater draws a window and animates a progress bar; it is
+  // never a game and it must never take the screen from one.
+  static const char* kSetup[] = {"unins", "setup", "install", "update", "installer", "msiexec.exe", "wuauclt.exe"};
+  for (const char* x : kSetup)
+    if (n.find(x) != std::string::npos) return true;
   return false;
 }
 namespace {
@@ -2192,6 +2201,7 @@ void Engine::controlLoop() {
       std::lock_guard<std::mutex> lk(cfg_.m);
       for (auto& kv : cfg_.rules) pol->rules[kv.first] = kv.second;
       for (auto& g : cfg_.games) pol->games.insert(g);
+      pol->gameExclude = cfg_.gameExclude;
       for (auto& a : cfg_.allow) pol->allow.insert(a);
       pol->gameMode = cfg_.gameMode;
       pol->strictCut = cfg_.strictCut && !autoEngaged_;
@@ -2367,12 +2377,26 @@ void Engine::controlLoop() {
         if (mon && GetWindowRect(fg, &wr) && GetMonitorInfoW(mon, &mi)) {
           const double wa = (double)(wr.right - wr.left) * (wr.bottom - wr.top);
           const double ma = (double)(mi.rcMonitor.right - mi.rcMonitor.left) * (mi.rcMonitor.bottom - mi.rcMonitor.top);
-          coversScreen = ma > 0 && wa >= 0.7 * ma;
+          // A game takes the whole monitor, taskbar included. A maximised
+          // window stops at the taskbar, and that difference is the whole
+          // reason an ordinary application used to look like a game.
+          coversScreen = ma > 0 && wa >= 0.97 * ma;
         }
       }
-      candidate = coversScreen && it != pidName.end() && !IsDesktopDrawer(it->second);
-      bool presents = false;
-      if (candidate) {
+      const std::string fname = (it != pidName.end()) ? it->second : std::string();
+      bool excluded = IsDesktopDrawer(fname);
+      if (!excluded && !fname.empty())
+        for (const auto& g : pol->gameExclude)
+          if (g == fname) {
+            excluded = true;
+            break;
+          }
+      const bool known = !fname.empty() && pol->games.count(fname) > 0;
+      candidate = !excluded && (known || coversScreen);
+      // A program he named as a game is one, whether or not it is presenting
+      // this second: a game loading a level is still a game.
+      bool presents = known;
+      if (candidate && !presents) {
         for (uint32_t hp : sensors::PresentingPids(30.0)) {
           if (hp == fpid) {
             presents = true;

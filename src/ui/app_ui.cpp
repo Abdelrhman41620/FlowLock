@@ -3025,6 +3025,7 @@ void UiRuntime::drawGame() {
   int oLay = cfg.osdLayout, oCor = cfg.osdCorner, oMask = cfg.osdMask, oThm = cfg.osdTheme;
   int bg = cfg.bgLimitKB;
   std::vector<std::string> games = cfg.games;
+  std::vector<std::string> noGames = cfg.gameExclude;
   std::vector<std::string> allow = cfg.allow;
   lk.unlock();
   bool changed = false;
@@ -3339,6 +3340,20 @@ void UiRuntime::drawGame() {
   ImGui::Dummy(ImVec2(0, 6));
   addRow("##running", "##manual", "addbtn", manualGame_, sizeof manualGame_, games);
   if (removeIdx >= 0) { games.erase(games.begin() + removeIdx); changed = true; }
+
+  // The other side of the same question: programs that are never a game,
+  // whatever they draw. This is the list that keeps the overlay off an ordinary
+  // application, and the one he can correct when it gets one wrong.
+  ImGui::Dummy(ImVec2(0, 10));
+  Txt(Tr("games_never", lang));
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  TxtBody(Tr("games_never_note", lang));
+  ImGui::PopStyleColor();
+  const int noRows = std::min(4, std::max(3, (int)noGames.size()));
+  int removeNo = nameList("##nogames", noGames, noRows, (int)noGames.size() > noRows);
+  ImGui::Dummy(ImVec2(0, 6));
+  addRow("##notrunning", "##notmanual", "addbtn", manualNoGame_, sizeof manualNoGame_, noGames);
+  if (removeNo >= 0) { noGames.erase(noGames.begin() + removeNo); changed = true; }
   CardEnd();
 
   if (changed) {
@@ -3354,6 +3369,7 @@ void UiRuntime::drawGame() {
     cfg.osdTheme = oThm;
     cfg.bgLimitKB = bg;
     cfg.games = games;
+    cfg.gameExclude = noGames;
     cfg.allow = allow;
     cfg.dirty = true;
   }

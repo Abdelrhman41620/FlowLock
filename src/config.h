@@ -33,6 +33,20 @@ struct Config {
   std::mutex m;
   std::map<std::string, Rule> rules;       // key: lowercase exe name
   std::vector<std::string> games;          // lowercase exe names
+  // Programs that are never a game, whatever they draw. The built-in list
+  // covers what a fullscreen window and a busy GPU cannot tell apart from a
+  // game - a browser, a chat client, an Electron app that renders its own UI -
+  // and this is the part he can correct himself.
+  // The list he sees, seeded with what a fullscreen window and a busy GPU get
+  // wrong: his own apps, the browsers, the chat clients and the shell. He can
+  // take any of them off it, and the engine's own floor still holds whatever he
+  // removes from here.
+  std::vector<std::string> gameExclude = {
+      "poof.exe",    "vyron.exe",   "vision.exe",  "flowlock.exe", "chrome.exe",
+      "msedge.exe",  "firefox.exe", "brave.exe",   "opera.exe",    "vivaldi.exe",
+      "discord.exe", "telegram.exe", "whatsapp.exe", "slack.exe",  "steam.exe",
+      "steamwebhelper.exe", "epicgameslauncher.exe", "spotify.exe", "code.exe",
+      "explorer.exe"};
   std::vector<std::string> allow;          // exe names allowed to stay online in game mode
   int theme = 7;                           // see theme.h (7 = Stealth Glass, the default look)
   int lang = 0;                            // 0 = English, 1 = Arabic
