@@ -197,24 +197,8 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
     j["packetVerdicts"] = {{"noOwner", v.noOwner}, {"systemStack", v.systemStack},
                            {"policed", v.policed}, {"dropped", v.dropped}};
   }
-  // The busiest rows, so a test outside the app can read one program's bytes
-  // instead of the machine total. That is what proves a per-app control changed
-  // that app's traffic and not something else's.
-  {
-    std::vector<ProcRow> rows = eng.snapshot();
-    std::sort(rows.begin(), rows.end(), [](const ProcRow& a, const ProcRow& b) {
-      return (a.downBps + a.upBps) > (b.downBps + b.upBps);
-    });
-    nlohmann::json arr = nlohmann::json::array();
-    for (size_t i = 0; i < rows.size() && i < 10; i++) {
-      arr.push_back({{"name", rows[i].name},
-                     {"downBps", rows[i].downBps},
-                     {"upBps", rows[i].upBps},
-                     {"blocked", rows[i].blocked},
-                     {"choke", rows[i].choke}});
-    }
-    j["apps"] = arr;
-  }
+  // (The rows themselves are published further down, in one array, with their
+  // totals. Two writers of the same key is how one of them silently won.)
   j["pingMs"] = eng.pingMs();
   j["pingNormalMs"] = eng.pingBaseline();
   j["pingLossPct"] = eng.pingLossPct();
@@ -266,8 +250,9 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
     for (const auto& r : eng.snapshot()) {
       if (r.downBps + r.upBps < 1024.0 && !r.throttled && r.choke != 2) continue;
       apps.push_back({{"name", r.name}, {"downBps", r.downBps}, {"upBps", r.upBps}, {"level", r.level},
-                      {"throttled", r.throttled}, {"saver", r.saver}, {"choke", r.choke},
-                      {"totalDown", (long long)r.totalDown}, {"totalUp", (long long)r.totalUp}});
+                      {"blocked", r.blocked}, {"throttled", r.throttled}, {"saver", r.saver},
+                      {"choke", r.choke}, {"totalDown", (long long)r.totalDown},
+                      {"totalUp", (long long)r.totalUp}});
     }
     j["apps"] = apps;
   }
