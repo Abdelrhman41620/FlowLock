@@ -441,11 +441,19 @@ jobs:
           $f = New-Object System.Windows.Forms.Form
           $f.Text = "zz-after"; $f.Width = 480; $f.Height = 260
           $f.Show()
-          try {
-            $wc = New-Object System.Net.WebClient
-            $wc.DownloadFileAsync([Uri]"https://speed.cloudflare.com/__down?bytes=80000000", "$env:TEMP\after.bin")
-          } catch { }
-          $end = (Get-Date).AddSeconds(90)
+          [System.Windows.Forms.Application]::DoEvents()
+          # Synchronous, with retries: the asynchronous download silently did
+          # nothing on some runs, and a test that sometimes measures nothing is
+          # worse than no test. The form is up before the first byte moves, so
+          # the process has a window for the whole download.
+          for ($i = 0; $i -lt 3; $i++) {
+            try {
+              $wc = New-Object System.Net.WebClient
+              $wc.DownloadFile("https://speed.cloudflare.com/__down?bytes=80000000", "$env:TEMP\after.bin")
+              break
+            } catch { Start-Sleep -Seconds 2 }
+          }
+          $end = (Get-Date).AddSeconds(30)
           while ((Get-Date) -lt $end) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 200 }
           $f.Close()
           '@ | Set-Content -Encoding ASCII $afterPs
