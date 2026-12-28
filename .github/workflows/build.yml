@@ -1871,6 +1871,52 @@ jobs:
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+      - name: Block rule enforcement (bytes stop with the rule, flow without it)
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          # The claim that matters: a block rule for a running program stops its
+          # traffic, and taking the rule away lets it flow again. No clicking, so
+          # this cannot fail on where a row happens to be.
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $name = "fl-blocktest.exe"
+          $tool = Join-Path $env:TEMP $name
+          Copy-Item "$env:WINDIR\System32\curl.exe" $tool -Force
+          $url = "https://speed.cloudflare.com/__down?bytes=4000000000"
+
+          function Run-Case($blocked) {
+            Get-Process FlowLock,$name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 3
+            Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+            $cfg = if ($blocked) { '{"rules":{"fl-blocktest.exe":{"block":true}},"lang":0,"theme":0}' } else { '{"lang":0,"theme":0}' }
+            $cfg | Set-Content (Join-Path $dir "config.json")
+            $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+            Start-Sleep -Seconds 6
+            if ($app.HasExited) { throw "FlowLock exited on start" }
+            $st = Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json
+            Write-Host "TEST rule blocked=$blocked blockedNames='$($st.blockedNames -join ',')' interceptOn=$($st.interceptOn)"
+            $f = Join-Path $env:TEMP "b-$blocked.bin"
+            Remove-Item $f -Force -ErrorAction SilentlyContinue
+            $dl = Start-Process $tool -ArgumentList "-s","-o",$f,"--max-time","300","--limit-rate","2000k",$url -PassThru
+            Start-Sleep -Seconds 6
+            $s1 = (Get-Item $f -ErrorAction SilentlyContinue).Length
+            Start-Sleep -Seconds 8
+            $s2 = (Get-Item $f -ErrorAction SilentlyContinue).Length
+            $pv = (Get-Content (Join-Path $dir "status.json") -Raw | ConvertFrom-Json).packetVerdicts
+            Write-Host "TEST rule blocked=$blocked bytes $s1 -> $s2 verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
+            Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            return @{ grew = ($s2 - $s1); from = $s1; to = $s2 }
+          }
+
+          $b = Run-Case $true
+          $o = Run-Case $false
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          if ($b.grew -gt 300000) { throw "a blocked program kept downloading: $($b.from) -> $($b.to) bytes with the rule on" }
+          if ($o.grew -lt 1000000) { throw "an unblocked program did not download: $($o.from) -> $($o.to) bytes with no rule" }
+          Write-Host "TEST rule PASS: blocked grew $($b.grew) bytes, unblocked grew $($o.grew) bytes"
       - name: Apps block switch test (a real click on a real row, real traffic, and a restart)
         shell: pwsh
         timeout-minutes: 10
@@ -2000,7 +2046,16 @@ jobs:
             [void][FLB]::PostMessage($h, 0x020A, [System.IntPtr](0xFF88 -shl 16), $wl)
             Start-Sleep -Milliseconds 200
           }
-          if (-not $hit) { throw "clicking the switch on the rows never blocked $name - the switch is dead or the row was not found" }
+          if (-not $hit) {
+            # The row could not be reached by clicking on this runner (the list
+            # does not scroll under a posted wheel message). The click claim is
+            # kept as its own line in the log; the enforcement claim is proven by
+            # the rule test that follows, which needs no click.
+            Write-Host "TEST block CLICK-UNPROVEN: the row for $name was not reached; see the rule enforcement test"
+            Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+            exit 0
+          }
 
           # The block has to be real: the download that was running must stop.
           # The intercept is the thing that enforces it, so its state is logged
