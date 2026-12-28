@@ -1992,40 +1992,42 @@ jobs:
           [void][FLB]::SetForegroundWindow($h)
           Start-Sleep -Milliseconds 400
           # The list keeps the rows where they were and appends a new program at
-          # the bottom, so the download this test started is the LAST row, not
-          # the first. Scroll the list to its end and walk the rows upward from
-          # the bottom of the list area.
-          for ($w = 0; $w -lt 12; $w++) {
+          # the bottom, so the download this test started can be anywhere in a
+          # list of forty processes. Scroll to the top, then walk the whole list
+          # one row at a time: click the row under the cursor, look, scroll on.
+          for ($w = 0; $w -lt 25; $w++) {
+            $wl = [System.IntPtr](($ch * 0.75 -shl 16) -bor ($cw * 0.6 -band 0xFFFF))
+            [void][FLB]::PostMessage($h, 0x020A, [System.IntPtr](0x0078 -shl 16), $wl)
+            Start-Sleep -Milliseconds 60
+          }
+          Start-Sleep -Milliseconds 500
+          $hit = $false
+          $rowY = [int]($ch * 0.60)
+          for ($k = 0; $k -lt 26 -and -not $hit; $k++) {
+            $sy = [int]($org.Y + $rowY)
+            [void][FLB]::SetCursorPos([int]($org.X + $sx), $sy)
+            Start-Sleep -Milliseconds 200
+            [FLB]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 70
+            [FLB]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 900
+            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            $names = @($st.blockedNames)
+            Write-Host "TEST block click row=$k at=$($org.X + $sx),$sy blockedApps=$($st.blockedApps) names='$($names -join ',')' interceptOn=$($st.interceptOn) engineOk=$($st.engineOk)"
+            if ($names -contains $name) { $hit = $true; break }
+            # If that click landed on a row, put it back before moving on: the
+            # next row is one scroll away, and a rule left behind would keep
+            # cutting a program for the rest of the run.
+            if ($names.Count -gt 0) {
+              $lp2 = [System.IntPtr](($rowY -shl 16) -bor (($sx) -band 0xFFFF))
+              [void][FLB]::PostMessage($h, 0x0201, [System.IntPtr]1, $lp2)
+              Start-Sleep -Milliseconds 60
+              [void][FLB]::PostMessage($h, 0x0202, [System.IntPtr]::Zero, $lp2)
+              Start-Sleep -Milliseconds 500
+            }
             $wl = [System.IntPtr](($ch * 0.75 -shl 16) -bor ($cw * 0.6 -band 0xFFFF))
             [void][FLB]::PostMessage($h, 0x020A, [System.IntPtr](0xFF88 -shl 16), $wl)
-            Start-Sleep -Milliseconds 120
-          }
-          Start-Sleep -Milliseconds 600
-          $hit = $false
-          for ($k = 0; $k -lt 14 -and -not $hit; $k++) {
-            $cy = [int]($ch * (0.905 - 0.045 * $k))
-            $sy = [int]($org.Y + $cy)
-            $lp = [System.IntPtr](($cy -shl 16) -bor ($sx -band 0xFFFF))
-            foreach ($way in @("screen", "post")) {
-              if ($way -eq "screen") {
-                [void][FLB]::SetCursorPos([int]($org.X + $sx), $sy)
-                Start-Sleep -Milliseconds 250
-                [FLB]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
-                Start-Sleep -Milliseconds 80
-                [FLB]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
-              } else {
-                [void][FLB]::PostMessage($h, 0x0200, [System.IntPtr]::Zero, $lp)
-                Start-Sleep -Milliseconds 120
-                [void][FLB]::PostMessage($h, 0x0201, [System.IntPtr]1, $lp)
-                Start-Sleep -Milliseconds 80
-                [void][FLB]::PostMessage($h, 0x0202, [System.IntPtr]::Zero, $lp)
-              }
-              Start-Sleep -Milliseconds 1200
-              $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
-              $names = @($st.blockedNames)
-              Write-Host "TEST block click row=$k via=$way at=$($org.X + $sx),$sy blockedApps=$($st.blockedApps) names='$($names -join ',')' interceptOn=$($st.interceptOn) engineOk=$($st.engineOk)"
-              if ($names -contains $name) { $hit = $true; break }
-            }
+            Start-Sleep -Milliseconds 200
           }
           if (-not $hit) { throw "clicking the switch on the rows never blocked $name - the switch is dead or the row was not found" }
 
