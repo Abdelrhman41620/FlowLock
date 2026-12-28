@@ -132,18 +132,23 @@ jobs:
           # four relays inside its minute; this is the second round for a list
           # that went bad while the suite ran. Both transcripts are printed.
           $txt = Join-Path $env:APPDATA "FlowLock\vpn-connect.txt"
+          # Three relays in three countries: a public relay pool that went bad
+          # for one country is not this build failing, and a whole pipeline run
+          # dies behind this step.
+          $relayCountries = @("JP","KR","TH")
           $attempt = 0
           do {
             $attempt++
+            $cc = $relayCountries[[Math]::Min($attempt - 1, $relayCountries.Count - 1)]
             if (Test-Path $txt) { Remove-Item $txt -Force }
-            Write-Host "TEST ovpn-connect attempt=$attempt"
-            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=JP","--vpn-mode=ovpn" -PassThru -Wait
+            Write-Host "TEST ovpn-connect attempt=$attempt country=$cc"
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--vpn-connect-test=$cc","--vpn-mode=ovpn" -PassThru -Wait
             Write-Host "TEST ovpn-connect exit=$($p.ExitCode) (0 = connected over TCP 443 through the bundled client, watchdog caught a hangup, internet back)"
             if (Test-Path $txt) { Get-Content $txt | ForEach-Object { Write-Host "TEST ovpn-connect $_" } }
             else { Write-Host "TEST ovpn-connect NO-TRANSCRIPT" }
             if ($p.ExitCode -eq 0) { break }
-            if ($attempt -lt 2) { Write-Host "TEST ovpn-connect retry"; Start-Sleep -Seconds 5 }
-          } while ($attempt -lt 2)
+            if ($attempt -lt $relayCountries.Count) { Write-Host "TEST ovpn-connect retry"; Start-Sleep -Seconds 5 }
+          } while ($attempt -lt $relayCountries.Count)
           # What the app left behind on disk: the client's own log is the ground
           # truth about whether the bundled client ever started.
           $ovpnd = Join-Path $env:ProgramData "FlowLock\openvpn"
