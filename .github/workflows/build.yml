@@ -1789,7 +1789,7 @@ jobs:
             Add-Type @"
             using System; using System.Runtime.InteropServices;
             public class FG { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
-            "@ -ErrorAction SilentlyContinue
+            "@
             $p.Refresh()
             if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void][FG]::SetForegroundWindow($p.MainWindowHandle) }
           }
