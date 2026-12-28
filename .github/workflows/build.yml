@@ -2355,6 +2355,76 @@ jobs:
           } finally {
             Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
           }
+      - name: Game detection says no to a maximised app and yes to a game
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          # The user's report: the overlay was drawing over POOF, his own
+          # Electron app, as if it were a game. The rule used to be "the window
+          # covers most of the monitor and the process presents frames", which
+          # every GPU-composited app satisfies when maximised. This proves the
+          # two halves: an ordinary app in front is never a game, and a program
+          # he listed as a game still is.
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Get-Process FlowLock,msedge,poof -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+          '{"games":["valorant-win64-shipping.exe"],"overlay":true,"gameMode":true,"lang":0,"theme":0}' | Set-Content (Join-Path $dir "config.json")
+
+          function Status {
+            Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+          }
+          function Front($p) {
+            Add-Type @"
+            using System; using System.Runtime.InteropServices;
+            public class FG { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
+            "@ -ErrorAction SilentlyContinue
+            $p.Refresh()
+            if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void][FG]::SetForegroundWindow($p.MainWindowHandle) }
+          }
+
+          # 1. A browser, maximised, drawing its own interface through the GPU.
+          $edge = Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"
+          if (-not (Test-Path $edge)) { $edge = Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe" }
+          $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 6
+          if (-not (Test-Path $edge)) { throw "no Edge on this runner to test the browser case" }
+          $b = Start-Process $edge -ArgumentList "--start-maximized","about:blank" -PassThru
+          Start-Sleep -Seconds 8
+          Front $b
+          Start-Sleep -Seconds 6
+          $st = Status
+          Write-Host "TEST detect browser-in-front detected='$($st.detectedGame)' overlay=$($st.overlayVisible) (must be empty and False)"
+          if ($st.detectedGame) { throw "a maximised browser was detected as a game: $($st.detectedGame)" }
+          if ($st.overlayVisible) { throw "the overlay appeared over a browser" }
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+          # 2. His own app by name: POOF is on the never-a-game list.
+          $poof = Join-Path $env:TEMP "poof.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $poof -Force
+          $pf = Start-Process $poof -ArgumentList "-s","-o","NUL","--max-time","120","--limit-rate","200k","https://speed.cloudflare.com/__down?bytes=20000000" -PassThru
+          Start-Sleep -Seconds 5
+          $st = Status
+          Write-Host "TEST detect poof-running detected='$($st.detectedGame)' overlay=$($st.overlayVisible) (must be empty and False)"
+          if ($st.detectedGame) { throw "poof.exe was detected as a game: $($st.detectedGame)" }
+          if ($st.overlayVisible) { throw "the overlay appeared over poof.exe" }
+          Stop-Process -Id $pf.Id -Force -ErrorAction SilentlyContinue
+
+          # 3. The game case still works: a program he listed, in front.
+          $fake = Join-Path $env:TEMP "VALORANT-Win64-Shipping.exe"
+          Copy-Item "$env:WINDIR\System32\PING.EXE" $fake -Force
+          $game = Start-Process $fake -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 8
+          $st = Status
+          Write-Host "TEST detect game-running detected='$($st.detectedGame)' overlay=$($st.overlayVisible) (must name the game and be True)"
+          if (-not $st.detectedGame) { throw "the listed game was not detected" }
+          if (-not $st.overlayVisible) { throw "no overlay over a detected game" }
+
+          Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
       - name: Save Mode keeps a tray app alive (Telegram, real bytes)
         shell: pwsh
         timeout-minutes: 14
