@@ -494,26 +494,38 @@ jobs:
 
           # A program opened from outside FlowLock, after the mode is on, with a
           # window of its own - which is what makes it visible and therefore
-          # allowed. A copy of curl with its console window up is exactly that
-          # case and, unlike a browser, it downloads the same number of bytes
-          # every time it runs.
-          $after = Join-Path $env:TEMP "zz-after.exe"
-          Copy-Item "$env:WINDIR\System32\curl.exe" $after -Force
+          # allowed. A console window belongs to conhost rather than to the
+          # program, so the case is a real GUI window: a form owned by
+          # powershell.exe, which then downloads through that same process.
+          $afterPs = Join-Path $env:TEMP "zz-after.ps1"
+          @'
+          Add-Type -AssemblyName System.Windows.Forms
+          $f = New-Object System.Windows.Forms.Form
+          $f.Text = "zz-after"; $f.Width = 480; $f.Height = 260
+          $f.Show()
+          try {
+            $wc = New-Object System.Net.WebClient
+            $wc.DownloadFileAsync([Uri]"https://speed.cloudflare.com/__down?bytes=80000000", "$env:TEMP\after.bin")
+          } catch { }
+          $end = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $end) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 200 }
+          $f.Close()
+          '@ | Set-Content -Encoding ASCII $afterPs
           $t0 = Get-Date
-          $pb = Start-Process $after -ArgumentList "-s","-o","$env:TEMP\after.bin","--max-time","120","--limit-rate","2M","https://speed.cloudflare.com/__down?bytes=80000000" -PassThru
-          Say "opened after the mode was on: $after pid=$($pb.Id)"
+          $pb = Start-Process powershell.exe -ArgumentList "-NoProfile","-ExecutionPolicy","Bypass","-WindowStyle","Hidden","-File",$afterPs -PassThru
+          Say "opened after the mode was on: powershell.exe pid=$($pb.Id)"
           $appeared = $false
           $gotBytes = $false
           for ($i = 0; $i -lt 30; $i++) {
             Start-Sleep -Seconds 1
             try { $s2 = Get-Content $status -Raw | ConvertFrom-Json } catch { continue }
             $ex = @($s2.chokeExempt)
-            if (-not $appeared -and ($ex -contains "zz-after.exe")) {
+            if (-not $appeared -and ($ex -contains "powershell.exe")) {
               $appeared = $true
-              Say "zz-after.exe appeared in the exempt set after $([int]((Get-Date) - $t0).TotalSeconds)s"
+              Say "powershell.exe appeared in the exempt set after $([int]((Get-Date) - $t0).TotalSeconds)s"
             }
-            $b = ($s2.apps | Where-Object { $_.name -eq "zz-after.exe" } | Measure-Object -Property totalDown -Sum).Sum
-            if ($b -gt 500000) { $gotBytes = $true; Say "zz-after.exe has downloaded $b bytes after $([int]((Get-Date) - $t0).TotalSeconds)s"; break }
+            $b = ($s2.apps | Where-Object { $_.name -eq "powershell.exe" } | Measure-Object -Property totalDown -Sum).Sum
+            if ($b -gt 500000) { $gotBytes = $true; Say "powershell.exe has downloaded $b bytes after $([int]((Get-Date) - $t0).TotalSeconds)s"; break }
           }
           if (-not $appeared) { throw "the program opened after the mode was on never became exempt" }
           if (-not $gotBytes) { throw "the program opened after the mode was on got no traffic" }
