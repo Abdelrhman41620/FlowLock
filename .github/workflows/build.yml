@@ -1765,6 +1765,137 @@ jobs:
           Remove-Item $blob -Force -ErrorAction SilentlyContinue
           Write-Host "TEST ping delta-p50-ms=$([math]::Round($b.p50 - $a.p50, 1)) delta-p95-ms=$([math]::Round($b.p95 - $a.p95, 1)) (clamp-on minus off)"
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: Game detection says no to a maximised app and yes to a game
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          # The user's report: the overlay was drawing over POOF, his own
+          # Electron app, as if it were a game. The rule used to be "the window
+          # covers most of the monitor and the process presents frames", which
+          # every GPU-composited app satisfies when maximised. This proves the
+          # two halves: an ordinary app in front is never a game, and a program
+          # he listed as a game still is.
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Get-Process FlowLock,msedge,poof -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+          '{"games":["valorant-win64-shipping.exe"],"overlay":true,"gameMode":true,"lang":0,"theme":0}' | Set-Content (Join-Path $dir "config.json")
+
+          function Status {
+            Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+          }
+          function Front($p) {
+            Add-Type @"
+            using System; using System.Runtime.InteropServices;
+            public class FG { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
+            "@ -ErrorAction SilentlyContinue
+            $p.Refresh()
+            if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void][FG]::SetForegroundWindow($p.MainWindowHandle) }
+          }
+
+          # 1. A browser, maximised, drawing its own interface through the GPU.
+          $edge = Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"
+          if (-not (Test-Path $edge)) { $edge = Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe" }
+          $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 6
+          if (-not (Test-Path $edge)) { throw "no Edge on this runner to test the browser case" }
+          $b = Start-Process $edge -ArgumentList "--start-maximized","about:blank" -PassThru
+          Start-Sleep -Seconds 8
+          Front $b
+          Start-Sleep -Seconds 6
+          $st = Status
+          Write-Host "TEST detect browser-in-front detected='$($st.detectedGame)' overlay=$($st.overlayVisible) (must be empty and False)"
+          if ($st.detectedGame) { throw "a maximised browser was detected as a game: $($st.detectedGame)" }
+          if ($st.overlayVisible) { throw "the overlay appeared over a browser" }
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+          # 2. His own app by name: POOF is on the never-a-game list.
+          $poof = Join-Path $env:TEMP "poof.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $poof -Force
+          $pf = Start-Process $poof -ArgumentList "-s","-o","NUL","--max-time","120","--limit-rate","200k","https://speed.cloudflare.com/__down?bytes=20000000" -PassThru
+          Start-Sleep -Seconds 5
+          $st = Status
+          Write-Host "TEST detect poof-running detected='$($st.detectedGame)' overlay=$($st.overlayVisible) (must be empty and False)"
+          if ($st.detectedGame) { throw "poof.exe was detected as a game: $($st.detectedGame)" }
+          if ($st.overlayVisible) { throw "the overlay appeared over poof.exe" }
+          Stop-Process -Id $pf.Id -Force -ErrorAction SilentlyContinue
+
+          # 3. The game case still works: a program he listed, in front.
+          $fake = Join-Path $env:TEMP "VALORANT-Win64-Shipping.exe"
+          Copy-Item "$env:WINDIR\System32\PING.EXE" $fake -Force
+          $game = Start-Process $fake -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 8
+          $st = Status
+          Write-Host "TEST detect game-running detected='$($st.detectedGame)' overlay=$($st.overlayVisible) (must name the game and be True)"
+          if (-not $st.detectedGame) { throw "the listed game was not detected" }
+          if (-not $st.overlayVisible) { throw "no overlay over a detected game" }
+
+          Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+      - name: Save Mode keeps a tray app alive (Telegram, real bytes)
+        shell: pwsh
+        timeout-minutes: 14
+        run: |
+          # The user's report: with Save Mode on, Telegram showed no traffic at
+          # all, and the browser and Discord were fine. Telegram is a chat client
+          # that closes to the tray, so it has no window on screen - which is
+          # exactly what the choke used to require. This test puts a real
+          # Telegram on the machine, lets it connect, closes its window, turns
+          # Choke on, and reads Telegram's own bytes from the app's state file.
+          $dir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Get-Process FlowLock,Telegram -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+
+          $setup = Join-Path $env:TEMP "tsetup.exe"
+          if (-not (Test-Path $setup)) {
+            Invoke-WebRequest "https://telegram.org/dl/desktop/win64" -OutFile $setup -TimeoutSec 180
+          }
+          Write-Host "TEST telegram installer $((Get-Item $setup).Length) bytes"
+          Start-Process $setup -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait
+          $tgExe = Join-Path $env:APPDATA "Telegram Desktop\Telegram.exe"
+          if (-not (Test-Path $tgExe)) { throw "Telegram did not install at $tgExe" }
+
+          # Choke is on before the app starts, so nothing is grandfathered in.
+          '{"saverOn":true,"saverMode":1,"lang":0,"theme":0}' | Set-Content (Join-Path $dir "config.json")
+          $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          Start-Sleep -Seconds 8
+          if ($app.HasExited) { throw "FlowLock exited on start" }
+
+          $tg = Start-Process $tgExe -PassThru
+          Start-Sleep -Seconds 25
+          function Read-Apps {
+            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            return @($st.apps)
+          }
+          $rows = Read-Apps
+          $row = $rows | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
+          Write-Host "TEST telegram before-close name=$($row.name) down=$([math]::Round($row.downBps,0)) choke=$($row.choke) (must be seen with bytes moving)"
+          if (-not $row) { throw "Telegram never appeared in the app's own table - it is not being counted at all" }
+          if ($row.downBps -le 0) { Write-Host "TEST telegram has no traffic yet, waiting" ; Start-Sleep -Seconds 15; $rows = Read-Apps; $row = $rows | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1 }
+
+          # Close its window: Telegram goes to the tray, which is how he runs it.
+          $p2 = Get-Process Telegram -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($p2) { [void]$p2.CloseMainWindow() }
+          Start-Sleep -Seconds 12
+          $alive = Get-Process Telegram -ErrorAction SilentlyContinue
+          if (-not $alive) { throw "Telegram quit instead of going to the tray; the test cannot say anything" }
+          $before = (Read-Apps) | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
+          Start-Sleep -Seconds 20
+          $after = (Read-Apps) | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
+          Write-Host "TEST telegram in tray choke=$($after.choke) downBps $([math]::Round($before.downBps,0)) -> $([math]::Round($after.downBps,0))"
+          if ($after.choke -eq 2) { throw "Save Mode cut Telegram once its window closed - the silent dead app the user reported" }
+          if ($after.downBps -le 0 -and $before.downBps -le 0) { throw "Telegram has no traffic with Save Mode on" }
+          Write-Host "TEST telegram PASS (kept its network after closing to the tray)"
+
+          Get-Process Telegram -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
       - name: Apps block switch test (a real click on a real row, real traffic, and a restart)
         shell: pwsh
         timeout-minutes: 10
@@ -1861,7 +1992,7 @@ jobs:
           }
           Start-Sleep -Milliseconds 600
           $hit = $false
-          for ($k = 0; $k -lt 9 -and -not $hit; $k++) {
+          for ($k = 0; $k -lt 14 -and -not $hit; $k++) {
             $cy = [int]($ch * (0.905 - 0.045 * $k))
             $sy = [int]($org.Y + $cy)
             $lp = [System.IntPtr](($cy -shl 16) -bor ($sx -band 0xFFFF))
@@ -2355,137 +2486,6 @@ jobs:
           } finally {
             Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
           }
-      - name: Game detection says no to a maximised app and yes to a game
-        shell: pwsh
-        timeout-minutes: 10
-        run: |
-          # The user's report: the overlay was drawing over POOF, his own
-          # Electron app, as if it were a game. The rule used to be "the window
-          # covers most of the monitor and the process presents frames", which
-          # every GPU-composited app satisfies when maximised. This proves the
-          # two halves: an ordinary app in front is never a game, and a program
-          # he listed as a game still is.
-          $dir = Join-Path $env:APPDATA "FlowLock"
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          Get-Process FlowLock,msedge,poof -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 3
-          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
-          '{"games":["valorant-win64-shipping.exe"],"overlay":true,"gameMode":true,"lang":0,"theme":0}' | Set-Content (Join-Path $dir "config.json")
-
-          function Status {
-            Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
-          }
-          function Front($p) {
-            Add-Type @"
-            using System; using System.Runtime.InteropServices;
-            public class FG { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
-            "@ -ErrorAction SilentlyContinue
-            $p.Refresh()
-            if ($p.MainWindowHandle -ne [IntPtr]::Zero) { [void][FG]::SetForegroundWindow($p.MainWindowHandle) }
-          }
-
-          # 1. A browser, maximised, drawing its own interface through the GPU.
-          $edge = Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"
-          if (-not (Test-Path $edge)) { $edge = Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe" }
-          $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
-          Start-Sleep -Seconds 6
-          if (-not (Test-Path $edge)) { throw "no Edge on this runner to test the browser case" }
-          $b = Start-Process $edge -ArgumentList "--start-maximized","about:blank" -PassThru
-          Start-Sleep -Seconds 8
-          Front $b
-          Start-Sleep -Seconds 6
-          $st = Status
-          Write-Host "TEST detect browser-in-front detected='$($st.detectedGame)' overlay=$($st.overlayVisible) (must be empty and False)"
-          if ($st.detectedGame) { throw "a maximised browser was detected as a game: $($st.detectedGame)" }
-          if ($st.overlayVisible) { throw "the overlay appeared over a browser" }
-          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-
-          # 2. His own app by name: POOF is on the never-a-game list.
-          $poof = Join-Path $env:TEMP "poof.exe"
-          Copy-Item "$env:WINDIR\System32\curl.exe" $poof -Force
-          $pf = Start-Process $poof -ArgumentList "-s","-o","NUL","--max-time","120","--limit-rate","200k","https://speed.cloudflare.com/__down?bytes=20000000" -PassThru
-          Start-Sleep -Seconds 5
-          $st = Status
-          Write-Host "TEST detect poof-running detected='$($st.detectedGame)' overlay=$($st.overlayVisible) (must be empty and False)"
-          if ($st.detectedGame) { throw "poof.exe was detected as a game: $($st.detectedGame)" }
-          if ($st.overlayVisible) { throw "the overlay appeared over poof.exe" }
-          Stop-Process -Id $pf.Id -Force -ErrorAction SilentlyContinue
-
-          # 3. The game case still works: a program he listed, in front.
-          $fake = Join-Path $env:TEMP "VALORANT-Win64-Shipping.exe"
-          Copy-Item "$env:WINDIR\System32\PING.EXE" $fake -Force
-          $game = Start-Process $fake -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden -PassThru
-          Start-Sleep -Seconds 8
-          $st = Status
-          Write-Host "TEST detect game-running detected='$($st.detectedGame)' overlay=$($st.overlayVisible) (must name the game and be True)"
-          if (-not $st.detectedGame) { throw "the listed game was not detected" }
-          if (-not $st.overlayVisible) { throw "no overlay over a detected game" }
-
-          Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
-          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
-          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
-          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
-      - name: Save Mode keeps a tray app alive (Telegram, real bytes)
-        shell: pwsh
-        timeout-minutes: 14
-        run: |
-          # The user's report: with Save Mode on, Telegram showed no traffic at
-          # all, and the browser and Discord were fine. Telegram is a chat client
-          # that closes to the tray, so it has no window on screen - which is
-          # exactly what the choke used to require. This test puts a real
-          # Telegram on the machine, lets it connect, closes its window, turns
-          # Choke on, and reads Telegram's own bytes from the app's state file.
-          $dir = Join-Path $env:APPDATA "FlowLock"
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          Get-Process FlowLock,Telegram -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 3
-          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
-
-          $setup = Join-Path $env:TEMP "tsetup.exe"
-          if (-not (Test-Path $setup)) {
-            Invoke-WebRequest "https://telegram.org/dl/desktop/win64" -OutFile $setup -TimeoutSec 180
-          }
-          Write-Host "TEST telegram installer $((Get-Item $setup).Length) bytes"
-          Start-Process $setup -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait
-          $tgExe = Join-Path $env:APPDATA "Telegram Desktop\Telegram.exe"
-          if (-not (Test-Path $tgExe)) { throw "Telegram did not install at $tgExe" }
-
-          # Choke is on before the app starts, so nothing is grandfathered in.
-          '{"saverOn":true,"saverMode":1,"lang":0,"theme":0}' | Set-Content (Join-Path $dir "config.json")
-          $app = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
-          Start-Sleep -Seconds 8
-          if ($app.HasExited) { throw "FlowLock exited on start" }
-
-          $tg = Start-Process $tgExe -PassThru
-          Start-Sleep -Seconds 25
-          function Read-Apps {
-            $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
-            return @($st.apps)
-          }
-          $rows = Read-Apps
-          $row = $rows | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
-          Write-Host "TEST telegram before-close name=$($row.name) down=$([math]::Round($row.downBps,0)) choke=$($row.choke) (must be seen with bytes moving)"
-          if (-not $row) { throw "Telegram never appeared in the app's own table - it is not being counted at all" }
-          if ($row.downBps -le 0) { Write-Host "TEST telegram has no traffic yet, waiting" ; Start-Sleep -Seconds 15; $rows = Read-Apps; $row = $rows | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1 }
-
-          # Close its window: Telegram goes to the tray, which is how he runs it.
-          $p2 = Get-Process Telegram -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($p2) { [void]$p2.CloseMainWindow() }
-          Start-Sleep -Seconds 12
-          $alive = Get-Process Telegram -ErrorAction SilentlyContinue
-          if (-not $alive) { throw "Telegram quit instead of going to the tray; the test cannot say anything" }
-          $before = (Read-Apps) | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
-          Start-Sleep -Seconds 20
-          $after = (Read-Apps) | Where-Object { $_.name -like "telegram*" } | Select-Object -First 1
-          Write-Host "TEST telegram in tray choke=$($after.choke) downBps $([math]::Round($before.downBps,0)) -> $([math]::Round($after.downBps,0))"
-          if ($after.choke -eq 2) { throw "Save Mode cut Telegram once its window closed - the silent dead app the user reported" }
-          if ($after.downBps -le 0 -and $before.downBps -le 0) { throw "Telegram has no traffic with Save Mode on" }
-          Write-Host "TEST telegram PASS (kept its network after closing to the tray)"
-
-          Get-Process Telegram -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
-          Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
-          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
         run: |
