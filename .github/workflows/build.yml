@@ -2029,6 +2029,8 @@ jobs:
             if ($st.interceptOn) { break }
             Start-Sleep -Seconds 2
           }
+          $pv0 = $st.packetVerdicts
+          Write-Host "TEST block verdicts before-window: noOwner=$($pv0.noOwner) systemStack=$($pv0.systemStack) policed=$($pv0.policed) dropped=$($pv0.dropped)"
           $d0 = $st.blockedPackets
           $s1 = (Get-Item "$env:TEMP\b1.bin" -ErrorAction SilentlyContinue).Length
           Start-Sleep -Seconds 4
