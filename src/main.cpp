@@ -192,6 +192,11 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
   j["throttledApps"] = eng.throttledApps();
   j["blockedNames"] = eng.blockedNames();
   j["blockedPackets"] = eng.blockedPackets();
+  {
+    const auto v = eng.packetVerdicts();
+    j["packetVerdicts"] = {{"noOwner", v.noOwner}, {"systemStack", v.systemStack},
+                           {"policed", v.policed}, {"dropped", v.dropped}};
+  }
   // The busiest rows, so a test outside the app can read one program's bytes
   // instead of the machine total. That is what proves a per-app control changed
   // that app's traffic and not something else's.

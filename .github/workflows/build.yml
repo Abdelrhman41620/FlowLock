@@ -1903,7 +1903,8 @@ jobs:
           Start-Sleep -Seconds 4
           $s2 = (Get-Item "$env:TEMP\b1.bin" -ErrorAction SilentlyContinue).Length
           $st = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
-          Write-Host "TEST block in-flight bytes $s1 -> $s2 (must stop growing) droppedPackets=$($st.blockedPackets) (0 = the packets never reached the verdict)"
+          $pv = $st.packetVerdicts
+          Write-Host "TEST block in-flight bytes $s1 -> $s2 (must stop growing) droppedPackets=$($st.blockedPackets) verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
           if ($s2 -gt $s1 + 200000) { throw "the download kept going after the block: $s1 -> $s2 bytes" }
 
           # A fresh download from the same program must fail.

@@ -1192,18 +1192,22 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
       return;
     }
   }
+  if (pid == 0) pkNoOwner_.fetch_add(1, std::memory_order_relaxed);
   if (pid <= 4) {
     // The machine's own stack: the resolver, the lease, the update service and
     // the security products ride here, and a choke that cuts them leaves a
     // machine that cannot reach anything.
+    pkSystem_.fetch_add(1, std::memory_order_relaxed);
     sendPacket(data, len, addr);
     return;
   }
   auto p = getProc(pid);
   if (p->blocked) {
     p->dropped.fetch_add(1, std::memory_order_relaxed);
+    pkDropped_.fetch_add(1, std::memory_order_relaxed);
     return;  // dropped
   }
+  pkPoliced_.fetch_add(1, std::memory_order_relaxed);
   if (chokeOn_.load(std::memory_order_relaxed) && p->choke.load(std::memory_order_relaxed) == 2) {
     return;  // Choke: this program is not exempt, so it gets nothing
   }
@@ -2904,6 +2908,15 @@ void Engine::disengage() {
   autoEngaged_ = false;
   std::lock_guard<std::mutex> lk(detMu_);
   engagedGame_.clear();
+}
+
+Engine::PacketVerdicts Engine::packetVerdicts() const {
+  PacketVerdicts v;
+  v.noOwner = pkNoOwner_.load(std::memory_order_relaxed);
+  v.systemStack = pkSystem_.load(std::memory_order_relaxed);
+  v.policed = pkPoliced_.load(std::memory_order_relaxed);
+  v.dropped = pkDropped_.load(std::memory_order_relaxed);
+  return v;
 }
 
 uint64_t Engine::blockedPackets() {

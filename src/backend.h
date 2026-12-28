@@ -100,6 +100,7 @@ class Backend {
   int queueTimeMs() const;  // the shaping queue time the driver actually applied, 0 when shut
   int blockedApps() const;
   uint64_t blockedPackets();
+  Engine::PacketVerdicts packetVerdicts() const;
   int throttledApps() const;
   std::vector<std::string> blockedNames();
   bool light() const;

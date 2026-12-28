@@ -191,6 +191,13 @@ class Engine {
   bool sniffOn() const { return sniffOn_; }
   int blockedApps();
   uint64_t blockedPackets();
+  // Where the packets actually went: no owner at all, an owner that is the
+  // machine's own stack, an owner that was policed, or one that was dropped.
+  // These four settle why a blocked program keeps its traffic.
+  struct PacketVerdicts {
+    uint64_t noOwner = 0, systemStack = 0, policed = 0, dropped = 0;
+  };
+  PacketVerdicts packetVerdicts() const;
   int throttledApps();
   std::vector<std::string> blockedNames();
 
@@ -416,6 +423,7 @@ class Engine {
   void drainGrace();
 
   std::atomic<bool> chokeOn_{false};
+  std::atomic<uint64_t> pkNoOwner_{0}, pkSystem_{0}, pkPoliced_{0}, pkDropped_{0};
   // The scan's own state, so it belongs to the engine rather than to a static
   // inside the loop that fills it.
   std::unordered_set<uint32_t> visiblePids_;

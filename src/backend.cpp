@@ -544,6 +544,11 @@ uint64_t Backend::blockedPackets() {
   return 0;
 }
 
+Engine::PacketVerdicts Backend::packetVerdicts() const {
+  if (eng_) return eng_->packetVerdicts();
+  return Engine::PacketVerdicts{};
+}
+
 int Backend::blockedApps() const {
   if (eng_) return eng_->blockedApps();
   std::lock_guard<std::mutex> lk(mu_);
