@@ -183,6 +183,10 @@ void Backend::applyStatus(const std::string& text) {
   r.chokeOn = j.value("chokeOn", false);
   r.chokeCut = j.value("chokeCut", 0);
   r.chokeUnattributed = j.value("chokeUnattributed", 0);
+  r.chokeCutNames.clear();
+  if (j.contains("chokeCutNames") && j["chokeCutNames"].is_array()) {
+    for (auto& v : j["chokeCutNames"]) r.chokeCutNames.push_back(v.get<std::string>());
+  }
   r.chokeExempt.clear();
   if (j.contains("chokeExempt") && j["chokeExempt"].is_array()) {
     for (auto& v : j["chokeExempt"]) r.chokeExempt.push_back(v.get<std::string>());
@@ -321,6 +325,11 @@ bool Backend::chokeOn() const {
   if (eng_) return eng_->chokeOn();
   std::lock_guard<std::mutex> lk(mu_);
   return r_.chokeOn;
+}
+
+std::vector<std::string> Backend::chokeCutNames() const {
+  if (eng_) return eng_->chokeCutNames();
+  return r_.chokeCutNames;
 }
 
 std::vector<std::string> Backend::chokeExempt() const {

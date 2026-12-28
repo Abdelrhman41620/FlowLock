@@ -241,6 +241,9 @@ void WriteStatus(Config& cfg, Backend& eng, bool engineOk) {
     nlohmann::json ex = nlohmann::json::array();
     for (auto& n : eng.chokeExempt()) ex.push_back(n);
     j["chokeExempt"] = ex;
+    nlohmann::json cn = nlohmann::json::array();
+    for (auto& n : eng.chokeCutNames()) cn.push_back(n);
+    j["chokeCutNames"] = cn;
   }
   j["lineDownKBs"] = (long long)(eng.lineDownBps() / 1024.0);
   j["lineUpKBs"] = (long long)(eng.lineUpBps() / 1024.0);

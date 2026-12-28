@@ -165,6 +165,9 @@ class Engine {
   bool chokeOn() const { return chokeOn_.load(); }
   std::vector<std::string> chokeExempt();
   int chokeCut();
+  // The programs that are getting nothing right now, by name, so the page can
+  // offer the one press that lets one back in instead of only counting them.
+  std::vector<std::string> chokeCutNames();
   int chokeUnattributed() const { return (int)chokeGrace_.failedOpen(); }
   // The speed test's own state, and the endpoint it measures against.
   LineTestInfo lineTest() const;

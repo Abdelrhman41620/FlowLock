@@ -323,10 +323,11 @@ const Entry kEntries[] = {
      "line.",
      "كل حاجه ينفع تتحدد بتمشي بالسرعة البطيئة اللي تحت. والبرنامج اللي شغال عليه بياخد الخط."},
     {"saver_choke_what",
-     "Everything that is not listed below gets nothing at all. The program you are working in, and every "
-     "program with a window open, keeps the internet.",
-     "كل حاجه مش في القايمة اللي تحت مبوصلهاش نت خالص. البرنامج اللي شغال عليه، وأي برنامج فاتح شباك، بياخد "
-     "النت."},
+     "Everything that is not listed below gets nothing at all. The program you are working in, and any "
+     "program you used in the last few minutes, keeps the internet - and anything that is still cut is "
+     "named below with one press to let it through.",
+     "كل حاجه مش في القايمة اللي تحت مبوصلهاش نت خالص. البرنامج اللي شغال عليه، وأي برنامج استخدمته في "
+     "آخر شوية دقايق، بياخد النت. وأي حاجة لسه مقطوعة بتتكتب تحت باسمها ودوسة واحدة تدخّلها."},
     {"saver_choke_band", "Choke · everything not listed gets nothing", "قطع · كل اللي مش في القايمة مبوصلهوش نت"},
     {"saver_stop", "Stop", "وقّف"},
     {"saver_through", "Getting through right now", "اللي واصل له نت دلوقتي"},
@@ -362,6 +363,7 @@ const Entry kEntries[] = {
     {"saver_keep", "Always at full speed", "دايمًا بسرعة كاملة"},
     {"saver_add", "Add a program", "ضيف برنامج"},
     {"saver_remove", "Remove", "شيل"},
+    {"saver_allow", "Allow", "اسمح"},
     {"saver_cannot",
      "Not touched: Windows itself, security products, the VPN tunnel, Voice Fix and anything FlowLock cannot "
      "identify. Nothing here can cut your internet.",

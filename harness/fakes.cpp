@@ -120,6 +120,13 @@ std::vector<std::string> Backend::chokeExempt() const {
   // browser, and a game launcher, in the order the page prints them.
   return {"chrome.exe", "discord.exe", "steam.exe", "valorant-win64-shipping.exe"};
 }
+std::vector<std::string> Backend::chokeCutNames() const {
+  const char* m = std::getenv("FLOWLOCK_FAKE_CHOKE");
+  if (!m || std::string(m) == "0") return {};
+  // What the page shows under the count: the programs getting nothing, so the
+  // one press that lets one back in has a name beside it.
+  return {"telegram.exe", "spotify.exe", "epicgameslauncher.exe"};
+}
 int Backend::chokeCut() const {
   const char* m = std::getenv("FLOWLOCK_FAKE_CHOKE");
   if (!m || std::string(m) == "0") return 0;

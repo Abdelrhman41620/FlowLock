@@ -57,6 +57,7 @@ class Backend {
   // off, and how many flows had no owner to name.
   bool chokeOn() const;
   std::vector<std::string> chokeExempt() const;
+  std::vector<std::string> chokeCutNames() const;
   int chokeCut() const;
   int chokeUnattributed() const;
   bool running() const;
@@ -156,6 +157,7 @@ class Backend {
     std::string saverInFront;
     bool chokeOn = false;
     std::vector<std::string> chokeExempt;
+    std::vector<std::string> chokeCutNames;
     int chokeCut = 0;
     int chokeUnattributed = 0;
     std::vector<quota::Status> quotas;

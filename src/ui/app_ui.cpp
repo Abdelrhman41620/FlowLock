@@ -4497,6 +4497,9 @@ void UiRuntime::drawSaveMode() {
     if (choke) {
       // The one control that has to be under his hand while this is on.
       RowSep(scale_);
+      // The action button sits at the reading start of the card, so in Arabic it
+      // is on the right like every other row there.
+      if (gRtl) ItemRight(BtnW(Tr("saver_stop", lang)));
       if (ImGui::Button(Tr("saver_stop", lang))) {
         on = false;
         changed = true;
@@ -4523,6 +4526,26 @@ void UiRuntime::drawSaveMode() {
         std::snprintf(cutLine, sizeof cutLine, "%s", Tr("saver_cut_none", lang));
       }
       TxtBody(cutLine);
+      // The programs that are getting nothing, by name, each with the one press
+      // that lets it through. A count alone tells him something is wrong and
+      // leaves him to find out what and where; the name and the press is the
+      // whole of "it is blocked, here is the way back".
+      if (cut > 0) {
+        const std::vector<std::string> cutNames = eng->chokeCutNames();
+        int allowIdx = -1;
+        for (size_t i = 0; i < cutNames.size() && i < 8; i++) {
+          ImGui::PushID((int)i + 7000);
+          ImGui::AlignTextToFramePadding();
+          Txt(RtlText(cutNames[i]).c_str());
+          ImGui::SameLine(ImGui::GetContentRegionAvail().x - 96 * scale_);
+          if (ButtonStart(Tr("saver_allow", lang))) allowIdx = (int)i;
+          ImGui::PopID();
+        }
+        if (allowIdx >= 0) {
+          ckeep.push_back(cutNames[(size_t)allowIdx]);
+          changed = true;
+        }
+      }
       // The floor, stated: these never lose the network whatever the list says.
       ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
       TxtBody(Tr("saver_floor", lang));

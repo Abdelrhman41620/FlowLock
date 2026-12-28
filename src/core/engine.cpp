@@ -356,6 +356,20 @@ std::vector<std::string> Engine::chokeExempt() {
   return out;
 }
 
+std::vector<std::string> Engine::chokeCutNames() {
+  std::vector<std::string> out;
+  std::lock_guard<std::mutex> lk(procMu_);
+  for (auto& kv : procs_) {
+    auto& p = kv.second;
+    if (p->choke.load(std::memory_order_relaxed) != 2) continue;
+    if (p->name.empty() || p->name == "unknown" || p->name == "flowlock.exe") continue;
+    out.push_back(p->name);
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
 int Engine::chokeCut() {
   int n = 0;
   std::lock_guard<std::mutex> lk(procMu_);
