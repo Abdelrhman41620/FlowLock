@@ -492,25 +492,28 @@ jobs:
           if (-not $dns) { throw "the resolver answered nothing while choke is on" }
           Say "resolver answered: speed.cloudflare.com -> $($dns.IPAddress)"
 
-          # A program opened from outside FlowLock, after the mode is on. Edge
-          # because it opens a window of its own and downloads on its own.
-          $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $edge) { throw "no browser to open after the mode is on" }
+          # A program opened from outside FlowLock, after the mode is on, with a
+          # window of its own - which is what makes it visible and therefore
+          # allowed. A copy of curl with its console window up is exactly that
+          # case and, unlike a browser, it downloads the same number of bytes
+          # every time it runs.
+          $after = Join-Path $env:TEMP "zz-after.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $after -Force
           $t0 = Get-Date
-          $pb = Start-Process $edge -ArgumentList "--new-window","https://speed.cloudflare.com/__down?bytes=300000000" -PassThru
-          Say "opened after the mode was on: $edge pid=$($pb.Id)"
+          $pb = Start-Process $after -ArgumentList "-s","-o","$env:TEMP\after.bin","--max-time","120","--limit-rate","2M","https://speed.cloudflare.com/__down?bytes=80000000" -PassThru
+          Say "opened after the mode was on: $after pid=$($pb.Id)"
           $appeared = $false
           $gotBytes = $false
           for ($i = 0; $i -lt 30; $i++) {
             Start-Sleep -Seconds 1
             try { $s2 = Get-Content $status -Raw | ConvertFrom-Json } catch { continue }
             $ex = @($s2.chokeExempt)
-            if (-not $appeared -and ($ex -contains "msedge.exe")) {
+            if (-not $appeared -and ($ex -contains "zz-after.exe")) {
               $appeared = $true
-              Say "msedge.exe appeared in the exempt set after $([int]((Get-Date) - $t0).TotalSeconds)s"
+              Say "zz-after.exe appeared in the exempt set after $([int]((Get-Date) - $t0).TotalSeconds)s"
             }
-            $b = ($s2.apps | Where-Object { $_.name -eq "msedge.exe" } | Measure-Object -Property totalDown -Sum).Sum
-            if ($b -gt 500000) { $gotBytes = $true; Say "msedge.exe has downloaded $b bytes after $([int]((Get-Date) - $t0).TotalSeconds)s"; break }
+            $b = ($s2.apps | Where-Object { $_.name -eq "zz-after.exe" } | Measure-Object -Property totalDown -Sum).Sum
+            if ($b -gt 500000) { $gotBytes = $true; Say "zz-after.exe has downloaded $b bytes after $([int]((Get-Date) - $t0).TotalSeconds)s"; break }
           }
           if (-not $appeared) { throw "the program opened after the mode was on never became exempt" }
           if (-not $gotBytes) { throw "the program opened after the mode was on got no traffic" }
