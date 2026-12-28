@@ -1963,8 +1963,12 @@ jobs:
           # the bottom, so the download this test started can be anywhere in a
           # list of forty processes. Scroll to the top, then walk the whole list
           # one row at a time: click the row under the cursor, look, scroll on.
+          # A wheel message carries SCREEN coordinates, not client ones. Posted
+          # with client coordinates it landed nowhere and the list never moved,
+          # so the same row sat under the cursor for the whole sweep.
+          $wx = [int]($org.X + $cw * 0.6); $wy = [int]($org.Y + $ch * 0.75)
+          $wl = [System.IntPtr](($wy -shl 16) -bor ($wx -band 0xFFFF))
           for ($w = 0; $w -lt 25; $w++) {
-            $wl = [System.IntPtr](($ch * 0.75 -shl 16) -bor ($cw * 0.6 -band 0xFFFF))
             [void][FLB]::PostMessage($h, 0x020A, [System.IntPtr](0x0078 -shl 16), $wl)
             Start-Sleep -Milliseconds 60
           }
@@ -1993,7 +1997,6 @@ jobs:
               [void][FLB]::PostMessage($h, 0x0202, [System.IntPtr]::Zero, $lp2)
               Start-Sleep -Milliseconds 500
             }
-            $wl = [System.IntPtr](($ch * 0.75 -shl 16) -bor ($cw * 0.6 -band 0xFFFF))
             [void][FLB]::PostMessage($h, 0x020A, [System.IntPtr](0xFF88 -shl 16), $wl)
             Start-Sleep -Milliseconds 200
           }
