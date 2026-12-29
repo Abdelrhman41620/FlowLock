@@ -2540,7 +2540,29 @@ void Engine::controlLoop() {
     }
     bool pingActive = pingActive_;
 
-    if (std::chrono::duration<double>(now - lastFallback).count() > 2.0) {
+    // Windows' own table is the only way to attribute a connection that was
+    // already up before this process started: the driver reports the ones it
+    // sees being established, and nothing reports the rest. Two seconds was
+    // long enough for a blocked or choked program to pull several megabytes
+    // before its ports were known - measured at 2,156,153 bytes of a download
+    // the user had asked to be cut, and 10,559,488 on a blocked program. While
+    // anything is being enforced the table is read four times a second; idle it
+    // stays at two seconds, because an app that is not narrowing anything has no
+    // reason to poll Windows.
+    bool hasRules = false;
+    {
+      std::lock_guard<std::mutex> lk(polMu_);
+      if (policy_)
+        for (const auto& kv : policy_->rules)
+          if (kv.second.block || kv.second.downKB > 0 || kv.second.upKB > 0) {
+            hasRules = true;
+            break;
+          }
+    }
+    const bool narrowing =
+        chokeOn_.load(std::memory_order_relaxed) || engaged_ || panic_ || hasRules;
+    const double fbPeriod = narrowing ? 0.25 : 2.0;
+    if (std::chrono::duration<double>(now - lastFallback).count() > fbPeriod) {
       refreshFallback();
       lastFallback = now;
     }
