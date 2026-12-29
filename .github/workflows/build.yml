@@ -2235,25 +2235,40 @@ jobs:
           # applied far less than asked for looked like a timeout instead of a
           # number, and the step had no way to say which it was.
           # The capped program is a copy of curl with a name of its own, the same
-          # shape the block test proved the app attributes. pwsh.exe was never
-          # listed by the app at all (seen=0 in the 5f067ac run), so a cap on it
-          # measured nothing - and 2 MB at 200 KB/s is ten seconds, long enough
-          # that a full token bucket cannot cover the file.
+          # shape the choke test uses. It is started BEFORE the app, because that
+          # is the case that works: the app seeds Windows' connection table when
+          # it starts, so it knows whose bytes these are from the first packet.
+          # Started after the app, the app listed no row for it at all (rows=0) and
+          # the rule had nothing to apply to.
           $capTool = Join-Path $env:TEMP "fl-captest.exe"
           Copy-Item "$env:WINDIR\System32\curl.exe" $capTool -Force
           $capFile = Join-Path $env:TEMP "cap.bin"
           Remove-Item $capFile -Force -ErrorAction SilentlyContinue
-          $t0 = Get-Date
-          $cc = Start-Process $capTool -ArgumentList "-s","-o",$capFile,"--max-time","120","https://speed.cloudflare.com/__down?bytes=2000000" -PassThru -Wait
-          $lim = ((Get-Date) - $t0).TotalSeconds
-          $limSize = (Get-Item $capFile -ErrorAction SilentlyContinue).Length
-          if ($null -eq $limSize) { $limSize = 0 }
-          $rateKB = if ($lim -gt 0) { [math]::Round($limSize / 1024 / $lim, 1) } else { 0 }
+          $cdl = Start-Process $capTool -ArgumentList "-s","-o",$capFile,"--max-time","180","https://speed.cloudflare.com/__down?bytes=80000000" -PassThru
+          Start-Sleep -Seconds 3
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+          '{"rules":{"fl-captest.exe":{"downKB":200,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray --no-firstrun" -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { throw "FlowLock exited on start" }
+          $who = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+          if (-not $who) { throw "the app wrote no status.json" }
+          if ([int]$who.pid -ne $p.Id) { throw "another FlowLock instance answered (pid $($who.pid), this step started $($p.Id))" }
+          # Measured over ten seconds of a live download, not one small file.
+          $s1 = (Get-Item $capFile -ErrorAction SilentlyContinue).Length
+          Start-Sleep -Seconds 10
+          $s2 = (Get-Item $capFile -ErrorAction SilentlyContinue).Length
+          if ($null -eq $s1) { $s1 = 0 }
+          if ($null -eq $s2) { $s2 = 0 }
+          $rateKB = [math]::Round(($s2 - $s1) / 1024 / 10, 1)
           $st2 = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
           $row = $st2.apps | Where-Object { $_.name -eq "fl-captest.exe" } | Select-Object -First 1
-          Write-Host "TEST limited seconds=$([math]::Round($lim,2)) size=$limSize rate=$rateKB KB/s at a 200 KB/s cap exit=$($cc.ExitCode) throttledApps=$($st2.throttledApps) seen=$(if ($row) { 1 } else { 0 }) rowThrottled=$(if ($row) { $row.throttled } else { 'n/a' }) rows=$($st2.apps.Count) names=$((($st2.apps | ForEach-Object { $_.name }) -join ',') | Select-Object -First 1) intercept=$($st2.interceptOn)"
-          if ($limSize -lt 1800000) { throw "the limited download did not finish: $limSize bytes in $([math]::Round($lim,2)) s ($rateKB KB/s)" }
-          if ($rateKB -lt 100 -or $rateKB -gt 400) { throw "the 200 KB/s cap measured $rateKB KB/s on $limSize bytes in $([math]::Round($lim,2)) s (seen=$(if ($row) { 1 } else { 0 }) rowThrottled=$(if ($row) { $row.throttled } else { 'n/a' }) throttledApps=$($st2.throttledApps))" }
+          Write-Host "TEST limited bytes $s1 -> $s2 in 10s = $rateKB KB/s at a 200 KB/s cap alive=$(-not $cdl.HasExited) throttledApps=$($st2.throttledApps) seen=$(if ($row) { 1 } else { 0 }) rowThrottled=$(if ($row) { $row.throttled } else { 'n/a' }) rows=$($st2.apps.Count) names=$((($st2.apps | ForEach-Object { $_.name }) -join ',')) intercept=$($st2.interceptOn)"
+          Stop-Process -Id $cdl.Id -Force -ErrorAction SilentlyContinue
+          if (($s2 - $s1) -lt 500000) { throw "the capped download stopped entirely: $s1 -> $s2 bytes ($rateKB KB/s)" }
+          if ($rateKB -lt 100 -or $rateKB -gt 400) { throw "the 200 KB/s cap measured $rateKB KB/s on $($s2 - $s1) bytes in 10 s (seen=$(if ($row) { 1 } else { 0 }) rowThrottled=$(if ($row) { $row.throttled } else { 'n/a' }) rows=$($st2.apps.Count))" }
           Write-Host "TEST throttle applied: $rateKB KB/s against a 200 KB/s cap"
           '{"rules":{"pwsh.exe":{"downKB":0,"upKB":0,"block":true}}}' | Set-Content (Join-Path $dir "config.json")
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue

@@ -2677,30 +2677,20 @@ void Engine::controlLoop() {
           want = true;
           break;
         }
-      // A configured rule for a running app is narrowing work even before that
-      // app makes traffic: open the intercept so its first packet is policed.
+      // A configured rule is narrowing work whether or not the program it names
+      // is running yet. Waiting for the program to appear left the intercept
+      // shut while it downloaded: a blocked program launched after FlowLock
+      // still pulled 6,373,376 bytes before the cut landed, because nothing
+      // policed it until the app noticed it. With a rule configured the handle is
+      // open, so the first packet of a new program is already policed.
       if (!want) {
-        // The process snapshot is what `running` holds, and it lags a program
-        // that has just started by seconds. Until this handle is open nothing
-        // polices that program, so a blocked app launched after FlowLock got its
-        // first megabytes free - measured at 8,200,192 bytes before the cut
-        // landed. The passive tap has already named the process by the time its
-        // first packet is counted, so a rule on a process the engine knows by
-        // name is narrowing work now, not after the next snapshot.
-        std::lock_guard<std::mutex> lk(procMu_);
-        for (const auto& kv : pol->rules) {
-          if (!(kv.second.block || kv.second.downKB > 0 || kv.second.upKB > 0)) continue;
-          if (running.count(kv.first)) {
-            want = true;
-            break;
-          }
-          for (const auto& pr : procs_)
-            if (pr.second->name == kv.first) {
+        std::lock_guard<std::mutex> lk(polMu_);
+        if (policy_)
+          for (const auto& kv : policy_->rules)
+            if (kv.second.block || kv.second.downKB > 0 || kv.second.upKB > 0) {
               want = true;
               break;
             }
-          if (want) break;
-        }
       }
       // Local ports of every never-narrowed process: excluded from the
       // intercept in the kernel (they never wait for the app) and counted by
