@@ -398,8 +398,18 @@ jobs:
           if (-not $env:RELEASE_KEY) { Write-Host "APPUPDATEE2E skipped: FLOWLOCK_RELEASE_KEY is not set on this repository"; exit 0 }
           $ErrorActionPreference = 'Stop'
           $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(FlowLock VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-          $setup = (Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1).FullName
-          if (-not $setup) { throw "no installer to serve" }
+          # This step runs before the installer is compiled, so the feed's
+          # installer slot is filled with a placeholder when there is none yet.
+          # Nothing in the test ever expects it to be downloaded: the app asking
+          # for it at all fails the step, which is the point being proven.
+          $setup = $null
+          $inst = Get-ChildItem dist/installer -Filter *.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($inst) { $setup = $inst.FullName }
+          else {
+            $setup = "$env:TEMP\appfeed-placeholder-setup.exe"
+            Copy-Item "dist/FlowLock/FlowLock.exe" $setup -Force
+            Write-Host "APPUPDATEE2E no installer built yet in this job: the feed carries a placeholder in that slot"
+          }
           $dir = "$env:TEMP\appfeed"
           Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $dir | Out-Null
