@@ -87,7 +87,11 @@ struct Config {
   std::string lineTestHost = "speed.cloudflare.com";
   // Which measurement the Speed Test page runs: 0 = the official Speedtest
   // service, 1 = the router's own test. Persisted, and it must round-trip.
-  int lineTestMode = 0;
+  // The page opens on the dial. The official route (0) has no dial of its own -
+  // it opens Ookla's page in the browser and takes the two numbers he reads off
+  // it - so opening there meant the Speed Test page showed no gauge at all, which
+  // is exactly what he reported twice. The dial is the page's own measurement (1).
+  int lineTestMode = 1;
   // The result he read off the official test page and put in by hand. Kept
   // apart from the measurement FlowLock runs itself, so the page can say which
   // number came from where.

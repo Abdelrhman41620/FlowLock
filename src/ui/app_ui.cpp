@@ -4935,7 +4935,11 @@ void UiRuntime::drawSpeedTest() {
   }
 
   // ---- the gauge ---------------------------------------------------------
-  const bool haveValue = lt.phase == 3 && (lt.downBps > 0 || lt.upBps > 0);
+  // The needle follows the measurement while it runs, not only after it lands:
+  // a dial that sits at zero for eight seconds and then jumps is not a dial that
+  // measures. The running phases publish their live rate, so they are a value.
+  const bool live = lt.phase == 1 || lt.phase == 2;
+  const bool haveValue = (lt.phase == 3 || live) && (lt.downBps > 0 || lt.upBps > 0);
   // Which of the two numbers the needle points at. Download first, because that
   // is the one a person means by "my speed".
   static int which = 0;
