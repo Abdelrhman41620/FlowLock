@@ -1314,11 +1314,21 @@ bool Banner(const char* title, const char* body, const char* act, const Theme& t
   Txt(title);
   ImGui::PopStyleColor();
   ImGui::SetCursorScreenPos(ImVec2(p.x + padX, p.y + padY + titleH + 5 * scale));
-  ImGui::PushTextWrapPos(p.x + padX + bodyW);
   ImGui::PushStyleColor(ImGuiCol_Text, Mix(t.dim, t.text, 0.35f));
-  ImGui::TextUnformatted(body);
+  if (gRtl && act) {
+    // In Arabic the button sits on the left, so the paragraph has to stop
+    // before it. Park the cursor so the wrapped width is the same bodyW the
+    // English layout uses, and let TxtWrap put the lines against the right
+    // edge: the old code wrapped at an absolute left-hand x and drew the text
+    // straight through the button.
+    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - bodyW);
+    TxtWrap(body);
+  } else {
+    ImGui::PushTextWrapPos(p.x + padX + bodyW);
+    ImGui::TextUnformatted(body);
+    ImGui::PopTextWrapPos();
+  }
   ImGui::PopStyleColor();
-  ImGui::PopTextWrapPos();
   bool pressed = false;
   if (act) {
     const float bx = gRtl ? (p.x + padX) : (p.x + w - padX - actW);
