@@ -561,30 +561,74 @@ jobs:
       - name: Record every tab in motion (for the design review)
         shell: pwsh
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           # Stills cannot show a needle moving, a bar easing, or a page sliding in.
-          # This records each tab for a few seconds so the design review judges the
-          # motion and not a photograph of it. It never fails the build: a runner
-          # without a capture device is not a broken app.
-          $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
-          if (-not $ff) { Write-Host "RECORD no ffmpeg on this runner"; exit 0 }
-          New-Item -ItemType Directory -Force dist/recordings | Out-Null
+          # ffmpeg is not installed on this runner, so this captures a burst of
+          # frames per tab instead, from the app's own window; the frames are
+          # assembled into a video afterwards. It never fails the build.
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          public class RecWin {
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+            public static IntPtr Find(uint pid) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows((h, l) => {
+                uint p = 0; GetWindowThreadProcessId(h, out p);
+                if (p == pid && IsWindowVisible(h) && GetWindowText(h, new StringBuilder(8), 8) > 0) { found = h; return false; }
+                return true;
+              }, IntPtr.Zero);
+              return found;
+            }
+          }
+          "@
           $tabs = @(@("apps",0),@("game",1),@("ping",2),@("doctor",3),@("voicefix",4),@("vpn",5),@("settings",6),@("features",7),@("about",8),@("limits",9),@("history",10),@("speedtest",11))
-          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force dist/recordings | Out-Null
           foreach ($t in $tabs) {
             $name = $t[0]; $idx = $t[1]
             $extra = ""
             if ($name -eq "speedtest") { $extra = " --measure-now" }
-            $p = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$idx --no-firstrun$extra" -PassThru
-            Start-Sleep -Seconds 3
-            if ($p.HasExited) { Write-Host "RECORD $name app exited"; continue }
-            $out = "dist/recordings/$name.mp4"
-            $secs = 5; if ($name -eq "speedtest") { $secs = 14 }
-            & ffmpeg -y -f gdigrab -framerate 15 -t $secs -i title=FlowLock -vf "scale=1280:-2" -pix_fmt yuv420p $out 2>&1 | Select-Object -Last 2 | ForEach-Object { Write-Host "RECORD $name $_" }
-            if (Test-Path $out) { Write-Host "RECORD $name $((Get-Item $out).Length) bytes" } else { Write-Host "RECORD $name nothing captured" }
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
+            $p = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$idx --no-firstrun$extra" -PassThru
+            $win = [IntPtr]::Zero
+            $until = (Get-Date).AddSeconds(12)
+            while ((Get-Date) -lt $until) {
+              $p.Refresh()
+              if ($p.HasExited) { break }
+              $win = [RecWin]::Find([uint32]$p.Id)
+              if ($win -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($win -eq [IntPtr]::Zero) { Write-Host "RECORD $name no window to record"; continue }
+            [RecWin]::SetForegroundWindow($win) | Out-Null
+            Start-Sleep -Seconds 2
+            $r = New-Object RecWin+RECT
+            [RecWin]::GetWindowRect($win, [ref]$r) | Out-Null
+            $bw = $r.Right - $r.Left; $bh = $r.Bottom - $r.Top
+            $dir = Join-Path "dist/recordings" $name
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            $frames = 26; if ($name -eq "speedtest") { $frames = 70 }
+            for ($i = 0; $i -lt $frames; $i++) {
+              $bmp = New-Object System.Drawing.Bitmap $bw, $bh
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $bw, $bh))
+              $bmp.Save((Join-Path $dir ("f{0:d3}.jpg" -f $i)), [System.Drawing.Imaging.ImageFormat]::Jpeg)
+              $g.Dispose(); $bmp.Dispose()
+              Start-Sleep -Milliseconds 140
+            }
+            Write-Host "RECORD $name $frames frames at ${bw}x${bh}"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           }
       - name: Upload the choke run (log and picture)
         if: always()

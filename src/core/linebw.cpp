@@ -35,7 +35,10 @@ void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* byte
   WinHttpSetTimeouts(ses, 4000, 4000, 4000, 4000);
   HINTERNET con = WinHttpConnect(ses, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
   if (con) {
-    const wchar_t* path = upload ? L"/__up" : L"/__down?bytes=200000000";
+    // Cloudflare refuses anything above 100 MB with a 403, and a refused request
+    // reads as zero bytes: the download half of the test measured nothing and the
+    // page showed 0.00 Mbps while the upload half reported fine. 80 MB is served.
+    const wchar_t* path = upload ? L"/__up" : L"/__down?bytes=80000000";
     HINTERNET req = WinHttpOpenRequest(con, upload ? L"POST" : L"GET", path, nullptr, WINHTTP_NO_REFERER,
                                        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (req) {
