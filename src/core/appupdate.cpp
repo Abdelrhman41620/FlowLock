@@ -471,11 +471,22 @@ bool Restore(const std::wstring& pendingJson, std::string& err) {
     if (Exists(path)) {
       // The file that is in the way may be the image of a process that is still
       // running, so it is moved aside rather than deleted.
-      if (!MoveFileExW(path.c_str(), (path + kBadSuffix).c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        DeleteFileW(path.c_str());
+      bool moved = false;
+      for (int i = 0; i < 3 && !moved; i++) {
+        if (i) Sleep(120);
+        moved = MoveFileExW(path.c_str(), (path + kBadSuffix).c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
       }
+      if (!moved) DeleteFileW(path.c_str());
     }
-    if (!MoveFileExW(backup.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    // An antivirus scanner holding the new file open for a moment is the ordinary
+    // case on Windows, and one refused move must not be the difference between a
+    // working install and a broken one. Three tries, 120 ms apart.
+    bool back = false;
+    for (int i = 0; i < 3 && !back; i++) {
+      if (i) Sleep(120);
+      back = MoveFileExW(backup.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    }
+    if (!back) {
       ok = false;
       if (err.empty()) err = "cannot put " + Narrow(path) + " back (" + std::to_string(GetLastError()) + ")";
     }
