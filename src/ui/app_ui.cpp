@@ -1293,6 +1293,32 @@ void UiRuntime::frame() {
 // do: panic mute, light mode, a driver that did not load, a tunnel that is up.
 // Each one carries the action that gets out of it, so a state is never a dead
 // end with no way back.
+// One row that is a program's name and the single press that lets it through.
+// The name and the button each get their own end of the row: the button is
+// pinned to the trailing edge (the right in English, the left in Arabic) and the
+// name is clipped to what is left, so a long process name can never run under
+// the button. The old row measured its button position from the space that was
+// left after drawing the name, which put the two on top of each other in Arabic.
+bool NameButtonRow(const char* name, const char* act, float scale, bool primary) {
+  const ImVec2 rowP = ImGui::GetCursorScreenPos();
+  const float rowW = ImGui::GetContentRegionAvail().x;
+  const float btnW = 96 * scale, gap = 12 * scale;
+  const float frameH = ImGui::GetFrameHeight();
+  const float nameW = std::max(40.f, rowW - btnW - gap);
+  const float btnX = gRtl ? rowP.x : (rowP.x + rowW - btnW);
+  const float nameX = gRtl ? (btnX + btnW + gap) : rowP.x;
+  const float tw = ImGui::CalcTextSize(name).x;
+  const float tx = gRtl ? (nameX + nameW - std::min(tw, nameW)) : nameX;
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->PushClipRect(ImVec2(nameX, rowP.y), ImVec2(nameX + nameW, rowP.y + frameH), true);
+  ImGui::SetCursorScreenPos(ImVec2(tx, rowP.y + (frameH - ImGui::GetTextLineHeight()) * 0.5f));
+  ImGui::TextUnformatted(name);
+  dl->PopClipRect();
+  ImGui::SetCursorScreenPos(ImVec2(btnX, rowP.y));
+  const bool pressed = primary ? ButtonStart(act) : ImGui::Button(act, ImVec2(btnW, 0));
+  return pressed;
+}
+
 bool Banner(const char* title, const char* body, const char* act, const Theme& t, float scale, ImVec4 tint) {
   const float w = ImGui::GetContentRegionAvail().x;
   const float padX = 14 * scale, padY = 12 * scale;
@@ -4561,10 +4587,7 @@ void UiRuntime::drawSaveMode() {
         int allowIdx = -1;
         for (size_t i = 0; i < cutNames.size() && i < 8; i++) {
           ImGui::PushID((int)i + 7000);
-          ImGui::AlignTextToFramePadding();
-          Txt(RtlText(cutNames[i]).c_str());
-          ImGui::SameLine(ImGui::GetContentRegionAvail().x - 96 * scale_);
-          if (ButtonStart(Tr("saver_allow", lang))) allowIdx = (int)i;
+          if (NameButtonRow(RtlText(cutNames[i]).c_str(), Tr("saver_allow", lang), scale_, true)) allowIdx = (int)i;
           ImGui::PopID();
         }
         if (allowIdx >= 0) {
@@ -4593,10 +4616,7 @@ void UiRuntime::drawSaveMode() {
       int rmc = -1;
       for (size_t i = 0; i < ckeep.size(); i++) {
         ImGui::PushID((int)i + 9000);
-        ImGui::AlignTextToFramePadding();
-        Txt(RtlText(ckeep[i]).c_str());
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 96 * scale_);
-        if (ImGui::Button(Tr("saver_remove", lang))) rmc = (int)i;
+        if (NameButtonRow(RtlText(ckeep[i]).c_str(), Tr("saver_remove", lang), scale_, false)) rmc = (int)i;
         ImGui::PopID();
       }
       if (rmc >= 0) {
