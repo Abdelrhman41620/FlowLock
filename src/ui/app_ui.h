@@ -26,6 +26,7 @@ struct AppState {
   bool firstRun = false;    // no config file existed at launch: show the setup card
   int bannerDemo = 0;       // CI only: force one state banner (1 engine/UAC, 2 light, 3 vpn, 4 panic, 5 first run)
   int updDemo = 0;          // CI only: draw the update card and the rail pulse as if a newer build were waiting
+  int winW = 0, winH = 0;   // CI only: window size override (the rail goes icon-only in a narrow one)
 };
 
 void SetAutostart(bool on);

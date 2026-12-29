@@ -2300,6 +2300,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.limitsDemo = num(L"--limits=", 0);
     g_state.bannerDemo = num(L"--banner-demo=", 0);
     g_state.updDemo = num(L"--update-demo=", 0);
+    // CI only: the screenshot tour asks for a small window when the shot is
+    // about the icon-only rail, which only a narrow window produces.
+    {
+      const size_t at = c.find(L"--win=");
+      if (at != std::wstring::npos) {
+        int ww = 0, hh = 0;
+        if (swscanf_s(c.c_str() + at + 6, L"%dx%d", &ww, &hh) == 2) {
+          g_state.winW = ww;
+          g_state.winH = hh;
+        }
+      }
+    }
     // The Speed Test page draws a state, not a history: the tour asks for one
     // of the states the page can be in (1 finished, 2 measuring, 3 failed).
     g_state.speedDemo = num(L"--speed-demo=", 0);

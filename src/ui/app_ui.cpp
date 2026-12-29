@@ -1124,6 +1124,12 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
     if (v >= 0.5f && v <= 4.0f) scale_ = v;
   }
   int w = (int)(1040 * scale_), h = (int)(680 * scale_);
+  // A narrow window is what makes the rail drop to icons alone, so the tour
+  // asks for one when the shot is about that rail.
+  if (st_->winW > 0 && st_->winH > 0) {
+    w = (int)(st_->winW * scale_);
+    h = (int)(st_->winH * scale_);
+  }
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
   int x = wa.left + ((wa.right - wa.left) - w) / 2, y = wa.top + ((wa.bottom - wa.top) - h) / 2;
