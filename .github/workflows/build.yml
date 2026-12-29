@@ -2358,7 +2358,11 @@ jobs:
             if ([int]$who.pid -ne $p.Id) { throw "another FlowLock instance answered (pid $($who.pid), this step started $($p.Id))" }
             # Measured over ten seconds of a live download, not one small file.
             if (-not $cdl.HasExited) { break }
-            $why = (Get-Content $capErr -Raw -ErrorAction SilentlyContinue) -replace '\s+', ' '
+            # Get-Content on a file curl is still writing hands back an array of
+            # lines, and the diagnostic line then died on .Trim() - turning a
+            # flaky download into a red step with no reason printed. The message
+            # is joined first so it can always be printed.
+            $why = "$((Get-Content $capErr -ErrorAction SilentlyContinue) -join ' ')" -replace '\s+', ' '
             Write-Host "TEST capped download attempt $attempt died before the window: size=$((Get-Item $capFile -ErrorAction SilentlyContinue).Length) curl=$($why.Trim())"
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2
