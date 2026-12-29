@@ -2657,13 +2657,29 @@ void Engine::controlLoop() {
         }
       // A configured rule for a running app is narrowing work even before that
       // app makes traffic: open the intercept so its first packet is policed.
-      if (!want)
-        for (const auto& kv : pol->rules)
-          if ((kv.second.block || kv.second.downKB > 0 || kv.second.upKB > 0) &&
-              running.count(kv.first)) {
+      if (!want) {
+        // The process snapshot is what `running` holds, and it lags a program
+        // that has just started by seconds. Until this handle is open nothing
+        // polices that program, so a blocked app launched after FlowLock got its
+        // first megabytes free - measured at 8,200,192 bytes before the cut
+        // landed. The passive tap has already named the process by the time its
+        // first packet is counted, so a rule on a process the engine knows by
+        // name is narrowing work now, not after the next snapshot.
+        std::lock_guard<std::mutex> lk(procMu_);
+        for (const auto& kv : pol->rules) {
+          if (!(kv.second.block || kv.second.downKB > 0 || kv.second.upKB > 0)) continue;
+          if (running.count(kv.first)) {
             want = true;
             break;
           }
+          for (const auto& pr : procs_)
+            if (pr.second->name == kv.first) {
+              want = true;
+              break;
+            }
+          if (want) break;
+        }
+      }
       // Local ports of every never-narrowed process: excluded from the
       // intercept in the kernel (they never wait for the app) and counted by
       // the passive tap instead. Capped: an overlong filter falls back to the

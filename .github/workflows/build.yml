@@ -1954,10 +1954,16 @@ jobs:
             # with: the app's row for a process can simply be absent (seen=0), and
             # an absent row reads as zero while the file itself says whether bytes
             # moved. The app's counter is kept beside it as the second witness.
+            $leak = (Get-Item $file -ErrorAction SilentlyContinue).Length
+            if ($null -eq $leak) { $leak = 0 }
+            Write-Host "TEST rule blocked=$blocked seen=$((($st1.apps | Where-Object { $_.name -eq 'fl-blocktest.exe' }) | Measure-Object).Count) blockedNames='$($st1.blockedNames -join ',')' interceptOn=$($st1.interceptOn)"
+            # Settle first: a program launched after the app is named by the tap
+            # and policed within a tick or two, and the bytes it moved before that
+            # are a startup leak, not the steady state this measures.
+            Start-Sleep -Seconds 10
             $f1 = (Get-Item $file -ErrorAction SilentlyContinue).Length
             if ($null -eq $f1) { $f1 = 0 }
-            $d1 = Down $st1 "fl-blocktest.exe"
-            Write-Host "TEST rule blocked=$blocked seen=$((($st1.apps | Where-Object { $_.name -eq 'fl-blocktest.exe' }) | Measure-Object).Count) blockedNames='$($st1.blockedNames -join ',')' interceptOn=$($st1.interceptOn)"
+            $d1 = Down (Get-Content $status -Raw | ConvertFrom-Json) "fl-blocktest.exe"
             Start-Sleep -Seconds 12
             if ($dl.HasExited) {
               $e = (Get-Content $err -Raw -ErrorAction SilentlyContinue)
@@ -1968,7 +1974,7 @@ jobs:
             $f2 = (Get-Item $file -ErrorAction SilentlyContinue).Length
             if ($null -eq $f2) { $f2 = 0 }
             $pv = $st2.packetVerdicts
-            Write-Host "TEST rule blocked=$blocked file $f1 -> $f2 appTotalDown $d1 -> $d2 alive=True verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
+            Write-Host "TEST rule blocked=$blocked leak=$leak file $f1 -> $f2 appTotalDown $d1 -> $d2 alive=True verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
             Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2
