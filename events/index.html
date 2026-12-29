@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Events and announcements — VYRON</title>
+<meta name="description" content="Every VYRON event, tryout and announcement in one place, updated from the same source as the app and the home page." />
+<meta name="theme-color" content="#050507" />
+<link rel="icon" type="image/jpeg" href="/assets/emblem.jpg" />
+<link rel="stylesheet" href="/assets/site.css?v=122" />
+<link rel="stylesheet" href="/assets/pages.css" />
+</head>
+<body class="fy-doc">
+<header id="fy-bar"></header>
+
+<main class="pg-wrap">
+    <section class="pg-hero">
+        <span class="fy-hbadge">EVENTS</span>
+        <h1>Events and announcements<span class="pg-dot">.</span></h1>
+        <p class="pg-lede">Tryouts, tournaments and community news. This is the same list the home page and the VYRON app show, so nothing here is out of date and nothing is invented.</p>
+        <div class="pg-meta"><span>Updated from the VYRON app</span><span>Announcements also land on Discord</span></div>
+    </section>
+
+    <div id="ev-list" aria-live="polite">
+        <div class="pg-empty fy-panel">Loading announcements...</div>
+    </div>
+
+    <section class="pg-sec fy-panel" style="margin-top:20px">
+        <h2><b>NEXT</b> Where the next one is announced</h2>
+        <p>Events are announced in the Discord server first, then here and in the app. If you want to be in the next tournament or tryout, the server is where it starts.</p>
+        <div class="pg-cta">
+            <a class="pg-btn primary" href="https://discord.gg/wpJt8gT3Tk" target="_blank" rel="noopener">Join the VYRON Discord</a>
+            <a class="pg-btn" href="/esports/">Team VYRON tryouts</a>
+        </div>
+    </section>
+</main>
+
+<footer id="fy-footer"></footer>
+<script src="/assets/site.js?v=124"></script>
+<script>
+(function () {
+    var wrap = document.getElementById('ev-list');
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+        });
+    }
+    function render(list) {
+        if (!list || !list.length) {
+            wrap.innerHTML = '<div class="pg-empty fy-panel">Nothing is posted right now. The next event or announcement appears here and on Discord.</div>';
+            return;
+        }
+        wrap.innerHTML = list.map(function (a) {
+            var tag = String(a.tag || a.status || '').toUpperCase();
+            return '<article class="pg-ev fy-panel">'
+                + '<div class="pg-ev-top"><h3>' + esc(a.title || 'Announcement') + '</h3>'
+                + (tag ? '<span class="pg-tag">' + esc(tag) + '</span>' : '')
+                + '<span class="pg-date">' + esc(a.date || '') + '</span></div>'
+                + '<p>' + esc(a.body || '') + '</p></article>';
+        }).join('');
+    }
+    try {
+        var cached = JSON.parse(localStorage.getItem('fy.cache.main.v1') || 'null');
+        if (cached && cached.announcements) render(cached.announcements);
+    } catch (e) {}
+    var tries = 0;
+    var timer = setInterval(function () {
+        tries++;
+        var S = window.FYX && window.FYX.S;
+        if (S && S.main) { render(S.main.announcements); clearInterval(timer); }
+        else if (tries > 20) { clearInterval(timer); render(S && S.main ? S.main.announcements : null); }
+    }, 300);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Join VYRON on Discord</title>
+<meta name="description" content="Join the VYRON Discord server: LFG channels, tournaments, events and a place to hang out every day." />
+<meta name="robots" content="noindex" />
+<meta name="theme-color" content="#050507" />
+<link rel="icon" type="image/jpeg" href="/assets/emblem.jpg" />
+<meta http-equiv="refresh" content="0; url=https://discord.gg/wpJt8gT3Tk" />
+<style>
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+    margin: 0; min-height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+    background: radial-gradient(120% 90% at 50% 0%, #1A0B2E 0%, #0A0413 55%, #050507 100%);
+    color: #FFFFFF;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+.card {
+    width: 100%; max-width: 380px; text-align: center;
+    padding: 34px 26px 30px;
+    border-radius: 22px;
+    border: 1px solid rgba(124, 58, 237, .38);
+    background: rgba(14, 11, 26, .82);
+    box-shadow: 0 22px 70px rgba(0, 0, 0, .6), 0 0 70px rgba(124, 58, 237, .18);
+}
+.mark { width: 78px; height: 78px; border-radius: 20px; display: block; margin: 0 auto 18px; object-fit: cover; }
+h1 { margin: 0 0 6px; font-size: 26px; font-weight: 800; letter-spacing: 2px; }
+h1 .dot { color: #00F0FF; }
+p { margin: 0 0 18px; font-size: 14px; line-height: 1.7; color: rgba(255,255,255,.72); }
+.go {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 100%; min-height: 52px; padding: 0 20px;
+    border-radius: 13px; border: 1px solid transparent;
+    background: linear-gradient(110deg, #7C3AED, #9D4EDD);
+    color: #fff; font-size: 14.5px; font-weight: 800; text-decoration: none;
+    box-shadow: 0 12px 30px rgba(124, 58, 237, .35);
+}
+.go:hover { filter: brightness(1.08); }
+.small { margin: 16px 0 0; font-size: 12px; line-height: 1.7; color: rgba(255,255,255,.45); }
+.small b { color: rgba(255,255,255,.7); font-weight: 700; }
+.badge {
+    display: inline-block; margin-bottom: 14px; padding: 5px 12px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 800; letter-spacing: 1.2px;
+    color: #00F0FF; background: rgba(0,240,255,.08); border: 1px solid rgba(0,240,255,.35);
+}
+</style>
+</head>
+<body>
+<main class="card">
+    <img class="mark" src="/assets/emblem.jpg" alt="VYRON emblem" />
+    <span class="badge">OFFICIAL DISCORD</span>
+    <h1>VYRON<span class="dot">.</span></h1>
+    <p>Taking you to the VYRON Discord server. If nothing happens in a moment, use the button below.</p>
+    <a class="go" href="https://discord.gg/wpJt8gT3Tk">Join the VYRON Discord</a>
+    <p class="small">Invite: <b>discord.gg/wpJt8gT3Tk</b></p>
+</main>
+<script>location.replace("https://discord.gg/wpJt8gT3Tk");</script>
+</body>
+</html>

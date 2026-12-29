@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Community Code — VYRON</title>
+<meta name="description" content="The VYRON Community Code: the rules every member agrees to in our Discord server, the VYRON app, the website and every space that carries our name." />
+<meta name="theme-color" content="#0B0D10" />
+<link rel="icon" type="image/jpeg" href="/assets/emblem.jpg" />
+<link rel="stylesheet" href="/assets/site.css?v=122" />
+<style>
+body.fy-doc { --bg: #050507; --panel: #0E0B1A; --panel2: #141026; --line: rgba(255,255,255,.08); --max: 1120px; overflow-x: hidden; max-width: 100vw; }
+.cc-wrap { max-width: 1000px; margin: 0 auto; padding: 30px 16px 64px; }
+.cc-hero { padding: 6px 2px 22px; border-bottom: 1px solid var(--line); }
+.cc-hero h1 { margin: 6px 0 10px; font-size: clamp(28px, 5vw, 44px); font-weight: 800; letter-spacing: .5px; line-height: 1.1; }
+.cc-hero h1 .cc-dot { color: var(--cyan); }
+.cc-lede { margin: 0; max-width: 70ch; color: var(--ink2); font-size: 15.5px; line-height: 1.75; }
+.cc-meta { margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--ink3); font-size: 12.5px; }
+.cc-meta span { padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: rgba(20,16,38,.6); }
+.cc-toc { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 24px 0 8px; }
+@media (min-width: 720px) { .cc-toc { grid-template-columns: 1fr 1fr; gap: 8px 14px; } }
+.cc-toc a { display: flex; gap: 10px; align-items: baseline; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(20,16,38,.55); color: var(--ink2); text-decoration: none; font-size: 13.5px; font-weight: 600; transition: transform .18s ease, border-color .18s ease, color .18s ease; }
+.cc-toc a:hover { transform: translateY(-2px); border-color: rgba(0,240,255,.45); color: var(--ink); }
+.cc-toc a b { color: var(--cyan); font-weight: 800; font-size: 12px; min-width: 18px; }
+.cc-sec { margin-top: 16px; padding: 22px 20px; }
+.cc-sec h2 { margin: 0 0 12px; font-size: clamp(18px, 2.4vw, 23px); font-weight: 800; letter-spacing: .4px; display: flex; gap: 12px; align-items: baseline; }
+.cc-sec h2 b { color: var(--cyan); font-size: 13px; font-weight: 800; letter-spacing: 1px; }
+.cc-sec p { margin: 0 0 12px; color: var(--ink2); font-size: 14.5px; line-height: 1.8; }
+.cc-sec p:last-child { margin-bottom: 0; }
+.cc-sec ul { margin: 0 0 12px; padding-left: 20px; color: var(--ink2); font-size: 14.5px; line-height: 1.8; }
+.cc-sec li { margin-bottom: 6px; }
+.cc-sec li:last-child { margin-bottom: 0; }
+.cc-sec strong { color: var(--ink); font-weight: 700; }
+.cc-note { margin-top: 16px; padding: 16px 18px; border-radius: 16px; border: 1px solid rgba(0,240,255,.28); background: rgba(0,240,255,.05); }
+.cc-note p { color: var(--ink2); font-size: 13.5px; line-height: 1.75; margin: 0; }
+.cc-note b { color: var(--cyan); }
+.cc-foot { margin-top: 26px; padding: 22px 20px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }
+.cc-foot p { margin: 0; color: var(--ink3); font-size: 13px; line-height: 1.7; max-width: 56ch; }
+.cc-links { display: flex; flex-wrap: wrap; gap: 10px; }
+.cc-links a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 12px; font-size: 13px; font-weight: 800; text-decoration: none; color: #fff; background: rgba(20,16,38,.8); border: 1px solid rgba(255,255,255,.14); transition: transform .18s ease, border-color .18s ease; }
+.cc-links a:hover { transform: translateY(-2px); border-color: rgba(0,240,255,.5); }
+.cc-links a.cc-primary { background: linear-gradient(110deg, #7C3AED, #9D4EDD); border-color: transparent; }
+</style>
+</head>
+<body class="fy-doc">
+<header id="fy-bar"></header>
+
+<main class="cc-wrap">
+    <section class="cc-hero">
+        <span class="fy-hbadge">COMMUNITY CODE</span>
+        <h1>The VYRON Community Code<span class="cc-dot">.</span></h1>
+        <p class="cc-lede">VYRON is a home for players. This code is what keeps it one: the standard every member agrees to the moment they join our Discord server, open the VYRON app or take part in anything that carries our name.</p>
+        <div class="cc-meta"><span>Version 1.0</span><span>In effect from 14 December 2026</span><span>Applies to every VYRON space</span></div>
+    </section>
+
+    <nav class="cc-toc" aria-label="Contents">
+        <a href="#scope"><b>01</b> Where this code applies</a>
+        <a href="#language"><b>02</b> One language, English</a>
+        <a href="#respect"><b>03</b> Respect comes first</a>
+        <a href="#content"><b>04</b> Keep it clean</a>
+        <a href="#topics"><b>05</b> Sensitive topics stay out</a>
+        <a href="#promotion"><b>06</b> No advertising or self-promotion</a>
+        <a href="#disruption"><b>07</b> Do not disrupt the room</a>
+        <a href="#voice"><b>08</b> Voice channels stay clear</a>
+        <a href="#fairplay"><b>09</b> Play fair, always</a>
+        <a href="#dms"><b>10</b> DMs are private</a>
+        <a href="#moderation"><b>11</b> Moderators have the final say</a>
+        <a href="#reporting"><b>12</b> Reporting and appeals</a>
+        <a href="#accounts"><b>13</b> Your account, your responsibility</a>
+        <a href="#changes"><b>14</b> Changes to this code</a>
+    </nav>
+
+    <section class="cc-sec fy-panel" id="scope">
+        <h2><b>01</b> Where this code applies</h2>
+        <p>The VYRON Community Code covers every space we run: the official Discord server, the VYRON app with its chat, rooms and support, this website, our social accounts and our esports activity. It also follows you into a game when you are playing under the VYRON name or wearing our tag.</p>
+        <p>It works alongside the rules of the platforms we use, including Discord's Terms of Service and Community Guidelines. Where a platform rule is stricter than ours, the platform rule wins. Where our code is stricter, ours does.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="language">
+        <h2><b>02</b> One language, English</h2>
+        <p>VYRON speaks English in public. Channels, events, announcements and voice rooms are held in English so that every member can follow the conversation and moderators can moderate it.</p>
+        <p>You are welcome to use any language in private messages or in a channel that exists for your own group. If a moderator asks a public conversation to move back to English, move it. Nobody is punished for their English. People are asked to keep public spaces readable for everyone.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="respect">
+        <h2><b>03</b> Respect comes first</h2>
+        <p>Treat every member the way you would want a teammate to treat you. Disagreeing about a game, a pick or a call is part of competing. Attacking the person behind the screen is not.</p>
+        <ul>
+            <li><strong>No harassment.</strong> No insults, threats, dogpiling, mockery of a person's play, voice, skill or looks, and no following someone from channel to channel.</li>
+            <li><strong>No hate.</strong> No slurs, no attacks on nationality, ethnicity, religion, gender, sexuality or disability, and no jokes built on those things.</li>
+            <li><strong>No doxxing.</strong> Never share another person's name, address, phone number, workplace, school or private photos. This applies to your own safety too.</li>
+            <li><strong>No threats.</strong> Threats of violence, hacking, swatting or real-life harm end your membership immediately.</li>
+        </ul>
+        <p>Respect also means respecting boundaries. If someone asks you to stop, stop.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="content">
+        <h2><b>04</b> Keep it clean</h2>
+        <p>VYRON is open to younger players, so the content here stays clean and safe to open anywhere.</p>
+        <ul>
+            <li>No sexual content, nudity or suggestive material, in text, images, links, stickers or voice.</li>
+            <li>No gore, shock material or footage of real harm.</li>
+            <li>No promotion or discussion of illegal activity, drugs or weapons.</li>
+            <li>No files, links or tools that could harm another member's device or account.</li>
+        </ul>
+        <p>If you would not show it to a stranger in public, do not post it here.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="topics">
+        <h2><b>05</b> Sensitive topics stay out</h2>
+        <p>Politics, religion, nationality disputes and personal feuds do not belong in VYRON. These conversations turn a place built for games into a place where people argue, and they cost us members who came here to play.</p>
+        <p>Keep them out of every channel, voice room and app chat. If a conversation is heading there, drop it. If someone keeps pushing it, report it and let a moderator handle it.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="promotion">
+        <h2><b>06</b> No advertising or self-promotion</h2>
+        <p>Do not use VYRON to promote something you gain from. That covers other Discord servers, shops, resellers, referral links, paid services, giveaways run for followers and channels you want people to subscribe to.</p>
+        <p>This applies in public channels and in DMs. Sharing your own clip from a match you played here is fine. Pitching your server or your store is not. If you have something you believe the community would genuinely want, ask a moderator first and get a yes before you post it.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="disruption">
+        <h2><b>07</b> Do not disrupt the room</h2>
+        <p>Everyone should be able to read a channel and find a squad without fighting through noise.</p>
+        <ul>
+            <li>No spam, flooding, walls of capital letters, repeated stickers or repeated mentions.</li>
+            <li>No pinging members, moderators or roles without a reason.</li>
+            <li>No channel hopping, joining and leaving voice rooms to make noise, or sitting in a room you are not part of.</li>
+            <li>No derailing: keep each channel to its topic.</li>
+        </ul>
+    </section>
+
+    <section class="cc-sec fy-panel" id="voice">
+        <h2><b>08</b> Voice channels stay clear</h2>
+        <p>Voice rooms are the busiest part of VYRON, and the fastest way to ruin one is background noise. Use a headset or push to talk when you can, keep your mic level sensible, and step out if you need to shout, eat or take a call.</p>
+        <p>No music, soundboards, distorted mics or screaming over other players, and no joining a room only to sit in silence while the group needs the slot. If a moderator asks you to fix your audio, fix it or leave the room.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="fairplay">
+        <h2><b>09</b> Play fair, always</h2>
+        <p>VYRON competes, and competing only means something if the match is real.</p>
+        <ul>
+            <li>No cheats, aim assist tools, macros, wallhacks, scripts or any third-party software that gives an unfair edge.</li>
+            <li>No exploits, bugs or glitches used to win, and no sharing them with others.</li>
+            <li>No boosting, account sharing or paid rank services.</li>
+            <li>No throwing, match fixing or deliberately losing a team's game.</li>
+            <li>No smurfing or alt accounts to get around a ban, a mute or a match restriction.</li>
+        </ul>
+        <p>Cheating is the one rule with no second chance. A confirmed cheat is a permanent ban from every VYRON space, including the app and our esports activity.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="dms">
+        <h2><b>10</b> DMs are private</h2>
+        <p>Direct messages are for people who have chosen to talk to you. Do not message members who have not invited it, do not mass message the server, and never carry an argument, a pitch or a grudge into someone's DMs.</p>
+        <p>Harassment by DM is treated exactly like harassment in public. Keep the messages and report them to a moderator. Nobody at VYRON will ever ask you for your password or a login code, in a DM or anywhere else.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="moderation">
+        <h2><b>11</b> Moderators have the final say</h2>
+        <p>Our moderators keep VYRON running. They read the reports, calm the rooms and make the calls, and their decisions stand. You do not have to agree with a decision, but you do have to follow it.</p>
+        <p>Depending on what happened, moderation can mean a quiet word, a warning, a mute or timeout, removal of a message, a kick, or a ban from the server and the app. Serious cases skip straight to a ban. Arguing with a moderator in public, or opening a second account to carry on, makes the outcome worse, not better.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="reporting">
+        <h2><b>12</b> Reporting and appeals</h2>
+        <p>If you see something that breaks this code, report it instead of answering it. In Discord, use the report option on the message or contact a moderator directly. In the VYRON app, open User Support and send the details.</p>
+        <p>Include what happened, where it happened, and a screenshot or message link if you have one. Reports are read privately and the person who reported is not put on display. Deliberately false reports are treated as abuse of the same system.</p>
+        <p>If you were moderated and believe it was a mistake, appeal once, calmly, through User Support. Bring the facts. A moderator will review it.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="accounts">
+        <h2><b>13</b> Your account, your responsibility</h2>
+        <p>You are answerable for what happens on your account and your Discord identity inside VYRON. Do not lend it out, do not let a friend borrow it for a match, and do not use it to test the rules.</p>
+        <p>Bans apply to the person, not only the account. A ban you dodge with a second account becomes a permanent ban on both.</p>
+    </section>
+
+    <section class="cc-sec fy-panel" id="changes">
+        <h2><b>14</b> Changes to this code</h2>
+        <p>VYRON grows, and this code will grow with it. When we change it we publish the new version here with its date, and we announce the change in the Discord server.</p>
+        <p>Staying in VYRON after an update means you accept the current version. If you cannot accept it, the honest thing is to leave rather than to work around it.</p>
+    </section>
+
+    <div class="cc-note">
+        <p><b>In short:</b> play fair, speak English in public, respect the people you are playing with, keep the rooms clean, and let the moderators do their job. Do that and you will never have a problem here.</p>
+    </div>
+
+    <section class="cc-foot fy-panel">
+        <p>The VYRON Community Code sits alongside Discord's own rules. Read them together.</p>
+        <div class="cc-links">
+            <a href="https://discord.com/terms" target="_blank" rel="noopener">Discord Terms of Service</a>
+            <a href="https://discord.com/guidelines" target="_blank" rel="noopener">Discord Community Guidelines</a>
+            <a class="cc-primary" href="https://discord.gg/wpJt8gT3Tk" target="_blank" rel="noopener">Join VYRON on Discord</a>
+        </div>
+    </section>
+</main>
+
+<footer id="fy-footer"></footer>
+<script src="/assets/site.js?v=124"></script>
+</body>
+</html>

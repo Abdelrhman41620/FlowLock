@@ -1,0 +1,21 @@
+{
+  "file": "/downloads/FlowLock-2.0.3-setup.bin",
+  "version": "2.0.3",
+  "notes": [
+    "- The Speed Test page opens on the dial now. It used to open on the official route, which has no dial of its own: the page you landed on had a button and two empty fields, and the gauge was one press away where you never saw it.",
+    "- The needle follows the measurement while it runs. It used to sit at zero for the whole run and jump when the result landed; now it climbs as the download measures, and keeps the number while the upload measures."
+  ],
+  "published": true,
+  "size": 5356173,
+  "app": {
+    "size_text": "1.53 MB",
+    "size": 1606477,
+    "file": "/downloads/FlowLock-App-2.0.3.zip",
+    "sha256": "ed0daa37dfe60c5cd11aec9d22973b7b8e7b09c640d3250b482da14cbc628ab6",
+    "sig": "a4f8f8f10e1647d7811a6f068b6c535b2eaca54dc7d0516f334274969984f771cf36818f255775563431eb688be5322761b97f8afb75aab6dee6e5842da85c41"
+  },
+  "exe_name": "FlowLock-2.0.3-setup.exe",
+  "size_text": "5.11 MB",
+  "sha256": "94dcc85c06df26a3761276d953f1569a2998c753162ff156981a6c6deed68b85",
+  "sig": "e14e7217bb4d7c90401e5ad3c918e40b39652ec655d09d63ab83c06b3daa9621816067b26c541829d250aa77bf03b7931009bf1d212bdefd40f92ce402098846"
+}

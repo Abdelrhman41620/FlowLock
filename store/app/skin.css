@@ -1,0 +1,608 @@
+/* VYRON app skin — neon purple dashboard. Loaded after main.css. */
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&display=swap');
+
+:root{
+  --vx-bg:#07030e;
+  --vx-bg2:#0d0618;
+  --vx-panel:#120a20;
+  --vx-panel2:#170c28;
+  --vx-panel3:#1d1033;
+  --vx-line:rgba(168,85,247,.18);
+  --vx-line2:rgba(168,85,247,.34);
+  --vx-purple:#7c3aed;
+  --vx-violet:#a855f7;
+  --vx-magenta:#c026d3;
+  --vx-pink:#ec4899;
+  --vx-ink:#f7f2ff;
+  --vx-ink2:#c6b4e0;
+  --vx-ink3:#8f7aa8;
+  --vx-cyan:#22d3ee;
+  --vx-grad:linear-gradient(96deg,#7c3aed 0%,#a855f7 42%,#ec4899 100%);
+  --vx-grad-soft:linear-gradient(96deg,rgba(124,58,237,.28),rgba(236,72,153,.24));
+  --vx-cond:"Barlow Condensed","Arial Narrow",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --vx-top-h:62px;
+  --vx-rail-w:64px;
+  --vx-title-h:32px;
+}
+
+/* ---------- tokens the app already uses ---------- */
+.vy-app{
+  --vy-bg:#07030e;
+  --vy-bg2:#120722;
+  --vy-cyan:#22d3ee;
+  --vy-purple:#7c3aed;
+  --vy-purple2:#a855f7;
+  --vy-ink:#f7f2ff;
+  --vy-ink2:rgba(240,229,255,.66);
+  --vy-ink3:rgba(240,229,255,.42);
+  --vy-line:rgba(168,85,247,.16);
+  --vy-glass:rgba(18,10,32,.78);
+  --vy-red:#ff3d71;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+body.vy-desktop .vy-app,
+body.vy-desktop{
+  background:
+    radial-gradient(1100px 700px at 78% -12%,rgba(168,85,247,.18),transparent 68%),
+    radial-gradient(900px 620px at -8% 104%,rgba(192,38,211,.13),transparent 70%),
+    radial-gradient(700px 520px at 52% 118%,rgba(88,28,135,.35),transparent 72%),
+    #07030e !important;
+}
+
+/* ---------- electron titlebar ---------- */
+.vy-titlebar{
+  height:var(--vx-title-h)!important;
+  background:linear-gradient(180deg,rgba(12,5,24,.96),rgba(9,3,18,.9))!important;
+  border-bottom:1px solid rgba(168,85,247,.12)!important;
+}
+.vy-titlebar-btns button{color:#a08cbb!important}
+.vy-titlebar-btns button:hover{background:rgba(168,85,247,.16)!important;color:#fff!important}
+
+/* ---------- left icon rail ---------- */
+.vx-rail{
+  position:fixed;
+  inset-block:var(--vx-title-h) 0;
+  inset-inline-start:0;
+  width:var(--vx-rail-w);
+  z-index:56;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-start;
+  gap:4px;
+  padding:14px 0 12px;
+  background:linear-gradient(180deg,#0c0617 0%,#0a0413 100%);
+  border-inline-end:1px solid rgba(168,85,247,.14);
+  box-sizing:border-box;
+}
+.vx-rail-group{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%}
+.vx-rail-bottom{margin-top:auto}
+.vx-rail-btn{
+  position:relative;
+  width:42px;height:42px;
+  display:grid;place-items:center;
+  border:none;border-radius:12px;
+  background:transparent;color:#8d78a8;cursor:pointer;
+  transition:color .16s ease,background .16s ease;
+}
+.vx-rail-btn svg{width:20px;height:20px;stroke-width:1.9}
+.vx-rail-btn:hover{color:#e9dcff;background:rgba(168,85,247,.12)}
+.vx-rail-btn.vx-on{color:#fff;background:rgba(168,85,247,.16)}
+.vx-rail-btn.vx-on:before{
+  content:"";position:absolute;inset-inline-start:-11px;top:50%;transform:translateY(-50%);
+  width:3px;height:24px;border-radius:0 3px 3px 0;
+  background:linear-gradient(180deg,#a855f7,#ec4899);
+  box-shadow:0 0 12px rgba(236,72,153,.9);
+}
+.vx-rtl .vx-rail-btn.vx-on:before{border-radius:3px 0 0 3px}
+.vx-rail-sep{width:26px;height:1px;background:rgba(168,85,247,.16);margin:6px 0}
+.vx-rail-av{width:34px;height:34px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#0b0417;border:1.5px solid rgba(168,85,247,.55);color:#e9dcff;font-weight:800;font-size:14px;cursor:pointer;padding:0}
+.vx-rail-av img{width:100%;height:100%;object-fit:cover}
+.vx-rail-av span.vx-dot{position:absolute;bottom:-1px;inset-inline-end:-1px;width:10px;height:10px;border-radius:50%;background:#22c55e;border:2px solid #0a0413}
+.vx-rail-avwrap{position:relative;display:grid;place-items:center;margin:4px 0}
+
+/* ---------- top bar ---------- */
+.vx-top{
+  position:fixed;
+  top:var(--vx-title-h);
+  inset-inline-start:var(--vx-rail-w);
+  inset-inline-end:0;
+  height:var(--vx-top-h);
+  z-index:58;
+  display:flex;
+  align-items:center;
+  gap:18px;
+  padding:0 22px;
+  box-sizing:border-box;
+  background:linear-gradient(180deg,rgba(12,5,24,.94),rgba(10,4,20,.78));
+  backdrop-filter:blur(18px);
+  -webkit-backdrop-filter:blur(18px);
+  border-bottom:1px solid rgba(168,85,247,.14);
+}
+.vx-brand{display:flex;align-items:center;gap:10px;flex:0 0 auto;text-decoration:none;color:inherit;cursor:pointer;background:none;border:none;padding:0}
+.vx-brand img{width:30px;height:30px;object-fit:contain;border-radius:50%;border:1.5px solid rgba(168,85,247,.65);box-shadow:0 0 14px rgba(168,85,247,.5)}
+.vx-brand b{font-family:var(--vx-cond);font-size:23px;font-weight:800;letter-spacing:2.6px;color:#fff;line-height:1}
+.vx-nav{display:flex;align-items:center;gap:24px;flex:0 0 auto}
+.vx-nav-btn{
+  background:none;border:none;padding:4px 0;cursor:pointer;
+  font-family:var(--vx-cond);font-size:15px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;
+  color:#b8a4d2;transition:color .15s ease;white-space:nowrap;
+}
+.vx-nav-btn:hover{color:#fff}
+.vx-nav-btn.vx-on{color:#fff}
+.vx-nav-btn.vx-on:after{content:"";display:block;height:2px;margin-top:5px;border-radius:2px;background:var(--vx-grad)}
+.vx-search{
+  flex:1 1 auto;max-width:340px;min-width:150px;
+  display:flex;align-items:center;gap:8px;
+  height:36px;padding:0 12px;box-sizing:border-box;
+  border-radius:9px;background:rgba(24,13,42,.85);border:1px solid rgba(168,85,247,.22);
+}
+.vx-search svg{width:15px;height:15px;color:#9b86b8;flex:0 0 auto}
+.vx-search input{
+  flex:1 1 auto;min-width:0;background:none;border:none;outline:none;
+  color:#f0e6ff;font-family:inherit;font-size:13px;
+}
+.vx-search input::placeholder{color:#8d78a8}
+.vx-search:focus-within{border-color:rgba(168,85,247,.55);box-shadow:0 0 0 1px rgba(168,85,247,.35)}
+.vx-right{margin-inline-start:auto;display:flex;align-items:center;gap:14px;flex:0 0 auto}
+.vx-live{
+  display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:7px;
+  background:rgba(255,61,113,.14);border:1px solid rgba(255,61,113,.42);
+  color:#ff6d94;font-family:var(--vx-cond);font-size:12px;font-weight:700;letter-spacing:1.4px;
+}
+.vx-live i{width:6px;height:6px;border-radius:50%;background:#ff3d71;box-shadow:0 0 8px #ff3d71;animation:vx-pulse 1.8s infinite}
+@keyframes vx-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.vx-bell{position:relative;width:34px;height:34px;display:grid;place-items:center;border:none;border-radius:9px;background:none;color:#b8a4d2;cursor:pointer}
+.vx-bell:hover{background:rgba(168,85,247,.14);color:#fff}
+.vx-bell svg{width:19px;height:19px}
+.vx-bell .vx-bell-n{position:absolute;top:-2px;inset-inline-end:-2px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--vx-grad);color:#fff;font-size:10px;font-weight:800;display:grid;place-items:center}
+.vx-avwrap{position:relative;display:grid;place-items:center;cursor:pointer;background:none;border:none;padding:0}
+.vx-av{width:34px;height:34px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#12081f;border:1.5px solid rgba(168,85,247,.6);color:#f0e6ff;font-weight:800;font-size:14px}
+.vx-av img{width:100%;height:100%;object-fit:cover}
+.vx-avwrap .vx-dot{position:absolute;bottom:0;inset-inline-end:0;width:9px;height:9px;border-radius:50%;background:#22c55e;border:2px solid #0a0413}
+.vx-dl{
+  display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 16px;border-radius:9px;border:none;cursor:pointer;
+  background:var(--vx-grad);color:#fff;font-family:var(--vx-cond);font-size:14px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;
+  box-shadow:0 6px 22px rgba(168,85,247,.38);text-decoration:none;
+}
+.vx-dl:hover{filter:brightness(1.08)}
+.vx-dl svg{width:15px;height:15px}
+
+/* ---------- content offsets ---------- */
+body.vy-desktop .vy-dock{display:none!important}
+body.vy-desktop .vy-screen{padding-top:var(--vx-title-h)!important}
+body.vy-desktop .vy-screen-body{
+  padding-inline-start:calc(var(--vx-rail-w) + 22px)!important;
+  padding-inline-end:24px!important;
+  padding-top:calc(var(--vx-top-h) + 22px)!important;
+  padding-bottom:36px!important;
+  max-width:none!important;
+  box-sizing:border-box;
+}
+body.vy-desktop .vy-mini-header{
+  display:none!important;
+}
+body.vy-desktop .vy-sc-bar{top:var(--vx-top-h)!important}
+body.vy-desktop .vy-chat-fab{bottom:18px!important;inset-inline-end:20px!important;background:var(--vx-grad)!important;border:none!important;color:#fff!important;box-shadow:0 10px 26px rgba(168,85,247,.45)!important}
+
+/* ---------- home hero ---------- */
+body.vy-desktop .vy-screen-home{grid-template-columns:minmax(0,1fr) 340px!important;gap:20px!important}
+body.vy-desktop .vy-screen-home .vy-hero-card{
+  height:420px!important;min-height:420px!important;
+  border-radius:16px!important;
+  border:1px solid rgba(168,85,247,.28)!important;
+  background:#0b0417!important;
+  overflow:hidden!important;
+}
+body.vy-desktop .vy-screen-home .vy-hero-card img.vy-hero-art{
+  position:absolute!important;inset:0 0 0 auto!important;
+  width:72%!important;height:100%!important;object-fit:cover!important;object-position:center top!important;
+  filter:saturate(1.05) contrast(1.02);
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 26%);
+  mask-image:linear-gradient(90deg,transparent 0,#000 26%);
+}
+/* the app renders the featured clip as a full-bleed YouTube preview iframe;
+   crop it to the artwork panel and push the player chrome outside the frame */
+body.vy-desktop .vy-screen-home .vy-hero-card .vy-hero-preview{
+  /* the app autoplays the featured clip as a background iframe; it letterboxes
+     unpredictably per clip and leaks YouTube chrome. The hero uses the admin's
+     own hero image instead. The iframe stays mounted so the clip feature and
+     the play button keep working. */
+  opacity:0!important;visibility:hidden!important;
+}
+/* no hero image set: hold the same artwork panel with an outlined brand mark */
+body.vy-desktop .vy-screen-home .vy-hero-card.vx-hero-noart{
+  background:linear-gradient(118deg,#12061f 0%,#1c0b2f 42%,#2c1244 78%,#3a1857 100%)!important;
+}
+body.vy-desktop .vy-screen-home .vy-hero-card.vx-hero-noart img.vy-hero-art{display:none!important}
+body.vy-desktop .vy-screen-home .vy-hero-card.vx-hero-noart:before{
+  content:"VYRON";
+  position:absolute;z-index:0;inset-block-start:50%;inset-inline-end:18px;
+  transform:translateY(-50%);
+  font-family:var(--vx-cond);font-size:clamp(64px,9.4vw,132px);font-weight:800;letter-spacing:.08em;
+  color:transparent;-webkit-text-stroke:1.4px rgba(192,132,252,.3);
+  pointer-events:none;user-select:none;white-space:nowrap;
+}
+body.vy-desktop .vy-screen-home .vy-hero-card.vx-hero-noart:after{
+  background:
+    radial-gradient(60% 90% at 88% 40%,rgba(168,85,247,.34),transparent 70%),
+    linear-gradient(90deg,#0b0417 0%,rgba(11,4,23,.9) 34%,rgba(11,4,23,.35) 62%,rgba(11,4,23,0) 92%)!important;
+}
+.vx-rtl body.vy-desktop .vy-screen-home .vy-hero-card .vy-hero-preview{
+  right:auto!important;left:-14%!important;
+  -webkit-mask-image:linear-gradient(270deg,transparent 0,#000 34%);
+  mask-image:linear-gradient(270deg,transparent 0,#000 34%);
+}
+.vx-rtl body.vy-desktop .vy-screen-home .vy-hero-card img.vy-hero-art{
+  left:0!important;right:auto!important;
+}
+.vx-rtl body.vy-desktop .vy-screen-home .vy-hero-card img.vy-hero-art,
+.vx-rtl body.vy-desktop .vy-hero-slide .vy-hero-img{
+  -webkit-mask-image:linear-gradient(270deg,transparent 0,#000 26%);
+  mask-image:linear-gradient(270deg,transparent 0,#000 26%);
+}
+body.vy-desktop .vy-screen-home .vy-hero-card:after{
+  background:
+    linear-gradient(90deg,#0b0417 0%,rgba(11,4,23,.96) 30%,rgba(11,4,23,.55) 52%,rgba(11,4,23,.10) 72%,rgba(11,4,23,0) 88%),
+    linear-gradient(180deg,rgba(11,4,23,.45) 0%,rgba(11,4,23,0) 35%,rgba(11,4,23,.6) 100%)!important;
+  z-index:1!important;
+}
+body.vy-desktop .vy-screen-home .vy-hero-vignette,
+body.vy-desktop .vy-screen-home .vy-hero-grid{opacity:.35}
+body.vy-desktop .vy-screen-home .vy-hero-bottom{
+  position:absolute!important;z-index:3!important;
+  inset-block-end:18px;inset-inline-start:38px;inset-inline-end:auto;
+  justify-content:flex-start!important;gap:12px;
+}
+body.vy-desktop .vy-screen-home .vy-hero-bottom .vy-hero-title{
+  font-family:var(--vx-cond);font-size:15px!important;font-weight:700;letter-spacing:2.4px;text-transform:uppercase;color:#d9c9f2!important;
+}
+body.vy-desktop .vy-screen-home .vy-play-btn{
+  width:40px!important;height:40px!important;
+  background:var(--vx-grad)!important;border:none!important;color:#fff!important;
+  box-shadow:0 8px 22px rgba(236,72,153,.45)!important;
+}
+body.vy-desktop .vy-screen-home .vy-hero-edit{top:16px!important;inset-inline-end:16px!important}
+body.vy-desktop .vy-screen-home .vy-hero-card .vy-badge{
+  position:absolute;z-index:3;top:18px;inset-inline-start:38px;
+  background:rgba(236,72,153,.16)!important;border:1px solid rgba(236,72,153,.5)!important;color:#ff9dc4!important;
+  font-family:var(--vx-cond);letter-spacing:2px;
+}
+
+/* hero copy block injected by skin.js */
+.vx-hero{
+  position:absolute;z-index:4;inset-block-start:50%;transform:translateY(-50%);
+  inset-inline-start:38px;width:min(56%,470px);
+  display:flex;flex-direction:column;gap:14px;pointer-events:none;
+}
+.vx-hero *{pointer-events:auto}
+.vx-hero h1{
+  margin:0;font-family:var(--vx-cond);
+  font-size:clamp(38px,4.4vw,62px);line-height:.92;font-weight:800;
+  letter-spacing:.5px;text-transform:uppercase;color:#f4eeff;
+  text-shadow:0 4px 30px rgba(0,0,0,.55);
+}
+.vx-hero h1 span{
+  display:block;
+  background:linear-gradient(92deg,#a855f7 0%,#d946ef 45%,#f472b6 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 0 22px rgba(217,70,239,.35));
+}
+.vx-hero p{
+  margin:0;font-family:var(--vx-cond);font-size:14px;font-weight:600;letter-spacing:2.2px;
+  text-transform:uppercase;color:#bda8d8;line-height:1.6;
+}
+.vx-hero-btns{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px}
+.vx-btn{
+  display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 20px;border-radius:8px;cursor:pointer;
+  font-family:var(--vx-cond);font-size:14px;font-weight:800;letter-spacing:1.8px;text-transform:uppercase;
+  border:1px solid transparent;
+}
+.vx-btn-primary{background:var(--vx-grad);color:#fff;box-shadow:0 8px 24px rgba(168,85,247,.42)}
+.vx-btn-primary:hover{filter:brightness(1.08)}
+.vx-btn-primary svg{width:14px;height:14px}
+.vx-btn-ghost{background:rgba(255,255,255,.03);border-color:rgba(255,255,255,.22);color:#f0e6ff}
+.vx-btn-ghost:hover{border-color:rgba(236,72,153,.65);background:rgba(236,72,153,.1)}
+
+/* ---------- ticker ---------- */
+.vx-ticker{
+  position:relative;grid-column:1;overflow:hidden;
+  height:40px;display:flex;align-items:center;
+  margin:-6px 0 4px;border-radius:4px;
+  background:linear-gradient(90deg,rgba(124,58,237,.14),rgba(236,72,153,.1));
+  border-block:1px solid rgba(168,85,247,.24);
+  mask-image:linear-gradient(90deg,transparent,#000 9%,#000 92%,transparent);
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 9%,#000 92%,transparent);
+}
+.vx-ticker-track{display:flex;align-items:center;gap:0;white-space:nowrap;will-change:transform;animation:vx-marquee 38s linear infinite}
+.vx-ticker:hover .vx-ticker-track{animation-play-state:paused}
+.vx-tk{
+  display:inline-flex;align-items:center;gap:10px;padding:0 22px;
+  font-family:var(--vx-cond);font-size:13px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#d9c9f2;
+}
+.vx-tk svg{width:13px;height:13px;color:#c084fc;flex:0 0 auto}
+.vx-tk:after{content:"";width:5px;height:5px;border-radius:50%;background:rgba(236,72,153,.65);margin-inline-start:22px}
+@keyframes vx-marquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.vx-rtl .vx-ticker-track{animation-name:vx-marquee-rtl}
+@keyframes vx-marquee-rtl{from{transform:translateX(0)}to{transform:translateX(50%)}}
+
+/* ---------- section labels ---------- */
+.vx-sec{
+  display:flex;align-items:center;gap:12px;
+  font-family:var(--vx-cond);font-size:19px;font-weight:800;letter-spacing:2.6px;text-transform:uppercase;color:#f4eeff;
+  margin:6px 0 -4px;
+}
+.vx-sec .vx-chip{
+  font-size:11px;letter-spacing:1.6px;padding:3px 9px;border-radius:5px;
+  background:rgba(236,72,153,.16);border:1px solid rgba(236,72,153,.45);color:#ff9dc4;
+}
+.vx-sec-r{grid-column:2;grid-row:1;align-self:end;margin:0 0 -2px}
+
+/* ---------- cards / rows ---------- */
+body.vy-desktop .vy-wide-card,
+body.vy-desktop .vy-card,
+body.vy-desktop .vy-social-card,
+body.vy-desktop .vy-home-chatcard,
+body.vy-desktop .vy-fd-card,
+body.vy-desktop .vy-sc-cat,
+body.vy-desktop .vy-mini-card,
+body.vy-desktop .vy-adm-card,
+body.vy-desktop .vy-list-row,
+body.vy-desktop .vy-settings-card,
+body.vy-desktop .vy-profile-card{
+  background:linear-gradient(160deg,rgba(28,15,48,.92),rgba(16,8,29,.94))!important;
+  border:1px solid rgba(168,85,247,.18)!important;
+  border-radius:14px!important;
+}
+body.vy-desktop .vy-wide-card:hover,
+body.vy-desktop .vy-fd-card:hover,
+body.vy-desktop .vy-sc-cat:hover,
+body.vy-desktop .vy-card:hover{
+  border-color:rgba(236,72,153,.45)!important;
+  box-shadow:0 12px 34px rgba(88,28,135,.35)!important;
+  transform:translateY(-2px);
+}
+body.vy-desktop .vy-wide-title,
+body.vy-desktop .vy-card-title,
+body.vy-desktop .vy-section-title,
+body.vy-desktop .vy-sc-cat-name{
+  font-family:var(--vx-cond)!important;
+  letter-spacing:1.6px;text-transform:uppercase;font-weight:800!important;color:#f4eeff!important;
+}
+body.vy-desktop .vy-wide-sub,
+body.vy-desktop .vy-card-sub,
+body.vy-desktop .vy-list-row-sub,
+body.vy-desktop .vy-sc-cat-sub{color:#b8a4d2!important}
+body.vy-desktop .vy-wide-ico,
+body.vy-desktop .vy-sc-cat-ic{
+  background:rgba(168,85,247,.16)!important;color:#d8b4fe!important;
+  border:1px solid rgba(168,85,247,.3)!important;border-radius:12px!important;
+  box-shadow:none!important;
+}
+body.vy-desktop .vy-wide-cta{
+  background:rgba(236,72,153,.14)!important;border:1px solid rgba(236,72,153,.42)!important;color:#ff9dc4!important;
+  font-family:var(--vx-cond);letter-spacing:1.4px;text-transform:uppercase;
+}
+body.vy-desktop .vy-social-ico{background:rgba(168,85,247,.1)!important;border:1px solid rgba(168,85,247,.22)!important}
+body.vy-desktop .vy-social-ico:hover{border-color:rgba(236,72,153,.55)!important;box-shadow:0 0 18px rgba(236,72,153,.28)!important}
+body.vy-desktop .vy-screen-home .vy-home-rail{
+  gap:14px!important;grid-row:1!important;align-self:start!important;align-content:start!important;
+}
+body.vy-desktop .vy-screen-home .vy-hero-card{height:420px!important;min-height:420px!important;box-sizing:border-box!important}
+body.vy-desktop .vy-screen-home .vy-home-duo .vy-wide-card{grid-column:1!important}
+body.vy-desktop .vy-screen-home .vy-home-voice,
+body.vy-desktop .vy-screen-home .vy-home-freegames{grid-column:1!important}
+body.vy-desktop .vy-screen-home .vy-social-card{max-height:none!important;flex:0 0 auto!important}
+body.vy-desktop .vy-screen-home .vy-home-rail .vy-home-chatcard{margin-top:0!important;flex:0 0 auto!important}
+
+/* badges */
+body.vy-desktop .vy-badge{border-radius:5px!important;font-family:var(--vx-cond);letter-spacing:1.6px}
+body.vy-desktop .vy-badge-cyan{color:#ff9dc4!important;border-color:rgba(236,72,153,.5)!important;background:rgba(236,72,153,.14)!important;box-shadow:none!important}
+body.vy-desktop .vy-badge-purple{color:#d8b4fe!important;border-color:rgba(168,85,247,.55)!important;background:rgba(168,85,247,.16)!important}
+body.vy-desktop .vy-nf-badge{background:var(--vx-grad)!important;color:#fff!important}
+
+/* buttons and inputs everywhere */
+body.vy-desktop .vy-btn-cyan,
+body.vy-desktop .vy-btn-purple{
+  background:var(--vx-grad)!important;border:none!important;color:#fff!important;
+  font-family:var(--vx-cond);letter-spacing:1.4px;text-transform:uppercase;font-weight:800;
+  box-shadow:0 6px 20px rgba(168,85,247,.34);
+}
+body.vy-desktop .vy-btn-glass{
+  background:rgba(255,255,255,.03)!important;border:1px solid rgba(168,85,247,.32)!important;color:#eadcff!important;
+  font-family:var(--vx-cond);letter-spacing:1.4px;text-transform:uppercase;font-weight:700;
+}
+body.vy-desktop .vy-btn-glass:hover{border-color:rgba(236,72,153,.6)!important}
+body.vy-desktop .vy-input,
+body.vy-desktop .vy-select,
+body.vy-desktop .vy-textarea{
+  background:rgba(20,10,36,.92)!important;border:1px solid rgba(168,85,247,.22)!important;color:#f2e9ff!important;border-radius:9px!important;
+}
+body.vy-desktop .vy-input:focus,
+body.vy-desktop .vy-textarea:focus{border-color:rgba(168,85,247,.6)!important;box-shadow:0 0 0 1px rgba(168,85,247,.3)!important}
+body.vy-desktop .vy-pill{background:rgba(168,85,247,.14)!important;border:1px solid rgba(168,85,247,.3)!important;color:#e2d3f7!important}
+body.vy-desktop .vy-icon-btn{color:#c3b0dd}
+body.vy-desktop .vy-icon-btn:hover{background:rgba(168,85,247,.14)!important;color:#fff}
+
+/* ---------- store screen ---------- */
+body.vy-desktop .vy-sc-bar{
+  background:rgba(14,7,26,.92)!important;
+  border:1px solid rgba(168,85,247,.2)!important;
+  border-radius:12px!important;
+  padding:10px 14px!important;
+  margin-bottom:16px!important;
+}
+body.vy-desktop .vy-sc-title{font-family:var(--vx-cond)!important;font-size:16px!important;letter-spacing:2.6px!important;color:#f4eeff!important}
+body.vy-desktop .vy-sc-btn{
+  background:rgba(24,12,42,.9)!important;border:1px solid rgba(168,85,247,.22)!important;color:#e6d9f8!important;
+  border-radius:9px!important;font-family:var(--vx-cond);letter-spacing:1.2px;text-transform:uppercase;font-weight:700!important;
+}
+body.vy-desktop .vy-sc-btn:hover{border-color:rgba(236,72,153,.5)!important}
+body.vy-desktop .vy-sc-btn-cart{background:var(--vx-grad)!important;border:none!important;color:#fff!important}
+body.vy-desktop .vy-sc-btn b{background:#fff!important;color:#7c3aed!important}
+body.vy-desktop .vy-pts-pill{background:rgba(236,72,153,.14)!important;border:1px solid rgba(236,72,153,.4)!important;color:#ff9dc4!important}
+body.vy-desktop .vy-hero-promo .vy-hero-slide{
+  height:330px!important;border-radius:14px!important;
+  border:1px solid rgba(168,85,247,.28)!important;
+}
+body.vy-desktop .vy-hero-promo .vy-hero-slide:after{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:linear-gradient(90deg,rgba(10,4,20,.95) 0%,rgba(10,4,20,.72) 38%,rgba(10,4,20,.12) 66%,rgba(10,4,20,.45) 100%);
+}
+body.vy-desktop .vy-hero-promo .vy-hero-slide>*{position:relative;z-index:2}
+body.vy-desktop .vy-hero-dots i.on{background:#ec4899!important;box-shadow:0 0 10px #ec4899}
+body.vy-desktop .vy-fd-row{grid-auto-columns:232px!important;gap:16px!important}
+body.vy-desktop .vy-fd-head .vy-section-title,
+body.vy-desktop .vy-fd-head{font-family:var(--vx-cond)!important;letter-spacing:2.4px;text-transform:uppercase}
+body.vy-desktop .vy-sc-cat{border-radius:14px!important}
+body.vy-desktop .vy-sc-banner{background:linear-gradient(120deg,rgba(124,58,237,.2),rgba(236,72,153,.14))!important;border:1px solid rgba(168,85,247,.24)!important;border-radius:14px!important}
+body.vy-desktop .vy-pol-foot button{color:#a08cbb!important}
+body.vy-desktop .vy-policy-link{color:#c9a8ff!important}
+
+
+
+/* ---------- store hero (promo carousel) ---------- */
+body.vy-desktop .vy-sc-bar .vy-store-search-wrap{display:none!important}
+body.vy-desktop .vy-hero-slide.has-art{height:340px!important}
+body.vy-desktop .vy-hero-slide .vy-hero-img{
+  position:absolute!important;inset-block:0!important;inset-inline-end:0!important;inset-inline-start:auto!important;
+  width:74%!important;height:100%!important;object-fit:cover!important;object-position:center!important;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 30%);
+  mask-image:linear-gradient(90deg,transparent 0,#000 30%);
+}
+body.vy-desktop .vy-hero-slide .vy-hero-scrim{
+  background:
+    linear-gradient(90deg,#0b0417 0%,rgba(11,4,23,.96) 32%,rgba(11,4,23,.5) 58%,rgba(11,4,23,.08) 82%),
+    linear-gradient(180deg,rgba(11,4,23,.5),rgba(11,4,23,0) 45%,rgba(11,4,23,.6))!important;
+}
+body.vy-desktop .vy-hero-slide .vy-hero-in{
+  max-width:56%!important;padding:0 0 0 34px!important;gap:12px!important;
+  position:absolute!important;inset-block-start:50%!important;transform:translateY(-50%)!important;
+  inset-inline-start:0;align-items:flex-start;justify-content:center;
+}
+body.vy-desktop .vy-hero-slide .vy-hero-pill{
+  background:rgba(236,72,153,.18)!important;color:#ff9dc4!important;box-shadow:none!important;
+  border:1px solid rgba(236,72,153,.5)!important;border-radius:5px!important;
+  font-family:var(--vx-cond)!important;letter-spacing:1.8px!important;font-size:12px!important;padding:4px 10px!important;
+}
+body.vy-desktop .vy-hero-slide .vy-hero-t{
+  font-family:var(--vx-cond)!important;font-size:clamp(28px,3.2vw,46px)!important;font-weight:800!important;
+  line-height:1!important;letter-spacing:.6px!important;text-transform:uppercase!important;color:#f7f2ff!important;
+  -webkit-line-clamp:3!important;
+}
+body.vy-desktop .vy-hero-slide .vy-hero-pr b{color:#f7f2ff!important;font-family:var(--vx-cond);font-size:30px!important;letter-spacing:1px}
+body.vy-desktop .vy-hero-slide .vy-hero-cta{
+  background:var(--vx-grad)!important;border-radius:8px!important;height:44px!important;
+  font-family:var(--vx-cond)!important;letter-spacing:1.8px!important;text-transform:uppercase!important;font-weight:800!important;
+  box-shadow:0 10px 26px rgba(168,85,247,.4)!important;padding:0 26px!important;
+}
+body.vy-desktop .vy-badge:empty{display:none!important}
+body.vy-desktop .vy-hero-dots{bottom:14px!important;inset-inline-end:18px!important}
+body.vy-desktop .vy-hero-dots i{width:8px;height:8px;background:rgba(255,255,255,.3)}
+
+/* ---------- sheets / modals ---------- */
+body.vy-desktop .vy-sheet-card,
+body.vy-desktop .vy-modal-card,
+body.vy-desktop .vy-pdr-card{
+  background:linear-gradient(165deg,#170c28,#0f0620)!important;
+  border:1px solid rgba(168,85,247,.28)!important;
+  border-radius:16px!important;
+}
+body.vy-desktop .vy-sheet-backdrop,
+body.vy-desktop .vy-modal-backdrop{background:rgba(5,2,12,.72)!important}
+
+
+/* ---------- admin shell (full-screen overlay) ---------- */
+body.vy-desktop .vy-adm-ov{
+  padding-inline-start:calc(var(--vx-rail-w) + 16px)!important;
+  padding-inline-end:16px!important;
+  padding-block:calc(var(--vx-top-h) + 14px) 14px!important;
+  box-sizing:border-box!important;
+}
+body.vy-desktop .vy-adm{border-radius:14px;overflow:hidden;border:1px solid rgba(168,85,247,.18)}
+body.vy-desktop .vy-adm-nav{background:rgba(14,7,26,.9)!important;border-inline-end:1px solid rgba(168,85,247,.16)!important}
+body.vy-desktop .vy-adm-main{background:transparent!important}
+
+
+/* ---------- RTL ---------- */
+.vx-rtl body.vy-desktop .vy-screen-home .vy-hero-card:after{
+  background:
+    linear-gradient(270deg,#0b0417 0%,rgba(11,4,23,.96) 30%,rgba(11,4,23,.55) 52%,rgba(11,4,23,.10) 72%,rgba(11,4,23,0) 88%),
+    linear-gradient(180deg,rgba(11,4,23,.45) 0%,rgba(11,4,23,0) 35%,rgba(11,4,23,.6) 100%)!important;
+}
+.vx-rtl .vx-hero{text-align:right}
+.vx-rtl .vx-hero h1,.vx-rtl .vx-hero p{direction:ltr;text-align:right;unicode-bidi:isolate}
+.vx-rtl .vx-hero h1{padding-inline-end:2px}
+.vx-rtl .vx-hero h1{padding-inline-end:10px}
+.vx-rtl .vx-hero-btns{justify-content:flex-start}
+.vx-rtl body.vy-desktop .vy-screen-home .vy-hero-bottom{inset-inline-start:auto;inset-inline-end:38px}
+.vx-rtl .vx-sec span:after{margin-inline-start:12px;margin-inline-end:0}
+.vx-rtl .vx-ticker{-webkit-mask-image:linear-gradient(270deg,transparent 0,#000 9%,#000 92%,transparent 100%);mask-image:linear-gradient(270deg,transparent 0,#000 9%,#000 92%,transparent 100%)}
+
+
+/* horizontal card rails: keep the scroll, drop the visible bar */
+body.vy-desktop .vy-fd-row,body.vy-desktop .vy-hrow,body.vy-desktop .vy-cat-row{scrollbar-width:none}
+body.vy-desktop .vy-fd-row::-webkit-scrollbar,body.vy-desktop .vy-hrow::-webkit-scrollbar,body.vy-desktop .vy-cat-row::-webkit-scrollbar{display:none;height:0}
+
+/* ---------- scrollbars ---------- */
+body.vy-desktop ::-webkit-scrollbar{width:10px;height:10px}
+body.vy-desktop ::-webkit-scrollbar-track{background:transparent}
+body.vy-desktop ::-webkit-scrollbar-thumb{background:rgba(168,85,247,.3);border-radius:999px;border:2px solid transparent;background-clip:content-box}
+body.vy-desktop ::-webkit-scrollbar-thumb:hover{background:rgba(236,72,153,.5);background-clip:content-box}
+
+/* ---------- responsive guards ---------- */
+@media (max-width:1300px){
+  body.vy-desktop .vy-screen-home{grid-template-columns:minmax(0,1fr) 310px!important}
+  .vx-hero h1{font-size:clamp(30px,3.6vw,50px)}
+  .vx-nav{gap:18px}
+  .vx-search{max-width:260px}
+}
+@media (max-width:1150px){
+  .vx-nav{display:none!important}
+  .vx-search{max-width:220px;min-width:120px}
+  body.vy-desktop .vy-screen-home{grid-template-columns:minmax(0,1fr) 280px!important}
+  .vx-hero h1{font-size:clamp(28px,3.4vw,42px)}
+  .vx-hero{width:min(62%,420px)}
+  .vx-brand b{font-size:20px;letter-spacing:2px}
+  body.vy-desktop .vy-hero-slide .vy-hero-in{max-width:62%!important}
+  body.vy-desktop .vy-hero-slide .vy-hero-t{font-size:clamp(24px,2.8vw,34px)!important}
+}
+@media (max-width:1000px){
+  .vx-search{display:none!important}
+  /* one column: the right rail drops below the hero instead of squeezing it */
+  body.vy-desktop .vy-screen-home{grid-template-columns:minmax(0,1fr)!important}
+  body.vy-desktop .vy-screen-home .vy-home-rail{
+    grid-column:1!important;grid-row:auto!important;
+    flex-direction:row!important;flex-wrap:wrap!important;align-items:stretch!important;gap:14px!important;
+    margin-top:4px!important;
+  }
+  body.vy-desktop .vy-screen-home .vy-home-rail>*{flex:1 1 280px!important;min-width:0!important}
+  .vx-hero{width:min(58%,400px)}
+  .vx-hero p{font-size:12px;letter-spacing:1.6px}
+  body.vy-desktop .vy-screen-body{padding-inline-start:calc(var(--vx-rail-w) + 16px)!important;padding-inline-end:16px!important}
+}
+
+/* narrow-window safety net: never leave the app without navigation */
+@media (max-width:899px){
+  .vx-top,.vx-rail,.vx-ticker,.vx-hero,.vx-sec{display:none!important}
+  body.vy-desktop .vy-dock{display:flex!important}
+  body.vy-desktop .vy-screen-body{padding-inline:14px!important;padding-top:14px!important}
+  body.vy-desktop .vy-screen-home{grid-template-columns:minmax(0,1fr)!important}
+}
+
+/* ---------- /store/app/ embed: same skin, no app chrome ---------- */
+html.vy-embed{--vx-rail-w:0px;--vx-top-h:0px;--vx-title-h:0px}
+html.vy-embed .vx-rail,html.vy-embed .vx-top{display:none!important}
+html.vy-embed body.vy-desktop .vy-screen{padding-top:10px!important}
+html.vy-embed body.vy-desktop .vy-screen-body{
+  padding-inline-start:24px!important;padding-inline-end:24px!important;
+  padding-top:10px!important;padding-bottom:40px!important;
+  max-width:1440px!important;width:94vw!important;margin:0 auto!important;
+}
+html.vy-embed body.vy-desktop .vy-sc-bar{top:0!important}
+html.vy-embed body.vy-desktop .vy-adm-ov{padding:14px!important}
+@media(max-width:767px){
+  html.vy-embed body.vy-desktop .vy-screen-body{width:100%!important;padding-inline:14px!important}
+}
+
+html.vy-embed body .vy-dock{display:none!important}
