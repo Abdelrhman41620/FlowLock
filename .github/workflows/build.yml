@@ -3094,7 +3094,14 @@ jobs:
             return @{ sha256 = $sha; sig = (($sig | ForEach-Object { $_.ToString('x2') }) -join '') }
           }
           $feed = Get-Content $feedPath -Raw | ConvertFrom-Json
-          $inst = Sign-File "dist/release/downloads/$($feed.file.Split('/')[-1])"
+          # The download the page offers is the .exe on the GitHub release, so
+          # the staged copy here is the .bin mirror of the same bytes. Sign the
+          # mirror: the hash and the signature cover the file either way, and
+          # the .exe on the release is that identical file.
+          $staged = "dist/release/downloads/$($feed.file.Split('/')[-1])"
+          if ($feed.mirror) { $staged = "dist/release/downloads/$($feed.mirror.Split('/')[-1])" }
+          if (-not (Test-Path $staged)) { throw "the staged installer is not where the feed says: $staged" }
+          $inst = Sign-File $staged
           $feed.sha256 = $inst.sha256
           $feed | Add-Member -NotePropertyName sig -NotePropertyValue $inst.sig -Force
           if ($feed.app) {
