@@ -2700,6 +2700,12 @@ jobs:
           & $tapctl delete "FlowLock VPN" 2>&1 | Out-Null
           # A failed run must be a failed step, not a green tick.
           if ($p.ExitCode -ne 0) { Write-Host "TEST ovpn-connect GATE-FAILED"; exit 1 }
+          # The cleanup above is the last native command, and the runner exits with
+          # its code: tapctl returns non-zero when the adapter is already gone, so
+          # a passing VPN test reported a red step. This step's verdict is the
+          # line above, and nothing else.
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Stage release (page + installer for the flowlock path, nothing published)
         shell: pwsh
