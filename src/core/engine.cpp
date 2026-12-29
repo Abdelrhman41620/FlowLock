@@ -960,6 +960,17 @@ void Engine::openInterceptLocked(const std::string& filter) {
   // driver's floor, see SetParamChecked), so a wait of 150 ms leaves nothing
   // behind to lose.
   if (interceptOn_) Sleep(150);
+  // The new handle is opened BEFORE the old one is closed. Closing first left a
+  // hole of about a second, and every packet that crossed it went unpoliced: a
+  // blocked program measured 0 bytes for fifteen seconds and then 1,802,240
+  // bytes in the twelve after, which is exactly one filter rebuild. With the new
+  // handle already open, the packets that arrive during the swap wait in its
+  // queue instead of passing.
+  DWORD openErr2 = 0;
+  HANDLE n = OpenWithRetry(filter.c_str(), WINDIVERT_LAYER_NETWORK, 0, 0, openErr2);
+  if (n == INVALID_HANDLE_VALUE && filter != kPlainFilter)
+    n = WinDivertOpen(kPlainFilter, WINDIVERT_LAYER_NETWORK, 0, 0);  // fall back to the full filter
+  if (n == INVALID_HANDLE_VALUE) return;  // fail open: keep the old handle running
   interceptOn_ = false;
   while (activeSends_.load() > 0) Sleep(0);
   if (net_) {
@@ -967,11 +978,6 @@ void Engine::openInterceptLocked(const std::string& filter) {
     net_ = nullptr;
   }
   if (netThread_.joinable()) netThread_.join();
-  DWORD openErr2 = 0;
-  HANDLE n = OpenWithRetry(filter.c_str(), WINDIVERT_LAYER_NETWORK, 0, 0, openErr2);
-  if (n == INVALID_HANDLE_VALUE && filter != kPlainFilter)
-    n = WinDivertOpen(kPlainFilter, WINDIVERT_LAYER_NETWORK, 0, 0);  // fall back to the full filter
-  if (n == INVALID_HANDLE_VALUE) return;  // fail open: traffic untouched
   SetParamChecked(n, WINDIVERT_PARAM_QUEUE_LENGTH, 512);
   const UINT64 qt = SetParamChecked(n, WINDIVERT_PARAM_QUEUE_TIME, 100);
   SetParamChecked(n, WINDIVERT_PARAM_QUEUE_SIZE, 2097152);
