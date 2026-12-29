@@ -1961,14 +1961,18 @@ jobs:
             # the cut landed at 200 ms or at three seconds, and that difference is
             # the whole question for a program the user has blocked.
             $curve = @()
-            for ($i = 0; $i -lt 10; $i++) {
-              Start-Sleep -Seconds 1
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Milliseconds 250
               $sz = (Get-Item $file -ErrorAction SilentlyContinue).Length
               if ($null -eq $sz) { $sz = 0 }
               $sx = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
-              $curve += "$sz/on=$($sx.interceptOn)/drop=$($sx.blockedPackets)"
+              $row = $sx.apps | Where-Object { $_.name -eq "fl-blocktest.exe" } | Select-Object -First 1
+              $seen = if ($row) { $row.totalDown } else { "none" }
+              $line = "t=$([math]::Round($i*0.25,2))s size=$sz on=$($sx.interceptOn) drop=$($sx.blockedPackets) blocked=$($sx.blockedApps) row=$seen"
+              if ($curve.Count -eq 0 -or $curve[-1] -ne $line) { $curve += $line }
             }
-            Write-Host "TEST rule blocked=$blocked curve $($curve -join ' ')"
+            Write-Host "TEST rule blocked=$blocked timeline"
+            $curve | ForEach-Object { Write-Host "TEST rule blocked=$blocked $_" }
             $f1 = (Get-Item $file -ErrorAction SilentlyContinue).Length
             if ($null -eq $f1) { $f1 = 0 }
             $d1 = Down (Get-Content $status -Raw | ConvertFrom-Json) "fl-blocktest.exe"
@@ -2247,7 +2251,7 @@ jobs:
           $rateKB = if ($lim -gt 0) { [math]::Round($limSize / 1024 / $lim, 1) } else { 0 }
           $st2 = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
           $row = $st2.apps | Where-Object { $_.name -eq "fl-captest.exe" } | Select-Object -First 1
-          Write-Host "TEST limited seconds=$([math]::Round($lim,2)) size=$limSize rate=$rateKB KB/s at a 200 KB/s cap exit=$($cc.ExitCode) throttledApps=$($st2.throttledApps) seen=$(if ($row) { 1 } else { 0 }) rowThrottled=$(if ($row) { $row.throttled } else { 'n/a' }) rows=$($st2.apps.Count) intercept=$($st2.interceptOn)"
+          Write-Host "TEST limited seconds=$([math]::Round($lim,2)) size=$limSize rate=$rateKB KB/s at a 200 KB/s cap exit=$($cc.ExitCode) throttledApps=$($st2.throttledApps) seen=$(if ($row) { 1 } else { 0 }) rowThrottled=$(if ($row) { $row.throttled } else { 'n/a' }) rows=$($st2.apps.Count) names=$((($st2.apps | ForEach-Object { $_.name }) -join ',') | Select-Object -First 1) intercept=$($st2.interceptOn)"
           if ($limSize -lt 1800000) { throw "the limited download did not finish: $limSize bytes in $([math]::Round($lim,2)) s ($rateKB KB/s)" }
           if ($rateKB -lt 100 -or $rateKB -gt 400) { throw "the 200 KB/s cap measured $rateKB KB/s on $limSize bytes in $([math]::Round($lim,2)) s (seen=$(if ($row) { 1 } else { 0 }) rowThrottled=$(if ($row) { $row.throttled } else { 'n/a' }) throttledApps=$($st2.throttledApps))" }
           Write-Host "TEST throttle applied: $rateKB KB/s against a 200 KB/s cap"
