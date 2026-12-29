@@ -2988,3 +2988,42 @@ jobs:
           files: out/*
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+  # The site the installer points at is one Firebase Hosting site among six in
+  # project vyron-85e29: "vyron-gg" is the public one, and `--only hosting`
+  # without a site name deploys the default site and changes nothing a person
+  # can see. The site's own files live on the site-deploy branch; this job lays
+  # the page and the downloads this build staged on top of them and deploys
+  # only vyron-gg. Auth is keyless: GitHub's OIDC token is exchanged for
+  # gh-deploy@vyron-85e29, which holds Firebase Hosting Admin and nothing else.
+  deploy:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: site-deploy
+          path: site
+      - uses: actions/download-artifact@v4
+        with:
+          name: FlowLock-site-flowlock
+          path: staged
+      - name: Lay this build's page and downloads onto the site
+        run: |
+          set -e
+          cp -a staged/. site/
+          echo "TEST site feed: $(cat site/flowlock/version.json | tr -d '\n' | cut -c1-400)"
+          ls site/downloads
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/564364728740/locations/global/workloadIdentityPools/github/providers/ghprov
+          service_account: gh-deploy@vyron-85e29.iam.gserviceaccount.com
+      - name: Deploy the vyron-gg site
+        working-directory: site
+        run: |
+          set -e
+          npx --yes firebase-tools@13 deploy --only hosting:vyron-gg --project vyron-85e29 --non-interactive
