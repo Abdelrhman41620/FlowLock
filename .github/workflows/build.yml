@@ -2402,15 +2402,49 @@ jobs:
           if (-not $env:RELEASE_KEY) { Write-Host "APPUPDATEE2E skipped: FLOWLOCK_RELEASE_KEY is not set on this repository"; exit 0 }
           $ErrorActionPreference = 'Stop'
           $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(FlowLock VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-          $zip = "dist/FlowLock-App-$v.zip"
           $setup = (Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1).FullName
-          if (-not (Test-Path $zip)) { throw "no app update archive to serve" }
           if (-not $setup) { throw "no installer to serve" }
           $dir = "$env:TEMP\appfeed"
           Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $dir | Out-Null
-          Copy-Item $zip "$dir/app.zip"
           Copy-Item $setup "$dir/setup.exe"
+          # The feed has to offer a build this PC is not running, and CI builds
+          # exactly one version. So the newer build here is the built app with
+          # its version string moved on: the same bytes a release bump changes,
+          # the same length, so nothing else in the file moves. The app's own
+          # probe has to read the new number back before it is ever served.
+          $newer = "9.9.9"
+          if ($newer.Length -ne $v.Length) { throw "the test version has to be the same length as the build's ($v)" }
+          $stage = "$env:TEMP\appfeed-stage"
+          Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          foreach ($f in @("FlowLock.exe","WinDivert.dll","WinDivert64.sys","LICENSE","README.md","relays-seed.txt")) {
+            if (Test-Path "dist/FlowLock/$f") { Copy-Item "dist/FlowLock/$f" $stage -Force }
+          }
+          $bytes = [System.IO.File]::ReadAllBytes("$stage/FlowLock.exe")
+          $from = [System.Text.Encoding]::ASCII.GetBytes($v)
+          $to = [System.Text.Encoding]::ASCII.GetBytes($newer)
+          $hits = 0
+          $i = 0
+          while ($i -lt $bytes.Length) {
+            $k = [Array]::IndexOf($bytes, $from[0], $i)
+            if ($k -lt 0 -or ($k + $from.Length) -gt $bytes.Length) { break }
+            $ok = $true
+            for ($j = 1; $j -lt $from.Length; $j++) { if ($bytes[$k+$j] -ne $from[$j]) { $ok = $false; break } }
+            if ($ok) { for ($j = 0; $j -lt $to.Length; $j++) { $bytes[$k+$j] = $to[$j] }; $hits++; $i = $k + $from.Length }
+            else { $i = $k + 1 }
+          }
+          if ($hits -lt 1) { throw "the build's own version string was not found in its exe" }
+          [System.IO.File]::WriteAllBytes("$stage/FlowLock.exe", $bytes)
+          $probe = "$env:TEMP\appfeed-probe.txt"
+          Remove-Item $probe -Force -ErrorAction SilentlyContinue
+          Start-Process -FilePath "$stage/FlowLock.exe" -ArgumentList "--probe-version=`"$probe`"" -PassThru -Wait | Out-Null
+          if (-not (Test-Path $probe)) { throw "the newer build did not answer its own probe" }
+          $said = (Get-Content $probe -Raw).Trim()
+          Write-Host "APPUPDATEE2E newer build reports: $said"
+          if ($said -notmatch [regex]::Escape($newer)) { throw "the newer build does not report $newer" }
+          Compress-Archive -Path "$stage/*" -DestinationPath "$dir/app.zip" -CompressionLevel Optimal
+          Write-Host "APPUPDATEE2E serving app.zip $((Get-Item "$dir/app.zip").Length) bytes, setup.exe $((Get-Item "$dir/setup.exe").Length) bytes, version $newer"
           function HexToBytes([string]$hex) {
             $b = New-Object byte[] ($hex.Length / 2)
             for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }
@@ -2427,7 +2461,7 @@ jobs:
           $zs = Sign-File "$dir/app.zip"
           $ss = Sign-File "$dir/setup.exe"
           $feed = [ordered]@{
-            version = "9.9.9"; file = "setup.exe"; size = (Get-Item "$dir/setup.exe").Length
+            version = $newer; file = "setup.exe"; size = (Get-Item "$dir/setup.exe").Length
             sha256 = $ss.sha256; sig = $ss.sig
             app = [ordered]@{ file = "app.zip"; size = (Get-Item "$dir/app.zip").Length; sha256 = $zs.sha256; sig = $zs.sig }
             notes = @("end to end: the small update")
@@ -2473,6 +2507,12 @@ jobs:
           if (Test-Path $log) { $reqs = @(Get-Content $log) }
           foreach ($r in $reqs) { Write-Host "APPUPDATEE2E request $r" }
           $after = (Get-Item "dist/FlowLock/FlowLock.exe").LastWriteTimeUtc
+          # What the installed copy says it is, asked of the file that is there
+          # now: the point of the whole chain is that the app comes back on the
+          # new version by itself, so the version is read, not assumed.
+          $afterProbe = "$env:TEMP\appfeed-after.txt"
+          Remove-Item $afterProbe -Force -ErrorAction SilentlyContinue
+          Start-Process -FilePath "dist/FlowLock/FlowLock.exe" -ArgumentList "--probe-version=`"$afterProbe`"" -PassThru -Wait | Out-Null
           Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Stop-Job $job -ErrorAction SilentlyContinue
           Remove-Job $job -Force -ErrorAction SilentlyContinue
@@ -2480,6 +2520,10 @@ jobs:
           if ($reqs -contains 'setup.exe') { throw "TEST the app downloaded the installer too: the small update is supposed to replace that download" }
           if (-not $again) { throw "TEST the app did not come back after the small update" }
           if ($after -le $before) { throw "TEST FlowLock.exe was not replaced by the small update" }
+          if (-not (Test-Path $afterProbe)) { throw "TEST the updated app did not answer its own probe" }
+          $now = (Get-Content $afterProbe -Raw).Trim()
+          Write-Host "APPUPDATEE2E after the update the app reports: $now"
+          if ($now -notmatch [regex]::Escape($newer)) { throw "TEST the app came back as $now, not $newer" }
           Write-Host "APPUPDATEE2E ok: delta fetched, installer untouched, app back as pid $($again.Id)"
 
       - name: Priority test (real traffic through WinDivert, a Low app yields to a Critical one)
