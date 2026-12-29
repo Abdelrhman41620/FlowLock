@@ -21,7 +21,11 @@ struct Result {
 // keepGoing: when it turns false the run stops early (the app is quitting).
 // host: the endpoint to measure against; empty means Cloudflare's own.
 // phase, when given: 1 while the download runs, 2 while the upload runs.
+// liveDown / liveUp, when given: the rate measured so far, updated a few times
+// a second while each half of the run is going. The page's needle reads these,
+// so the dial moves with the measurement instead of waiting for the result.
 Result Measure(int seconds = 6, const std::atomic<bool>* keepGoing = nullptr,
-               const std::string& host = std::string(), std::atomic<int>* phase = nullptr);
+               const std::string& host = std::string(), std::atomic<int>* phase = nullptr,
+               std::atomic<double>* liveDown = nullptr, std::atomic<double>* liveUp = nullptr);
 
 }  // namespace linebw

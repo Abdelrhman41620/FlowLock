@@ -64,13 +64,39 @@ void Stream(bool upload, Clock::time_point deadline, std::atomic<uint64_t>* byte
   WinHttpCloseHandle(ses);
 }
 
-double Run(bool upload, int seconds, const std::atomic<bool>* go, const std::wstring& host) {
+double Run(bool upload, int seconds, const std::atomic<bool>* go, const std::wstring& host,
+           std::atomic<double>* live) {
   std::atomic<uint64_t> bytes{0};
   auto t0 = Clock::now();
   auto deadline = t0 + std::chrono::seconds(seconds);
+  // While the streams run, publish the rate they have managed so far. Without
+  // this the page has nothing to point the needle at until the whole run is
+  // over, and a dial that sits still for eight seconds then jumps is not a dial
+  // that measures. The sampler is the only reader of the counter mid-run.
+  std::atomic<bool> sampling{true};
+  std::thread sampler;
+  if (live) {
+    sampler = std::thread([&]() {
+      uint64_t prev = 0;
+      auto pt = Clock::now();
+      while (sampling.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        const auto now = Clock::now();
+        const uint64_t cur = bytes.load();
+        const double dt = std::chrono::duration<double>(now - pt).count();
+        if (dt > 0.05) {
+          live->store((double)(cur - prev) / dt);
+          prev = cur;
+          pt = now;
+        }
+      }
+    });
+  }
   std::vector<std::thread> th;
   for (int i = 0; i < kStreams; i++) th.emplace_back(Stream, upload, deadline, &bytes, go, host);
   for (auto& t : th) t.join();
+  sampling.store(false);
+  if (sampler.joinable()) sampler.join();
   double dt = std::chrono::duration<double>(Clock::now() - t0).count();
   // A run shorter than a second is all connection setup and TCP slow start, so
   // the number would describe the handshake, not the line. It is refused rather
@@ -81,15 +107,20 @@ double Run(bool upload, int seconds, const std::atomic<bool>* go, const std::wst
 
 }  // namespace
 
-Result Measure(int seconds, const std::atomic<bool>* go, const std::string& host, std::atomic<int>* phase) {
+Result Measure(int seconds, const std::atomic<bool>* go, const std::string& host, std::atomic<int>* phase,
+               std::atomic<double>* liveDown, std::atomic<double>* liveUp) {
   Result r;
   seconds = std::clamp(seconds, 3, 15);
   const std::wstring w = Wide(host);
   if (phase) phase->store(1);
-  r.downBps = Run(false, seconds, go, w);
+  r.downBps = Run(false, seconds, go, w, liveDown);
+  // The half that finished keeps its own average on screen while the other
+  // half measures: the last sample is a slice, the average is the answer.
+  if (liveDown) liveDown->store(r.downBps);
   if (!go || go->load()) {
     if (phase) phase->store(2);
-    r.upBps = Run(true, seconds, go, w);
+    r.upBps = Run(true, seconds, go, w, liveUp);
+    if (liveUp) liveUp->store(r.upBps);
   }
   r.ok = r.downBps > 0 || r.upBps > 0;
   return r;

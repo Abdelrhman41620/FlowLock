@@ -2048,7 +2048,9 @@ bool Engine::measureLineNow() {
   ltFail_ = 0;
   ltPhase_ = 1;
   measureThread_ = std::thread([this, host]() {
-    linebw::Result r = linebw::Measure(6, &running_, host, &ltPhase_);
+    // The live rates go straight into the numbers the page draws, so the needle
+    // climbs with the run; the final average replaces them when it lands.
+    linebw::Result r = linebw::Measure(6, &running_, host, &ltPhase_, &ltDown_, &ltUp_);
     if (r.ok && running_) {
       setLineMeasured(r.downBps, r.upBps);
       ltDown_ = r.downBps;
