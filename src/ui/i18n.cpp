@@ -161,6 +161,7 @@ const Entry kEntries[] = {
     {"ping", "Ping Guard", "حارس البينج"},
     {"settings", "Settings", "الإعدادات"},
     {"about", "About", "حول"},
+    {"update", "Update", "تحديث"},
     {"voicefix", "Voice Fix in Valorant", "إصلاح الصوت في فالورانت"},
     // The rail is 180px wide: the full name wraps there, so the rail uses the
     // short one and the tab keeps the full name.

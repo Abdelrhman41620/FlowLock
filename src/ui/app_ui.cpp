@@ -672,7 +672,7 @@ bool GhostPill(const char* text, const Theme& t) {
 // entry and no scaling artefacts: one line weight, one size, one colour, and
 // the same 18px box for every tab.
 enum RailIcon { IcApps = 0, IcGame, IcPing, IcLimits, IcHistory, IcDoctor, IcVoice, IcVpn, IcFeatures,
-                IcSettings, IcAbout, IcSpeed };
+                IcSettings, IcAbout, IcSpeed, IcUpdate };
 
 void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) {
   auto line = [&](float x0, float y0, float x1, float y1) {
@@ -751,6 +751,16 @@ void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) 
       line(0.25f, -0.25f, 0.55f, -0.62f);
       line(0.85f, -0.25f, 0.55f, -0.62f);
       break;
+    case IcUpdate:
+      // An arrow coming down into a tray: the one shape that says a newer build
+      // is waiting to be taken. No cloud, no clock, no lettering.
+      line(0.0f, -0.85f, 0.0f, 0.26f);
+      line(-0.36f, -0.1f, 0.0f, 0.3f);
+      line(0.36f, -0.1f, 0.0f, 0.3f);
+      line(-0.78f, 0.34f, -0.78f, 0.66f);
+      line(-0.78f, 0.66f, 0.78f, 0.66f);
+      line(0.78f, 0.66f, 0.78f, 0.34f);
+      break;
     case IcSettings:
       dl->AddCircle(c, 0.34f * r, col, 20, th);
       for (int i = 0; i < 6; i++) {
@@ -770,11 +780,22 @@ void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) 
 // surface with a small window glyph: it reads as "this is an application" and
 // carries no lettering, so it never competes with the name beside it.
 
+// A quiet green pulse: a soft halo and a small core, breathing at half a hertz.
+// The phase comes from the frame clock and nothing else, so it costs nothing
+// while the window is in the tray (the frame loop does not run there) and it
+// adds no timer, no thread and no state that has to be saved.
+static void DotPulse(ImDrawList* dl, ImVec2 c, const Theme& t, float scale) {
+  const float pulse = 0.5f + 0.5f * std::sin((float)ImGui::GetTime() * 3.14159f);
+  const float a = 0.45f + 0.55f * pulse;
+  dl->AddCircleFilled(c, 7.0f * scale, ImGui::ColorConvertFloat4ToU32(ImVec4(t.good.x, t.good.y, t.good.z, 0.16f * a)), 24);
+  dl->AddCircleFilled(c, 3.4f * scale, ImGui::ColorConvertFloat4ToU32(ImVec4(t.good.x, t.good.y, t.good.z, 0.95f * a)), 16);
+}
+
 // One row of the nav rail. Drawn by hand instead of with ImGui::Button so the
 // label can hug the reading edge (right in Arabic), which is what makes the rail
 // read as mirrored rather than translated.
 bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float scale, bool rtl,
-              float height, bool compact, int icon, bool iconOnly = false) {
+              float height, bool compact, int icon, bool iconOnly = false, int dot = 0) {
   // The rail carries no mark of its own: no dot, no accent block, nothing filled
   // behind the word. The selected item is simply brighter than the rest, and
   // that brightness is the whole selection signal. Hover lifts a row part of the
@@ -821,6 +842,7 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
     const ImVec4 ic = sel ? t.accent : Mix(t.dim, t.text, 0.15f + 0.35f * a);
     DrawIcon(dl, ImVec2(cx, p.y + h * 0.5f), iconR, icon, ImGui::ColorConvertFloat4ToU32(ic),
              sel ? 1.7f * scale : 1.5f * scale);
+    if (dot) DotPulse(dl, ImVec2(cx + iconR * 0.92f, p.y + h * 0.5f - iconR * 0.92f), t, scale);
     return hit;
   }
   SetSize(compact ? (12.f / 15.f) : 1.0f);
@@ -843,6 +865,9 @@ bool RailItem(const char* label, const char* id, bool sel, const Theme& t, float
   DrawIcon(dl, ImVec2(iconX, p.y + h * 0.5f), iconR, icon, ImGui::ColorConvertFloat4ToU32(iconc),
            sel ? 1.7f * scale : 1.5f * scale);
   dl->AddText(ImVec2(labelX, p.y + (h - ts.y) * 0.5f), ImGui::ColorConvertFloat4ToU32(txtc), label);
+  // The mark sits on the row's trailing edge, opposite the icon, so it never
+  // collides with the label in either direction.
+  if (dot) DotPulse(dl, ImVec2(rtl ? (p.x + 11 * scale) : (p.x + w - 11 * scale), p.y + h * 0.5f), t, scale);
   SetSize(1.0f);
   return hit;
 }
@@ -1637,7 +1662,7 @@ void UiRuntime::drawRail(float w, float h) {
   // measured before anything is drawn and the rows give way when they must.
   float itemH = iconOnly ? 20.f : 40.f;
   if (!iconOnly) {
-    const int items = 12;  // nine live pages plus Settings and About
+    const int items = 13;  // ten live pages, the update row, Settings and About
     const float pad = 18 * scale_ * 2;
     const float spacing = 3 * scale_;
     const float needed = (float)items * itemH * scale_ + (float)(items - 1) * spacing + pad;
@@ -1666,9 +1691,20 @@ void UiRuntime::drawRail(float w, float h) {
   // between the groups: the empty stretch is the separation, so it has to be a
   // stretch, not a gap of a few pixels.
   {
-    const float need = itemH * scale_ * 2 + 3 * scale_;
+    const float need = itemH * scale_ * 3 + 3 * scale_ * 2;
     const float spacer = ImGui::GetContentRegionAvail().y - need;
     if (spacer > 0) ImGui::Dummy(ImVec2(0, spacer));
+  }
+  // The update control lives here for good: its own row above Settings, always
+  // in the same place, with a quiet green pulse when a newer build is waiting.
+  // The brief put it here and kept the status bar out of it, so nothing above
+  // the rail is touched.
+  {
+    const updater::Ui u = updater::GetUi();
+    const bool ready = u.phase == updater::Phase::Ready;
+    if (RailItem(Tr("update", lang), "update", false, t, scale_, rtl, itemH, false, IcUpdate, iconOnly,
+                 ready ? 1 : 0))
+      tab_ = 6;
   }
   for (const auto& it : kSystem) {
     if (RailItem(Tr(it.key, lang), it.key, tab_ == it.tab, t, scale_, rtl, itemH, false, it.icon, iconOnly))
@@ -3640,7 +3676,20 @@ void UiRuntime::drawSettings() {
     const float bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - 6 * scale_;
     return top + cardH[i] <= bottom;
   };
-  int cardIndex = 0;
+  // The same card About shows: the version on this PC, whether a check is
+  // running, and what a newer version would change. It is the first thing on
+  // this page because the rail's update row lands here, so the control is where
+  // that row says it is, and being at the top it is never one of the cards the
+  // fold guard can clip away.
+  {
+    const bool updShown = cardFits(0);
+    const float updTop = ImGui::GetCursorPosY();
+    if (!updShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
+    drawUpdateCard(placeCard(360), t, lang);
+    cardH[0] = ImGui::GetCursorPosY() - updTop;
+    if (!updShown) ImGui::PopClipRect();
+  }
+  int cardIndex = 1;
   // The page has more to say than the window has height, so the vertical
   // rhythm is tighter here: the type is bigger, the air between lines is not.
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 5 * scale_));
@@ -3777,16 +3826,6 @@ void UiRuntime::drawSettings() {
   CardEnd();
   cardH[cardIndex] = ImGui::GetCursorPosY() - panicTop;
   if (!panicShown) ImGui::PopClipRect();
-  cardIndex++;
-  // The same card About shows: the version on this PC, whether a check is
-  // running, and what a newer version would change. It is here because this is
-  // where someone looks for it, and it draws the one implementation.
-  const float updShown = cardFits(cardIndex);
-  const float updTop = ImGui::GetCursorPosY();
-  if (!updShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
-  drawUpdateCard(placeCard(360), t, lang);
-  cardH[cardIndex] = ImGui::GetCursorPosY() - updTop;
-  if (!updShown) ImGui::PopClipRect();
   cardIndex++;
   ImGui::PopStyleVar();
   if (changed) {
