@@ -347,10 +347,34 @@ void InstallNow() {
     u.got = 0;
     updater::SetUi(u);
   }
-  // One download, the installer, the way every Windows updater that people
-  // already trust does it: fetch it, check it, run it silently in place, and
-  // the app comes back as the new version. The install replaces the copy that
-  // is already here, so there is never a second copy of the app on the PC and
+  // The small update first. When the feed carries the app's own archive, that
+  // is what comes down - about a megabyte and a half instead of the whole
+  // installer, and no VPN client or adapter driver in it. appupdate::Install
+  // unpacks it beside the install folder, proves the new build starts before
+  // anything is replaced, keeps the previous copy and puts it back if the new
+  // build never comes up. A failure here falls through to the installer below,
+  // so a feed with a bad archive costs one update attempt, never the app.
+  if (info.hasApp) {
+    const updater::Result a = updater::FetchApp(info);
+    if (a.ok) {
+      std::string appErr;
+      if (appupdate::InstallBest(a.path, appupdate::SelfDir(), info.version, L"--tray",
+                                 GetCurrentProcessId(), appErr)) {
+        updater::Ui u = updater::GetUi();
+        u.phase = updater::Phase::Installing;
+        updater::SetUi(u);
+        if (g_tray) PostMessageW(g_tray, WM_UPDATE_QUIT, 0, 0);
+        return;
+      }
+      printf("UPDATE small-update-failed=%s\n", appErr.c_str());
+    } else {
+      printf("UPDATE small-update-fetch-failed=%s\n", a.error.c_str());
+    }
+  }
+  // Otherwise the installer, the way every Windows updater that people already
+  // trust does it: fetch it, check it, run it silently in place, and the app
+  // comes back as the new version. The install replaces the copy that is
+  // already here, so there is never a second copy of the app on the PC and
   // nothing to explain if it does not work: a refused or failed install leaves
   // the app that is here untouched.
   const updater::Result r = updater::Fetch(info);
