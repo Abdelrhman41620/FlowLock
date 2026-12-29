@@ -1902,9 +1902,10 @@ jobs:
             return [int64]$row.totalDown
           }
 
-          function Start-Dl {
+          function Start-Dl($out) {
             Remove-Item $err -Force -ErrorAction SilentlyContinue
-            $p = Start-Process $tool -ArgumentList "-s","-S","-o","NUL","--max-time","240","--limit-rate","2000k","--retry","3","--retry-all-errors",$url -WindowStyle Hidden -RedirectStandardError $err -PassThru
+            Remove-Item $out -Force -ErrorAction SilentlyContinue
+            $p = Start-Process $tool -ArgumentList "-s","-S","-o",$out,"--max-time","240","--limit-rate","2000k","--retry","3","--retry-all-errors",$url -WindowStyle Hidden -RedirectStandardError $err -PassThru
             Start-Sleep -Seconds 4
             if ($p.HasExited) {
               $e = (Get-Content $err -Raw -ErrorAction SilentlyContinue)
@@ -1946,8 +1947,15 @@ jobs:
             if ($app.HasExited) { throw "FlowLock exited on start" }
             if (-not (Test-Path $status)) { throw "FlowLock wrote no status.json" }
 
-            $dl = Start-Dl
+            $file = Join-Path $env:TEMP "rule-$blocked.bin"
+            $dl = Start-Dl $file
             $st1 = Get-Content $status -Raw | ConvertFrom-Json
+            # The downloader's own file is the measurement that cannot be argued
+            # with: the app's row for a process can simply be absent (seen=0), and
+            # an absent row reads as zero while the file itself says whether bytes
+            # moved. The app's counter is kept beside it as the second witness.
+            $f1 = (Get-Item $file -ErrorAction SilentlyContinue).Length
+            if ($null -eq $f1) { $f1 = 0 }
             $d1 = Down $st1 "fl-blocktest.exe"
             Write-Host "TEST rule blocked=$blocked seen=$((($st1.apps | Where-Object { $_.name -eq 'fl-blocktest.exe' }) | Measure-Object).Count) blockedNames='$($st1.blockedNames -join ',')' interceptOn=$($st1.interceptOn)"
             Start-Sleep -Seconds 12
@@ -1957,20 +1965,22 @@ jobs:
             }
             $st2 = Get-Content $status -Raw | ConvertFrom-Json
             $d2 = Down $st2 "fl-blocktest.exe"
+            $f2 = (Get-Item $file -ErrorAction SilentlyContinue).Length
+            if ($null -eq $f2) { $f2 = 0 }
             $pv = $st2.packetVerdicts
-            Write-Host "TEST rule blocked=$blocked totalDown $d1 -> $d2 alive=True verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
+            Write-Host "TEST rule blocked=$blocked file $f1 -> $f2 appTotalDown $d1 -> $d2 alive=True verdicts noOwner=$($pv.noOwner) systemStack=$($pv.systemStack) policed=$($pv.policed) dropped=$($pv.dropped)"
             Stop-Process -Id $dl.Id -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2
-            return @{ grew = ($d2 - $d1); from = $d1; to = $d2 }
+            return @{ grew = ($f2 - $f1); from = $f1; to = $f2; appFrom = $d1; appTo = $d2 }
           }
 
           $b = Run-Case $true
           $o = Run-Case $false
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
-          if ($b.grew -gt 300000) { throw "a blocked program kept downloading: $($b.from) -> $($b.to) bytes with the rule on" }
-          if ($o.grew -lt 1000000) { throw "an unblocked program did not download: $($o.from) -> $($o.to) bytes with no rule" }
-          Write-Host "TEST rule PASS: blocked grew $($b.grew) bytes, unblocked grew $($o.grew) bytes"
+          if ($b.grew -gt 300000) { throw "a blocked program kept downloading: its own file went $($b.from) -> $($b.to) bytes with the rule on" }
+          if ($o.grew -lt 1000000) { throw "an unblocked program did not download: its own file went $($o.from) -> $($o.to) bytes with no rule" }
+          Write-Host "TEST rule PASS: blocked file grew $($b.grew) bytes (app counted $($b.appFrom) -> $($b.appTo)), unblocked file grew $($o.grew) bytes (app counted $($o.appFrom) -> $($o.appTo))"
       - name: Apps block switch test (a real click on a real row, real traffic, and a restart)
         shell: pwsh
         timeout-minutes: 10
