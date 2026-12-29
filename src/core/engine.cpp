@@ -1221,6 +1221,23 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
   }
   uint32_t pid = lookupPid(proto, lport, rport,
                              ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0, r6);
+  if (pid == 0) {
+    // A packet with no owner is passed, which is right for a program nobody has
+    // asked anything of - but it is also the shape of a leak: a blocked program
+    // that opened a new connection was unattributed until the connection table
+    // was next read, and its first packets went through. That cost 3,231,744
+    // bytes inside a measuring window with the intercept open the whole time.
+    // The table is read here, at most ten times a second, and the lookup tried
+    // once more before the packet is passed.
+    const long long nowMs = (long long)GetTickCount64();
+    long long last = lastFbForceMs_.load(std::memory_order_relaxed);
+    if (nowMs - last > 100 &&
+        lastFbForceMs_.compare_exchange_strong(last, nowMs, std::memory_order_relaxed)) {
+      refreshFallback();
+      pid = lookupPid(proto, lport, rport,
+                      ip ? WinDivertHelperNtohl(outbound ? ip->DstAddr : ip->SrcAddr) : 0, r6);
+    }
+  }
   if (pid == selfPid_) {
     sendPacket(data, len, addr);
     return;
@@ -2567,7 +2584,7 @@ void Engine::controlLoop() {
     }
     const bool narrowing =
         chokeOn_.load(std::memory_order_relaxed) || engaged_ || panic_ || hasRules;
-    const double fbPeriod = narrowing ? 0.25 : 2.0;
+    const double fbPeriod = narrowing ? 0.1 : 2.0;
     if (std::chrono::duration<double>(now - lastFallback).count() > fbPeriod) {
       refreshFallback();
       lastFallback = now;
