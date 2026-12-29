@@ -337,6 +337,10 @@ class Engine {
   void* flow_ = nullptr;
   std::atomic<bool> running_{false};
   std::atomic<bool> panic_{false};
+  // The last time an unattributed packet forced a read of Windows' connection
+  // table, in milliseconds. Bounded so a storm of unknown traffic cannot turn
+  // the packet thread into a polling loop.
+  std::atomic<long long> lastFbForceMs_{0};
   std::atomic<bool> engaged_{false};
   std::atomic<uint32_t> gamePid_{0};
   // Present streak for the generalised detector: which process was presenting
