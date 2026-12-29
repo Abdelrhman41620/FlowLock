@@ -874,6 +874,10 @@ jobs:
             if ($t[0] -like "state-vpn*") { $extra = " --banner-demo=3" }
             if ($t[0] -like "state-panic*") { $extra = " --banner-demo=4" }
             if ($t[0] -like "state-firstrun*") { $extra = " --banner-demo=5" }
+            # The update control lives in the rail and on the Settings page: the
+            # tour asks for a waiting update so the shot shows the pulse, not a
+            # row that happens to be idle.
+            if ($t[0] -like "*settings*" -or $t[0] -like "about*") { $extra += " --update-demo=1" }
             # The tour's profile is always fresh, so every launch would open
             # the first-run card over the tab being captured. The two
             # state-firstrun shots force it back on with --banner-demo=5.

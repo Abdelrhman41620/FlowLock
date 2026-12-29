@@ -25,6 +25,7 @@ struct AppState {
   int speedDemo = 0;        // CI only: preset Speed Test state (1 finished, 2 running, 3 failed, 4 never)
   bool firstRun = false;    // no config file existed at launch: show the setup card
   int bannerDemo = 0;       // CI only: force one state banner (1 engine/UAC, 2 light, 3 vpn, 4 panic, 5 first run)
+  int updDemo = 0;          // CI only: draw the update card and the rail pulse as if a newer build were waiting
 };
 
 void SetAutostart(bool on);

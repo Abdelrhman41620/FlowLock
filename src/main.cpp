@@ -2299,6 +2299,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.vpnList = num(L"--vpn-list=", 0);
     g_state.limitsDemo = num(L"--limits=", 0);
     g_state.bannerDemo = num(L"--banner-demo=", 0);
+    g_state.updDemo = num(L"--update-demo=", 0);
     // The Speed Test page draws a state, not a history: the tour asks for one
     // of the states the page can be in (1 finished, 2 measuring, 3 failed).
     g_state.speedDemo = num(L"--speed-demo=", 0);

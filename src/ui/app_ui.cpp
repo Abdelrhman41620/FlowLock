@@ -1701,7 +1701,7 @@ void UiRuntime::drawRail(float w, float h) {
   // the rail is touched.
   {
     const updater::Ui u = updater::GetUi();
-    const bool ready = u.phase == updater::Phase::Ready;
+    const bool ready = u.phase == updater::Phase::Ready || st_->updDemo == 1;
     if (RailItem(Tr("update", lang), "update", false, t, scale_, rtl, itemH, false, IcUpdate, iconOnly,
                  ready ? 1 : 0))
       tab_ = 6;
@@ -5459,7 +5459,15 @@ void UiRuntime::drawHistory() {
 void UiRuntime::drawUpdateCard(float w, const Theme& t, int lang) {
   CardBeginAuto("##updcard", w, t, scale_);
   CardTitle(Tr("upd_head", lang), nullptr, t, scale_);
-  const updater::Ui u = updater::GetUi();
+  updater::Ui u = updater::GetUi();
+  // The screenshot tour has no feed to check, so it asks for the state it wants
+  // to photograph instead of waiting for a real update to exist.
+  if (st_->updDemo == 1 && u.phase != updater::Phase::Ready) {
+    u.phase = updater::Phase::Ready;
+    u.version = "2.0.4";
+    u.size = 1606477;
+    u.appOnly = true;
+  }
   auto fill = [](const char* fmt, const std::string& value) {
     std::string out = fmt ? fmt : "";
     const size_t at = out.find("%s");
