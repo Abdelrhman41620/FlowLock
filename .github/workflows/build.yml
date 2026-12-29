@@ -2244,7 +2244,10 @@ jobs:
           Copy-Item "$env:WINDIR\System32\curl.exe" $capTool -Force
           $capFile = Join-Path $env:TEMP "cap.bin"
           Remove-Item $capFile -Force -ErrorAction SilentlyContinue
-          $cdl = Start-Process $capTool -ArgumentList "-s","-o",$capFile,"--max-time","180","https://speed.cloudflare.com/__down?bytes=80000000" -PassThru
+          # 80 MB at 3 MB/s lasts about 26 seconds: the last run's downloader had
+          # already finished before the app settled, so the file read 80000000 ->
+          # 80000000 and the app listed no row for it (it was gone).
+          $cdl = Start-Process $capTool -ArgumentList "-s","-o",$capFile,"--max-time","180","--limit-rate","3000k","https://speed.cloudflare.com/__down?bytes=80000000" -PassThru
           Start-Sleep -Seconds 3
           Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
@@ -2257,6 +2260,7 @@ jobs:
           if (-not $who) { throw "the app wrote no status.json" }
           if ([int]$who.pid -ne $p.Id) { throw "another FlowLock instance answered (pid $($who.pid), this step started $($p.Id))" }
           # Measured over ten seconds of a live download, not one small file.
+          if ($cdl.HasExited) { throw "the capped downloader had already finished before the window - the measurement would be empty" }
           $s1 = (Get-Item $capFile -ErrorAction SilentlyContinue).Length
           Start-Sleep -Seconds 10
           $s2 = (Get-Item $capFile -ErrorAction SilentlyContinue).Length
@@ -2266,7 +2270,9 @@ jobs:
           $st2 = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
           $row = $st2.apps | Where-Object { $_.name -eq "fl-captest.exe" } | Select-Object -First 1
           Write-Host "TEST limited bytes $s1 -> $s2 in 10s = $rateKB KB/s at a 200 KB/s cap alive=$(-not $cdl.HasExited) throttledApps=$($st2.throttledApps) seen=$(if ($row) { 1 } else { 0 }) rowThrottled=$(if ($row) { $row.throttled } else { 'n/a' }) rows=$($st2.apps.Count) names=$((($st2.apps | ForEach-Object { $_.name }) -join ',')) intercept=$($st2.interceptOn)"
+          $aliveAtEnd = -not $cdl.HasExited
           Stop-Process -Id $cdl.Id -Force -ErrorAction SilentlyContinue
+          if (-not $aliveAtEnd) { throw "the capped downloader finished inside the window: $s1 -> $s2 bytes" }
           if (($s2 - $s1) -lt 500000) { throw "the capped download stopped entirely: $s1 -> $s2 bytes ($rateKB KB/s)" }
           if ($rateKB -lt 100 -or $rateKB -gt 400) { throw "the 200 KB/s cap measured $rateKB KB/s on $($s2 - $s1) bytes in 10 s (seen=$(if ($row) { 1 } else { 0 }) rowThrottled=$(if ($row) { $row.throttled } else { 'n/a' }) rows=$($st2.apps.Count))" }
           Write-Host "TEST throttle applied: $rateKB KB/s against a 200 KB/s cap"
