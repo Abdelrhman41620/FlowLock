@@ -551,6 +551,33 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Say "RESULT PASS"
 
+      - name: Record every tab in motion (for the design review)
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          # Stills cannot show a needle moving, a bar easing, or a page sliding in.
+          # This records each tab for a few seconds so the design review judges the
+          # motion and not a photograph of it. It never fails the build: a runner
+          # without a capture device is not a broken app.
+          $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          if (-not $ff) { Write-Host "RECORD no ffmpeg on this runner"; exit 0 }
+          New-Item -ItemType Directory -Force dist/recordings | Out-Null
+          $tabs = @(@("apps",0),@("game",1),@("ping",2),@("doctor",3),@("voicefix",4),@("vpn",5),@("settings",6),@("features",7),@("about",8),@("limits",9),@("history",10),@("speedtest",11))
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          foreach ($t in $tabs) {
+            $name = $t[0]; $idx = $t[1]
+            $extra = ""
+            if ($name -eq "speedtest") { $extra = " --speed-demo=1" }
+            $p = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$idx --no-firstrun$extra" -PassThru
+            Start-Sleep -Seconds 3
+            if ($p.HasExited) { Write-Host "RECORD $name app exited"; continue }
+            $out = "dist/recordings/$name.mp4"
+            & ffmpeg -y -f gdigrab -framerate 15 -t 5 -i title=FlowLock -vf "scale=1280:-2" -pix_fmt yuv420p $out 2>&1 | Select-Object -Last 2 | ForEach-Object { Write-Host "RECORD $name $_" }
+            if (Test-Path $out) { Write-Host "RECORD $name $((Get-Item $out).Length) bytes" } else { Write-Host "RECORD $name nothing captured" }
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
       - name: Upload the choke run (log and picture)
         if: always()
         uses: actions/upload-artifact@v4
@@ -2836,7 +2863,9 @@ jobs:
         if: always()
         with:
           name: FlowLock-shots
-          path: dist/shots
+          path: |
+            dist/shots
+            dist/recordings
       - uses: actions/upload-artifact@v4
         if: always()
         with:
