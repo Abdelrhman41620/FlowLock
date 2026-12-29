@@ -2252,6 +2252,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   relays::SetHttpsOnly(!g_cfg.vpnAllowHttpMirrors);
   vpn::SetMode(g_cfg.vpnMode);
   std::string engageArg;  // --engage=<exe>: tests force game mode on for a name
+  bool measureNow = false;  // --measure-now: start a real line measurement at launch
   {
     // optional preview switches used by the CI screenshot tour
     std::wstring c = cmdLine ? cmdLine : L"";
@@ -2271,6 +2272,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.vpnList = num(L"--vpn-list=", 0);
     g_state.limitsDemo = num(L"--limits=", 0);
     g_state.bannerDemo = num(L"--banner-demo=", 0);
+    // The Speed Test page draws a state, not a history: the tour asks for one
+    // of the states the page can be in (1 finished, 2 measuring, 3 failed).
+    g_state.speedDemo = num(L"--speed-demo=", 0);
+    if (c.find(L"--measure-now") != std::wstring::npos) measureNow = true;
     // The screenshot tour runs on a fresh profile, where every launch would
     // otherwise open the first-run card over the tab it is trying to capture.
     if (c.find(L"--no-firstrun") != std::wstring::npos) g_state.firstRun = false;
@@ -2326,6 +2331,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   } else {
     g_state.engineOk = localEngine->start(g_state.engineErr);
   }
+  // CI aid: a measurement that starts with the window, so a recording of the
+  // Speed Test page catches the needle over live numbers instead of a page
+  // waiting for a press. It is the same run a press would start.
+  if (measureNow && !remoteMode && localEngine) localEngine->measureLineNow();
   if (!engageArg.empty()) back.engage(engageArg);
   // Test hook: pin the guard's decision so a measurement can compare the same
   // traffic with and without the clamp. Not reachable from the interface.

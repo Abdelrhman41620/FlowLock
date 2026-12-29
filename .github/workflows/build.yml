@@ -575,12 +575,13 @@ jobs:
           foreach ($t in $tabs) {
             $name = $t[0]; $idx = $t[1]
             $extra = ""
-            if ($name -eq "speedtest") { $extra = " --speed-demo=1" }
+            if ($name -eq "speedtest") { $extra = " --measure-now" }
             $p = Start-Process dist/FlowLock/FlowLock.exe -ArgumentList "--tab=$idx --no-firstrun$extra" -PassThru
             Start-Sleep -Seconds 3
             if ($p.HasExited) { Write-Host "RECORD $name app exited"; continue }
             $out = "dist/recordings/$name.mp4"
-            & ffmpeg -y -f gdigrab -framerate 15 -t 5 -i title=FlowLock -vf "scale=1280:-2" -pix_fmt yuv420p $out 2>&1 | Select-Object -Last 2 | ForEach-Object { Write-Host "RECORD $name $_" }
+            $secs = 5; if ($name -eq "speedtest") { $secs = 14 }
+            & ffmpeg -y -f gdigrab -framerate 15 -t $secs -i title=FlowLock -vf "scale=1280:-2" -pix_fmt yuv420p $out 2>&1 | Select-Object -Last 2 | ForEach-Object { Write-Host "RECORD $name $_" }
             if (Test-Path $out) { Write-Host "RECORD $name $((Get-Item $out).Length) bytes" } else { Write-Host "RECORD $name nothing captured" }
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
@@ -822,7 +823,8 @@ jobs:
                     @("shell-apps",0,7,0),@("shell-game",1,7,0),@("shell-ping",2,7,0),@("shell-doctor",3,7,0),@("shell-voicefix",4,7,0),@("shell-vpn",5,7,0),@("shell-settings",6,7,0),@("shell-features",7,7,0),@("shell-about",8,7,0),
                     @("shell-apps-ar",0,7,1),@("shell-game-ar",1,7,1),@("shell-ping-ar",2,7,1),@("shell-doctor-ar",3,7,1),@("shell-voicefix-ar",4,7,1),@("shell-vpn-ar",5,7,1),@("shell-settings-ar",6,7,1),@("shell-features-ar",7,7,1),@("shell-about-ar",8,7,1))
           foreach ($t in $tour) {
-            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "game-osd*") { $extra = " --gamescroll=1" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" } if ($t[0] -like "limits-saver*") { $extra = " --limits=3" }; if ($t[0] -like "limits-choke*") { $extra = " --limits=3 --saver-on --saver-mode=1" } if ($t[0] -like "voicefix-confirm") { $extra = " --vf-confirm" }; if ($t[0] -like "voicefix-ready") { $extra = " --vf-ready" }; if ($t[0] -like "vpn-connected*") { $extra = " --vpn-demo=3 --relay-demo" }; if ($t[0] -like "vpn-ready") { $extra = " --vpn-demo=1 --relay-demo" }; if ($t[0] -like "vpn-list*") { $extra = " --vpn-demo=1 --relay-demo --vpn-list=1" }
+            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "game-osd*") { $extra = " --gamescroll=1" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" } if ($t[0] -like "speedtest*") { $extra = " --measure-now" }
+            if ($t[0] -like "limits-saver*") { $extra = " --limits=3" }; if ($t[0] -like "limits-choke*") { $extra = " --limits=3 --saver-on --saver-mode=1" } if ($t[0] -like "voicefix-confirm") { $extra = " --vf-confirm" }; if ($t[0] -like "voicefix-ready") { $extra = " --vf-ready" }; if ($t[0] -like "vpn-connected*") { $extra = " --vpn-demo=3 --relay-demo" }; if ($t[0] -like "vpn-ready") { $extra = " --vpn-demo=1 --relay-demo" }; if ($t[0] -like "vpn-list*") { $extra = " --vpn-demo=1 --relay-demo --vpn-list=1" }
             if ($t[0] -like "state-engine*") { $extra = " --banner-demo=1" }
             if ($t[0] -like "state-light*") { $extra = " --banner-demo=2" }
             if ($t[0] -like "state-vpn*") { $extra = " --banner-demo=3" }
@@ -837,6 +839,10 @@ jobs:
             $appArgs = "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3]) --no-firstrun$extra"
             $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $appArgs -PassThru
             $wait = 5; if ($t[0] -like "*doctor*" -and $t[0] -notlike "*demo*") { $wait = 22 }
+            # The Speed Test page shows a run, not a history: wait for the run
+            # this launch started to finish so the shot carries the numbers it
+            # measured on this machine, not a demo state.
+            if ($t[0] -like "speedtest*") { $wait = 16 }
             # The apps screen is empty until the engine has sampled processes;
             # give the shell shots room so the table is never captured blank.
             if ($t[0] -like "shell-apps*") { $wait = 9 }
