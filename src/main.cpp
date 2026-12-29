@@ -461,8 +461,11 @@ void RunUpdate(bool manual) {
   updater::Ui ready;
   ready.phase = updater::Phase::Ready;
   ready.version = info.version;
-  ready.size = info.DownloadSize();
-  ready.appOnly = false;  // one download now: the installer, whatever the feed carries
+  // The card says what will actually come down: the small update when the feed
+  // carries one, the installer when it does not. It used to promise the
+  // installer either way, because that was the only thing the app ever fetched.
+  ready.size = info.hasApp ? info.appSize : info.DownloadSize();
+  ready.appOnly = info.hasApp;
   ready.current = FLOWLOCK_VERSION;
   ready.notes = info.notes;
   updater::SetUi(ready);  // the size is on screen before anything is downloaded

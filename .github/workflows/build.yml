@@ -2383,6 +2383,101 @@ jobs:
           $t0 = Get-Date; try { Invoke-WebRequest $url -OutFile $env:TEMP\c.bin -TimeoutSec 15; Write-Host "TEST block: download SUCCEEDED (bad)" } catch { Write-Host "TEST block: download failed as expected after $(((Get-Date)-$t0).TotalSeconds)s" }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
+      - name: Small update end to end (the running app takes the delta, not the installer, and comes back)
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          RELEASE_KEY: ${{ secrets.FLOWLOCK_RELEASE_KEY }}
+        run: |
+          # The chain the owner asked to see proven, run the way it happens on a
+          # machine: a build already on disk, a feed offering a newer version with
+          # a small update beside the installer, and the app itself deciding what
+          # to download. It proves the delta is what comes down, that the installer
+          # is not touched when the delta works, that the file is replaced, and
+          # that the app comes back up on its own afterwards.
+          if (-not $env:RELEASE_KEY) { Write-Host "APPUPDATEE2E skipped: FLOWLOCK_RELEASE_KEY is not set on this repository"; exit 0 }
+          $ErrorActionPreference = 'Stop'
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(FlowLock VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          $zip = "dist/FlowLock-App-$v.zip"
+          $setup = (Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1).FullName
+          if (-not (Test-Path $zip)) { throw "no app update archive to serve" }
+          if (-not $setup) { throw "no installer to serve" }
+          $dir = "$env:TEMP\appfeed"
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item $zip "$dir/app.zip"
+          Copy-Item $setup "$dir/setup.exe"
+          function HexToBytes([string]$hex) {
+            $b = New-Object byte[] ($hex.Length / 2)
+            for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }
+            return $b
+          }
+          $cng = [System.Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($env:RELEASE_KEY.Trim()),
+                  [System.Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob)
+          $ecdsa = New-Object System.Security.Cryptography.ECDsaCng $cng
+          function Sign-File([string]$path) {
+            $sha = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+            $sig = $ecdsa.SignHash((HexToBytes $sha))
+            return @{ sha256 = $sha; sig = (($sig | ForEach-Object { $_.ToString('x2') }) -join '') }
+          }
+          $zs = Sign-File "$dir/app.zip"
+          $ss = Sign-File "$dir/setup.exe"
+          $feed = [ordered]@{
+            version = "9.9.9"; file = "setup.exe"; size = (Get-Item "$dir/setup.exe").Length
+            sha256 = $ss.sha256; sig = $ss.sig
+            app = [ordered]@{ file = "app.zip"; size = (Get-Item "$dir/app.zip").Length; sha256 = $zs.sha256; sig = $zs.sig }
+            notes = @("end to end: the small update")
+          }
+          $feed | ConvertTo-Json -Depth 4 | Set-Content "$dir/version.json" -Encoding utf8
+          $log = "$env:TEMP\appfeed-requests.txt"
+          Remove-Item $log -Force -ErrorAction SilentlyContinue
+          $job = Start-Job -ScriptBlock {
+            param($dir, $log)
+            $l = New-Object System.Net.HttpListener
+            $l.Prefixes.Add("http://127.0.0.1:8734/")
+            $l.Start()
+            while ($l.IsListening) {
+              $c = $l.GetContext()
+              $name = $c.Request.Url.AbsolutePath.TrimStart('/')
+              Add-Content -Path $log -Value $name
+              $f = Join-Path $dir $name
+              if (Test-Path $f) {
+                $bytes = [System.IO.File]::ReadAllBytes($f)
+                $c.Response.ContentType = 'application/octet-stream'
+                $c.Response.ContentLength64 = $bytes.Length
+                $c.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+              } else { $c.Response.StatusCode = 404 }
+              $c.Response.Close()
+            }
+          } -ArgumentList $dir, $log
+          Start-Sleep -Seconds 2
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          $state = Join-Path $env:APPDATA "FlowLock"
+          Remove-Item (Join-Path $state "update-ok.json"), (Join-Path $state "update-pending.json") -Force -ErrorAction SilentlyContinue
+          $before = (Get-Item "dist/FlowLock/FlowLock.exe").LastWriteTimeUtc
+          $env:FLOWLOCK_UPDATE_BASE = "http://127.0.0.1:8734/"
+          $first = Start-Process -FilePath "dist/FlowLock/FlowLock.exe" -ArgumentList "--tray" -PassThru
+          Write-Host "APPUPDATEE2E started pid=$($first.Id) version=$v"
+          $deadline = (Get-Date).AddMinutes(4)
+          $again = $null
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 3
+            $again = Get-Process FlowLock -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $first.Id } | Select-Object -First 1
+            if ($again) { break }
+          }
+          $reqs = @()
+          if (Test-Path $log) { $reqs = @(Get-Content $log) }
+          foreach ($r in $reqs) { Write-Host "APPUPDATEE2E request $r" }
+          $after = (Get-Item "dist/FlowLock/FlowLock.exe").LastWriteTimeUtc
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Stop-Job $job -ErrorAction SilentlyContinue
+          Remove-Job $job -Force -ErrorAction SilentlyContinue
+          if (-not ($reqs -contains 'app.zip')) { throw "TEST the app never asked for the small update" }
+          if ($reqs -contains 'setup.exe') { throw "TEST the app downloaded the installer too: the small update is supposed to replace that download" }
+          if (-not $again) { throw "TEST the app did not come back after the small update" }
+          if ($after -le $before) { throw "TEST FlowLock.exe was not replaced by the small update" }
+          Write-Host "APPUPDATEE2E ok: delta fetched, installer untouched, app back as pid $($again.Id)"
+
       - name: Priority test (real traffic through WinDivert, a Low app yields to a Critical one)
         shell: pwsh
         timeout-minutes: 6
