@@ -2815,10 +2815,12 @@ jobs:
           $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
           if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
           $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(FlowLock VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-          # Spark rejects .exe uploads, so the file ships as .bin. The .exe name is
-          # what the page offers; the publisher's 302 plus Content-Disposition names it.
-          $bin = "FlowLock-$version-setup.bin"
+          # Firebase Hosting serves the installer under its own .exe name, so the
+          # file a visitor gets is named for what it is. It used to be staged as
+          # .bin (a publisher that refused .exe uploads), and the page's link then
+          # handed people a file they had to rename before Windows would run it.
           $exeName = "FlowLock-$version-setup.exe"
+          $bin = $exeName
           Copy-Item $exe.FullName "dist/release/downloads/$bin" -Force
           $sha = (Get-FileHash "dist/release/downloads/$bin" -Algorithm SHA256).Hash.ToLower()
           $bytes = (Get-Item "dist/release/downloads/$bin").Length
