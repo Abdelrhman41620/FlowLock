@@ -1957,10 +1957,18 @@ jobs:
             $leak = (Get-Item $file -ErrorAction SilentlyContinue).Length
             if ($null -eq $leak) { $leak = 0 }
             Write-Host "TEST rule blocked=$blocked seen=$((($st1.apps | Where-Object { $_.name -eq 'fl-blocktest.exe' }) | Measure-Object).Count) blockedNames='$($st1.blockedNames -join ',')' interceptOn=$($st1.interceptOn)"
-            # Settle first: a program launched after the app is named by the tap
-            # and policed within a tick or two, and the bytes it moved before that
-            # are a startup leak, not the steady state this measures.
-            Start-Sleep -Seconds 10
+            # Sample the file once a second: a single number cannot say whether
+            # the cut landed at 200 ms or at three seconds, and that difference is
+            # the whole question for a program the user has blocked.
+            $curve = @()
+            for ($i = 0; $i -lt 10; $i++) {
+              Start-Sleep -Seconds 1
+              $sz = (Get-Item $file -ErrorAction SilentlyContinue).Length
+              if ($null -eq $sz) { $sz = 0 }
+              $sx = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+              $curve += "$sz/on=$($sx.interceptOn)/drop=$($sx.blockedPackets)"
+            }
+            Write-Host "TEST rule blocked=$blocked curve $($curve -join ' ')"
             $f1 = (Get-Item $file -ErrorAction SilentlyContinue).Length
             if ($null -eq $f1) { $f1 = 0 }
             $d1 = Down (Get-Content $status -Raw | ConvertFrom-Json) "fl-blocktest.exe"
@@ -2201,7 +2209,7 @@ jobs:
           Start-Sleep -Seconds 2
           Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
           '{"rules":{"pwsh.exe":{"downKB":200,"upKB":0,"block":false},"fl-captest.exe":{"downKB":200,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray" -PassThru
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray --no-firstrun" -PassThru
           Start-Sleep -Seconds 6
           $who = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
           if (-not $who) { throw "the app wrote no status.json" }
