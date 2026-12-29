@@ -2331,20 +2331,35 @@ jobs:
           # 80 MB at 3 MB/s lasts about 26 seconds: the last run's downloader had
           # already finished before the app settled, so the file read 80000000 ->
           # 80000000 and the app listed no row for it (it was gone).
-          $cdl = Start-Process $capTool -ArgumentList "-s","-o",$capFile,"--max-time","180","--limit-rate","3000k","https://speed.cloudflare.com/__down?bytes=80000000" -PassThru
-          Start-Sleep -Seconds 3
-          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 2
-          Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
-          '{"rules":{"fl-captest.exe":{"downKB":200,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray --no-firstrun" -PassThru
-          Start-Sleep -Seconds 10
-          if ($p.HasExited) { throw "FlowLock exited on start" }
-          $who = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
-          if (-not $who) { throw "the app wrote no status.json" }
-          if ([int]$who.pid -ne $p.Id) { throw "another FlowLock instance answered (pid $($who.pid), this step started $($p.Id))" }
-          # Measured over ten seconds of a live download, not one small file.
-          if ($cdl.HasExited) { throw "the capped downloader had already finished before the window - the measurement would be empty" }
+          # The 80 MB file this step measures against comes over the network, and
+          # it has died before: the host answered with an error and curl exited in
+          # under a second, so the window opened on a finished downloader and the
+          # red said nothing about the cap. The phase is attempted twice, and a
+          # download that dies is reported with curl's own error instead of being
+          # read as a rate.
+          $capErr = Join-Path $env:TEMP "cap-err.txt"
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            Remove-Item $capFile -Force -ErrorAction SilentlyContinue
+            $cdl = Start-Process $capTool -ArgumentList "-s","-o",$capFile,"--max-time","180","--limit-rate","3000k","https://speed.cloudflare.com/__down?bytes=80000000" -PassThru -RedirectStandardError $capErr
+            Start-Sleep -Seconds 3
+            Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            Remove-Item (Join-Path $dir "status.json") -Force -ErrorAction SilentlyContinue
+            '{"rules":{"fl-captest.exe":{"downKB":200,"upKB":0,"block":false}}}' | Set-Content (Join-Path $dir "config.json")
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tray --no-firstrun" -PassThru
+            Start-Sleep -Seconds 10
+            if ($p.HasExited) { throw "FlowLock exited on start" }
+            $who = Get-Content (Join-Path $dir "status.json") -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+            if (-not $who) { throw "the app wrote no status.json" }
+            if ([int]$who.pid -ne $p.Id) { throw "another FlowLock instance answered (pid $($who.pid), this step started $($p.Id))" }
+            # Measured over ten seconds of a live download, not one small file.
+            if (-not $cdl.HasExited) { break }
+            $why = (Get-Content $capErr -Raw -ErrorAction SilentlyContinue) -replace '\s+', ' '
+            Write-Host "TEST capped download attempt $attempt died before the window: size=$((Get-Item $capFile -ErrorAction SilentlyContinue).Length) curl=$($why.Trim())"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            if ($attempt -eq 2) { throw "the capped download died twice before the window - that is the download, not the cap" }
+          }
           $s1 = (Get-Item $capFile -ErrorAction SilentlyContinue).Length
           Start-Sleep -Seconds 10
           $s2 = (Get-Item $capFile -ErrorAction SilentlyContinue).Length
