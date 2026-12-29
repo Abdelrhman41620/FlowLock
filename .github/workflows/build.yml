@@ -423,9 +423,16 @@ jobs:
 
           # The floor, measured rather than claimed: an address and a resolver
           # while everything else is cut off.
-          $ip = Get-NetIPConfiguration | Where-Object { $_.IPv4Address -and $_.IPv4DefaultGateway } | Select-Object -First 1
-          if (-not $ip) { throw "the machine has no address or no gateway while choke is on" }
-          Say "address $($ip.IPv4Address.IPAddress) gateway $($ip.IPv4DefaultGateway.NextHop)"
+          # Get-NetIPConfiguration can throw a CIM conversion fault on a runner
+          # (it did, after the cut had already passed, and turned a green choke
+          # into a red step). The address is a fact to print, not a gate: the
+          # gate is the two downloads below, which are the actual measurement.
+          $ip = $null
+          try {
+            $ip = Get-NetIPConfiguration -ErrorAction Stop | Where-Object { $_.IPv4Address -and $_.IPv4DefaultGateway } | Select-Object -First 1
+          } catch { Say "address unreadable: $($_.Exception.Message)" }
+          if ($ip) { Say "address $($ip.IPv4Address.IPAddress) gateway $($ip.IPv4DefaultGateway.NextHop)" }
+          else { Say "address unreadable, continuing: the downloads are the measurement" }
           $dns = Resolve-DnsName speed.cloudflare.com -ErrorAction Stop | Where-Object { $_.IPAddress } | Select-Object -First 1
           if (-not $dns) { throw "the resolver answered nothing while choke is on" }
           Say "resolver answered: speed.cloudflare.com -> $($dns.IPAddress)"
