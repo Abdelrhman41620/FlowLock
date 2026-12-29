@@ -2815,12 +2815,15 @@ jobs:
           $exe = Get-ChildItem dist/installer -Filter *.exe | Select-Object -First 1
           if (-not $exe) { Write-Host "RELEASE no installer built"; exit 0 }
           $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(FlowLock VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-          # Firebase Hosting serves the installer under its own .exe name, so the
-          # file a visitor gets is named for what it is. It used to be staged as
-          # .bin (a publisher that refused .exe uploads), and the page's link then
-          # handed people a file they had to rename before Windows would run it.
+          # Firebase Hosting on the Spark plan refuses executable files outright
+          # ("Executable files are forbidden on the Spark billing plan"), so the
+          # site keeps a .bin mirror and the download the page offers is the .exe
+          # on the GitHub release: a real name, and a name Windows will run. A
+          # visitor was being handed a .bin and told to rename it, which is not a
+          # thing to ask of the people he sends the link to.
+          $bin = "FlowLock-$version-setup.bin"
           $exeName = "FlowLock-$version-setup.exe"
-          $bin = $exeName
+          $ghFile = "https://github.com/Abdelrhman41620/FlowLock/releases/download/v$version/$exeName"
           Copy-Item $exe.FullName "dist/release/downloads/$bin" -Force
           $sha = (Get-FileHash "dist/release/downloads/$bin" -Algorithm SHA256).Hash.ToLower()
           $bytes = (Get-Item "dist/release/downloads/$bin").Length
@@ -2838,7 +2841,7 @@ jobs:
                       size_text = ("{0:N2} MB" -f ($appBytes / 1MB)); sha256 = $appSha }
             Write-Host "RELEASE staged app update $appName sha256=$appSha size=$appBytes"
           } else { Write-Host "RELEASE no app update to stage" }
-          $feed = @{ version = $version; file = "/downloads/$bin"; exe_name = $exeName;
+          $feed = @{ version = $version; file = $ghFile; mirror = "/downloads/$bin"; exe_name = $exeName;
                      size = $bytes; size_text = $size; sha256 = $sha; published = $false }
           if ($app) { $feed["app"] = $app }
           # What changed, straight from docs/RELEASE-NOTES.md, so the update card
@@ -2860,7 +2863,7 @@ jobs:
           if ($app) { $sums += "$($app.sha256)  $($app.file.Split('/')[-1])" }
           $sums | Set-Content -Path "dist/release/downloads/SHA256SUMS.txt" -Encoding utf8
           $html = Get-Content site/flowlock/index.html -Raw
-          $html = $html.Replace('{{VERSION}}', $version).Replace('{{FILE}}', "/downloads/$bin").Replace('{{EXE}}', $exeName).Replace('{{SIZE}}', $size).Replace('{{SHA256}}', $sha)
+          $html = $html.Replace('{{VERSION}}', $version).Replace('{{FILE}}', $ghFile).Replace('{{EXE}}', $exeName).Replace('{{SIZE}}', $size).Replace('{{SHA256}}', $sha)
           Set-Content -Path "dist/release/flowlock/index.html" -Value $html -Encoding utf8
           $notes = @"
           # Drop-in for the flowlock path on vyron-gg.web.app
