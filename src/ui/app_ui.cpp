@@ -1098,9 +1098,19 @@ bool UiRuntime::create(HINSTANCE inst, AppState* st) {
     float v = (float)std::atof(ov);
     if (v >= 0.5f && v <= 4.0f) scale_ = v;
   }
-  int w = (int)(1040 * scale_), h = (int)(680 * scale_);
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+  // A window bigger than the desktop is not a window. At 200% Windows scaling on
+  // a 1024x768 screen the design wants 2080x1360, Windows clamps the window to
+  // the screen, and the layout then draws at twice the size inside half the
+  // space: the whole right side and bottom of every screen is cut off. Take the
+  // largest scale the desktop can actually hold, so the window is never wider
+  // than the screen it is on and nothing is clipped.
+  const float fitW = (float)(wa.right - wa.left) / 1040.f;
+  const float fitH = (float)(wa.bottom - wa.top) / 680.f;
+  const float fit = std::min(fitW, fitH);
+  if (fit < scale_) scale_ = std::max(0.5f, fit);
+  int w = (int)(1040 * scale_), h = (int)(680 * scale_);
   int x = wa.left + ((wa.right - wa.left) - w) / 2, y = wa.top + ((wa.bottom - wa.top) - h) / 2;
   wchar_t winTitle[64];
   std::swprintf(winTitle, 64, L"FlowLock %hs", FLOWLOCK_VERSION);
