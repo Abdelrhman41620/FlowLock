@@ -499,6 +499,10 @@ jobs:
           $state = Join-Path $env:APPDATA "FlowLock"
           Remove-Item (Join-Path $state "update-ok.json"), (Join-Path $state "update-pending.json") -Force -ErrorAction SilentlyContinue
           $before = (Get-Item "dist/FlowLock/FlowLock.exe").LastWriteTimeUtc
+          # Keep the build this job made. The update below really replaces it,
+          # and the steps that come after this one check the install folder and
+          # the update state, so both are put back the way they were found.
+          Copy-Item "dist/FlowLock/FlowLock.exe" "$env:TEMP\appfeed-orig.exe" -Force
           $env:FLOWLOCK_UPDATE_BASE = "http://127.0.0.1:8734/"
           $first = Start-Process -FilePath "dist/FlowLock/FlowLock.exe" -ArgumentList "--tray" -PassThru
           Write-Host "APPUPDATEE2E started pid=$($first.Id) version=$v"
@@ -531,6 +535,12 @@ jobs:
           Write-Host "APPUPDATEE2E after the update the app reports: $now"
           if ($now -notmatch [regex]::Escape($newer)) { throw "TEST the app came back as $now, not $newer" }
           Write-Host "APPUPDATEE2E ok: delta fetched, installer untouched, app back as pid $($again.Id)"
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Copy-Item "$env:TEMP\appfeed-orig.exe" "dist/FlowLock/FlowLock.exe" -Force
+          Get-ChildItem "dist/FlowLock" -Filter "*.fl-old" -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "dist/FlowLock" -Filter ".fl-update-*" -Directory -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:ProgramData\FlowLock\update\pending.json" -Force -ErrorAction SilentlyContinue
+          Write-Host "APPUPDATEE2E put the build and the update state back the way it found them"
 
       # The whole point of the hard mode: a program he opens AFTER the mode is
       # on gets its internet within the interval, while something that was
