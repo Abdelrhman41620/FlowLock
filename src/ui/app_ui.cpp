@@ -761,13 +761,20 @@ void DrawIcon(ImDrawList* dl, ImVec2 c, float r, int icon, ImU32 col, float th) 
       line(-0.78f, 0.66f, 0.78f, 0.66f);
       line(0.78f, 0.66f, 0.78f, 0.34f);
       break;
-    case IcSettings:
-      dl->AddCircle(c, 0.34f * r, col, 20, th);
-      for (int i = 0; i < 6; i++) {
-        const float a = i * 3.1416f / 3.f;
-        line(std::cos(a) * 0.62f, std::sin(a) * 0.62f, std::cos(a) * 0.92f, std::sin(a) * 0.92f);
+    case IcSettings: {
+      // An eight-tooth cog: a thick ring for the body, eight teeth standing off
+      // it, and a hole in the middle. The six bare spokes it replaces read as a
+      // sun, which is not what the word beside it says.
+      dl->AddCircle(c, 0.58f * r, col, 28, th * 1.9f);
+      for (int i = 0; i < 8; i++) {
+        const float a = (float)i * 2.f * 3.14159265f / 8.f;
+        const float x0 = std::cos(a) * 0.56f * r, y0 = std::sin(a) * 0.56f * r;
+        const float x1 = std::cos(a) * 0.94f * r, y1 = std::sin(a) * 0.94f * r;
+        dl->AddLine(ImVec2(c.x + x0, c.y + y0), ImVec2(c.x + x1, c.y + y1), col, th * 2.2f);
       }
+      dl->AddCircle(c, 0.22f * r, col, 18, th);
       break;
+    }
     default:
       dl->AddCircle(c, 0.88f * r, col, 24, th);
       line(0.0f, -0.15f, 0.0f, 0.5f);
@@ -3681,30 +3688,17 @@ void UiRuntime::drawSettings() {
   // content column, one proportion from card to card.
   const float cardW = availW;
   auto placeCard = [&](float) { return cardW; };
-  // The page is taller than the window, so it scrolls; what it must not do is
-  // cut a card in half at the edge. A card whose whole height will not fit
-  // starts below the fold instead, and the scroll brings it in whole.
-  static float cardH[5] = {0, 0, 0, 0, 0};
-  auto cardFits = [&](int i) {
-    if (cardH[i] <= 0.f) return true;
-    const float top = ImGui::GetCursorScreenPos().y;
-    const float bottom = ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - 6 * scale_;
-    return top + cardH[i] <= bottom;
-  };
+  // The page scrolls as one column. It used to hide a card that did not fit by
+  // collapsing its clip rect to nothing while the cursor kept advancing, so
+  // sections vanished and the page drifted under the scrollbar. That is gone:
+  // every card is drawn in full and the scroll shows it.
   // The same card About shows: the version on this PC, whether a check is
   // running, and what a newer version would change. It is the first thing on
   // this page because the rail's update row lands here, so the control is where
-  // that row says it is, and being at the top it is never one of the cards the
-  // fold guard can clip away.
+  // that row says it is.
   {
-    const bool updShown = cardFits(0);
-    const float updTop = ImGui::GetCursorPosY();
-    if (!updShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
     drawUpdateCard(placeCard(360), t, lang);
-    cardH[0] = ImGui::GetCursorPosY() - updTop;
-    if (!updShown) ImGui::PopClipRect();
   }
-  int cardIndex = 1;
   // The page has more to say than the window has height, so the vertical
   // rhythm is tighter here: the type is bigger, the air between lines is not.
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 5 * scale_));
@@ -3714,9 +3708,6 @@ void UiRuntime::drawSettings() {
   // here that changes the network now rather than storing a preference, so it
   // gets the card, and it drives the same engine call the Game Mode page does.
   {
-    const bool mainShown = cardFits(cardIndex);
-    const float mainTop = ImGui::GetCursorPosY();
-    if (!mainShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
     CardBeginAuto("##setmain", placeCard(360), t, scale_);
     CardTitle(Tr("set_main_t", lang), nullptr, t, scale_);
     TxtWrap(Tr("set_main_d", lang));
@@ -3755,14 +3746,8 @@ void UiRuntime::drawSettings() {
     }
     if (!canPress) ImGui::EndDisabled();
     CardEnd();
-    cardH[cardIndex] = ImGui::GetCursorPosY() - mainTop;
-    if (!mainShown) ImGui::PopClipRect();
-    cardIndex++;
   }
   const float lookW = placeCard(360);
-  const bool lookShown = cardFits(cardIndex);
-  const float lookTop = ImGui::GetCursorPosY();
-  if (!lookShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
   CardBeginAuto("##setlook", lookW, t, scale_);
   Txt(Tr("theme", lang));
   if (gRtl) ItemRight(300 * scale_);
@@ -3791,14 +3776,8 @@ void UiRuntime::drawSettings() {
   if (langHit == 0) { lang = 0; changed = true; }
   else if (langHit == 1) { lang = 1; changed = true; }
   CardEnd();
-  cardH[cardIndex] = ImGui::GetCursorPosY() - lookTop;
-  if (!lookShown) ImGui::PopClipRect();
-  cardIndex++;
   ImGui::Dummy(ImVec2(0, gap));
   const float setW = placeCard(620);
-  const bool setShown = cardFits(cardIndex);
-  const float setTop = ImGui::GetCursorPosY();
-  if (!setShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
   CardBeginAuto("##setstart", setW, t, scale_);
   ImGui::AlignTextToFramePadding();
   if (ToggleRow("##as", &auto_, Tr("autostart", lang), t, scale_)) {
@@ -3822,14 +3801,8 @@ void UiRuntime::drawSettings() {
   }
   TxtBody(Tr("vpn_http_mirrors_hint", lang));
   CardEnd();
-  cardH[cardIndex] = ImGui::GetCursorPosY() - setTop;
-  if (!setShown) ImGui::PopClipRect();
-  cardIndex++;
   ImGui::Dummy(ImVec2(0, gap));
   const float panicW = placeCard(520);
-  const bool panicShown = cardFits(cardIndex);
-  const float panicTop = ImGui::GetCursorPosY();
-  if (!panicShown) ImGui::PushClipRect(ImVec2(0, 0), ImVec2(0, 0), true);
   CardBeginAuto("##setpanic", panicW, t, scale_);
   bool panic = st_->eng->panic();
   if (ToggleRow("##panic", &panic, Tr("panic_btn", lang), t, scale_)) st_->eng->setPanic(panic);
@@ -3839,9 +3812,6 @@ void UiRuntime::drawSettings() {
   ImGui::Dummy(ImVec2(0, 6));
   TxtBody(Tr("tray_hint", lang));
   CardEnd();
-  cardH[cardIndex] = ImGui::GetCursorPosY() - panicTop;
-  if (!panicShown) ImGui::PopClipRect();
-  cardIndex++;
   ImGui::PopStyleVar();
   if (changed) {
     lk.lock();
