@@ -214,6 +214,9 @@ void PumpSnapshots(Backend* backend) {
 struct CommandJob {
   std::string id;
   std::string cmd;
+  // Only app.rule uses these: the program's exe name and the state asked for.
+  std::string arg;
+  bool on = false;
 };
 
 std::mutex g_cmdMu;
@@ -264,6 +267,14 @@ std::string RunCommand(Backend& b, const CommandJob& job) {
     out["ok"] = !on;
     out["state"] = nlohmann::json{{"gameMode", on}};
     if (on) out["error"] = "the engine did not take it";
+  } else if (job.cmd == "app.rule") {
+    // Block or unblock one program. The flag is the same one the app's own
+    // switch writes, and the page does not flip anything itself: the next frame
+    // carries the program's blocked state, so a rule that did not save shows as
+    // not saved.
+    b.setAppRule(job.arg, job.on);
+    out["ok"] = true;
+    out["state"] = nlohmann::json{{"exe", job.arg}, {"blocked", job.on}};
   } else {
     out["error"] = "unknown command";
   }
@@ -300,6 +311,8 @@ void QueueCommand(const std::string& json) {
   CommandJob job;
   job.id = in.value("id", std::string());
   job.cmd = in.value("cmd", std::string());
+    job.arg = in.value("arg", std::string());
+    job.on = in.value("on", false);
   if (job.cmd.empty()) return;
   {
     std::lock_guard<std::mutex> lk(g_cmdMu);

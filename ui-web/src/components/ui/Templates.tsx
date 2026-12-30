@@ -206,12 +206,14 @@ export function BarRow({
   value,
   tone = 'wine',
   icon,
+  action,
 }: {
   name: string;
   meta: ReactNode;
   value: number;
   tone?: 'wine' | 'sand';
   icon?: ReactNode;
+  action?: ReactNode;
 }) {
   return (
     <div className="py-2">
@@ -220,7 +222,10 @@ export function BarRow({
           {icon && <span className="grid h-5 w-5 shrink-0 place-items-center">{icon}</span>}
           <span className="truncate text-[var(--text-2)]">{name}</span>
         </span>
-        <span className="num shrink-0 text-[var(--text-dim)]">{meta}</span>
+        <span className="flex shrink-0 items-center gap-2">
+          <span className="num text-[var(--text-dim)]">{meta}</span>
+          {action}
+        </span>
       </div>
       <div className="mt-1.5 h-[5px] w-full overflow-hidden rounded-full bg-[#fff4ea]/[0.07]">
         <motion.div

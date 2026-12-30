@@ -56,8 +56,28 @@ function AppIcon({ app, px }: { app: ScreenApp; px: number }) {
 }
 
 export function AppsScreen() {
-  const { snapshot, settings, frame, live } = useApp();
+  const { snapshot, settings, frame, live, linked, engineState } = useApp();
   const ar = settings.lang === 'ar';
+  // Block and unblock are the one order this screen can give. Nothing flips
+  // here: the row's state comes from the engine's own frame, so a rule that did
+  // not save keeps reading as the engine reports it.
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const canCommand = hostAvailable() && linked && engineState === 'connected';
+  const setBlocked = async (exe: string, on: boolean) => {
+    if (busy || !canCommand) return;
+    setBusy(exe);
+    setNote(null);
+    const ack = await sendCommand('app.rule', 4000, { arg: exe, on });
+    setBusy(null);
+    if (!ack.ok) {
+      setNote(
+        ack.error === 'timeout'
+          ? ar ? 'لا رد من المحرك' : 'No answer from the engine'
+          : ar ? 'المحرك لم يأخذ الأمر' : 'The engine did not take it',
+      );
+    }
+  };
   // The first screen on the live bridge. When the engine is pushing, the rows,
   // the rates and the priorities are its numbers; everything else on this
   // screen is the same layout it was designed on. In a plain browser there is
@@ -168,6 +188,20 @@ export function AppsScreen() {
                   meta={<><AnimatedNumber value={a.downBps} format={fmtMbps} fromZero /> Mbps</>}
                   value={(a.downBps / total) * 100}
                   tone={a.isGame ? 'wine' : 'sand'}
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => setBlocked(a.name, !a.blocked)}
+                      disabled={!canCommand || busy === (a.name)}
+                      className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
+                        a.blocked
+                          ? 'border-[#c4566b]/45 bg-[#c4566b]/[0.16] text-[var(--text-strong)]'
+                          : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                      }`}
+                    >
+                      {busy === (a.name) ? '…' : a.blocked ? (ar ? 'إلغاء الحجب' : 'Unblock') : ar ? 'حجب' : 'Block'}
+                    </button>
+                  }
                 />
               </motion.div>
             ))}

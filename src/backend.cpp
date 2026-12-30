@@ -466,6 +466,24 @@ void Backend::engage(const std::string& game, bool autoMode) {
   r_.engaged = true;
   r_.engagedGame = game;
 }
+void Backend::setAppRule(const std::string& exe, bool block) {
+  if (exe.empty()) return;
+  if (eng_) {
+    eng_->setAppRule(exe, block);
+    return;
+  }
+  // The service owns the config: read it, set the one flag, write it back
+  // through the same call the settings page uses.
+  Config cfg;
+  loadConfig(cfg);
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    cfg.rules[exe].block = block;
+    cfg.dirty = true;
+  }
+  saveConfig(cfg);
+}
+
 void Backend::disengage() {
   if (eng_) {
     eng_->disengage();

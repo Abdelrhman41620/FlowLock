@@ -83,6 +83,9 @@ class Backend {
   double osdGpuPct() const;
   double osdCpuTempC() const;
   void disengage();
+  // The page's Block/Unblock: one program's block flag, set where the app's own
+  // switch sets it. The frame is the read-back, not this call.
+  void setAppRule(const std::string& exe, bool block);
   bool pingGuardActive() const;
   double pingMs() const;
   // The match server the game is on: its address, the wire to it, and what the

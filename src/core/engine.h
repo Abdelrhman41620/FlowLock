@@ -122,6 +122,9 @@ class Engine {
   // background apps (never a full cut), so a wrong guess cannot cost him the internet.
   void engage(const std::string& game, bool autoMode = false);
   void disengage();
+  // One program's rule, set from the page: the same block flag the app's own
+  // switch writes. Nothing else about the rule is touched.
+  void setAppRule(const std::string& exe, bool block);
 
   bool gameActive() const { return engaged_; }  // kept for older call sites
   bool pingGuardActive() const { return pingActive_; }

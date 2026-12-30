@@ -54,7 +54,7 @@ export function hostAvailable(): boolean {
 // Resolves with the ACK, or with a timeout ACK if the host never answers. It
 // never rejects and it never hangs: the caller always gets an answer it can
 // show.
-export function sendCommand(cmd: string, timeoutMs = 4000): Promise<Ack> {
+export function sendCommand(cmd: string, timeoutMs = 4000, extra?: Record<string, unknown>): Promise<Ack> {
   const w = host();
   if (!w) return Promise.resolve({ id: '', ok: false, error: 'no-host' });
   listen();
@@ -68,6 +68,6 @@ export function sendCommand(cmd: string, timeoutMs = 4000): Promise<Ack> {
       clearTimeout(timer);
       resolve(ack);
     });
-    w.postMessage({ id, cmd });
+    w.postMessage({ id, cmd, ...(extra ?? {}) });
   });
 }
