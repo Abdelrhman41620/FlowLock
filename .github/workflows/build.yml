@@ -65,6 +65,9 @@ jobs:
           Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
           Copy-Item build/FlowLock.map dist/ -ErrorAction SilentlyContinue
           Copy-Item LICENSE, README.md, THIRD-PARTY-NOTICES.txt dist/FlowLock/
+          # A build made with FLOWLOCK_WEB_UI also has the page beside the exe;
+          # stage it so the installer carries it. Nothing to copy in the ImGui build.
+          if (Test-Path build/ui-web) { Copy-Item -Recurse build/ui-web dist/FlowLock/ui-web }
           Get-ChildItem dist/FlowLock
       - name: Stage the bundled VPN client
         shell: pwsh

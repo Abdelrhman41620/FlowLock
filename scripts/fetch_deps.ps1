@@ -34,3 +34,11 @@ $nl = Join-Path $tp "nlohmann"
 New-Item -ItemType Directory -Force $nl | Out-Null
 Get-File "https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp" (Join-Path $nl "json.hpp")
 Write-Host "Dependencies ready in $tp"
+
+# WebView2 SDK (only needed by a build with -DFLOWLOCK_WEB_UI=ON)
+$wv2Zip = Join-Path $tmp "webview2.zip"
+Get-File "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40" $wv2Zip
+$wv2 = Join-Path $tp "WebView2"
+if (Test-Path $wv2) { Remove-Item $wv2 -Recurse -Force }
+Expand-Archive $wv2Zip -DestinationPath $wv2 -Force
+Write-Host "WebView2 SDK ready in $wv2"

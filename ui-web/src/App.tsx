@@ -1,0 +1,143 @@
+import { useEffect, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
+import { AppStateProvider, useApp } from './lib/app-state';
+import { useEngineStream } from './hooks/useEngineStream';
+import { MOCK_SNAPSHOT, type EngineSnapshot } from './data/mockSnapshot';
+import type { LiveFrame } from './data/liveFrame';
+import { screenIn, springBase } from './lib/motion';
+import Sidebar from './components/layout/Sidebar';
+import TopBar from './components/layout/TopBar';
+import CommandPalette from './components/layout/CommandPalette';
+import { AppsScreen, GameScreen, GuardScreen, LimitsScreen } from './pages/ScreensCore';
+import {
+  AboutScreen,
+  DoctorScreen,
+  FeaturesScreen,
+  HistoryScreen,
+  SpeedTestScreen,
+  VoiceScreen,
+  VpnScreen,
+} from './pages/ScreensRest';
+import Settings from './pages/Settings';
+import Welcome from './pages/Welcome';
+
+function Backdrop() {
+  const { still } = useApp();
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div className={`absolute -top-40 start-[18%] h-[560px] w-[760px] rounded-full bg-[var(--accent)]/[0.16] blur-[140px] ${still ? '' : 'alive-a'}`} />
+      <div className={`absolute -bottom-56 end-[-60px] h-[520px] w-[680px] rounded-full bg-[#d9a98a]/[0.10] blur-[150px] ${still ? '' : 'alive-b'}`} />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,244,234,0.05),transparent_60%)]" />
+    </div>
+  );
+}
+
+// The window's browser is torn down whenever the app goes to the background and
+// built again when it comes back, so the page starts from nothing. What the
+// person was looking at is kept here: the screen they were on and how far down
+// each screen's list they had scrolled.
+function KeepPlace({ screen }: { screen: string }) {
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const key = `flowlock.scroll.${screen}`;
+    // Restore once the screen has painted, so the scroller exists and has its
+    // full height.
+    const id = window.requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>('main .scroll-thin');
+      const saved = Number(window.localStorage.getItem(key) ?? '0');
+      if (el && saved > 0) el.scrollTop = saved;
+    });
+    const onScroll = (e: Event) => {
+      const el = e.target as HTMLElement | null;
+      if (el && el.classList?.contains('scroll-thin') && el.closest('main')) {
+        window.localStorage.setItem(key, String(el.scrollTop));
+      }
+    };
+    document.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.cancelAnimationFrame(id);
+      document.removeEventListener('scroll', onScroll, true);
+    };
+  }, [screen]);
+  return null;
+}
+
+function ScreenBody() {
+  const { screen } = useApp();
+  switch (screen) {
+    case 'welcome':
+      return <Welcome />;
+    case 'apps':
+      return <AppsScreen />;
+    case 'game':
+      return <GameScreen />;
+    case 'guard':
+      return <GuardScreen />;
+    case 'limits':
+      return <LimitsScreen />;
+    case 'speedtest':
+      return <SpeedTestScreen />;
+    case 'history':
+      return <HistoryScreen />;
+    case 'doctor':
+      return <DoctorScreen />;
+    case 'voice':
+      return <VoiceScreen />;
+    case 'vpn':
+      return <VpnScreen />;
+    case 'features':
+      return <FeaturesScreen />;
+    case 'about':
+      return <AboutScreen />;
+    case 'settings':
+    default:
+      return <Settings />;
+  }
+}
+
+function Shell({ onFrame, onLink }: { onFrame: (frame: LiveFrame) => void; onLink: (up: boolean) => void }) {
+  const { screen, gameMode, still, snapshot, setSnapshot } = useApp();
+  useEngineStream({ seed: snapshot, paused: still, apply: setSnapshot, onFrame, onLink });
+
+  return (
+    <MotionConfig reducedMotion={gameMode ? 'always' : 'never'} transition={springBase}>
+      <div className="relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+        <Backdrop />
+        {/* Header, then the rail and the workspace, meeting edge to edge with a
+            1px hairline between each band. No floating card, no outer margin. */}
+        <TopBar />
+        <div className="relative z-10 flex min-h-0 flex-1">
+          <Sidebar />
+          <main className="workspace-container relative min-h-0 flex-1 overflow-hidden px-4 py-3.5">
+            <AnimatePresence initial={false} mode="sync">
+              <motion.div
+                key={screen}
+                initial={gameMode || still ? { opacity: 1 } : screenIn.initial}
+                animate={gameMode || still ? { opacity: 1 } : screenIn.animate}
+                exit={gameMode || still ? { opacity: 1 } : screenIn.exit}
+                transition={gameMode || still ? { duration: 0 } : screenIn.transition}
+                className="absolute inset-0 px-4 py-3.5"
+              >
+                <ScreenBody />
+                <KeepPlace screen={screen} />
+              </motion.div>
+            </AnimatePresence>
+          </main>
+        </div>
+        {/* Ctrl+K, on every screen: the tabs, the programs and the settings. */}
+        <CommandPalette />
+      </div>
+    </MotionConfig>
+  );
+}
+
+export default function App() {
+  const [snapshot, setSnapshot] = useState<EngineSnapshot>(MOCK_SNAPSHOT);
+  const [frame, setFrame] = useState<LiveFrame | null>(null);
+  const [linked, setLinked] = useState(false);
+  return (
+    <AppStateProvider snapshot={snapshot} setSnapshot={setSnapshot} frame={frame} linked={linked}>
+      <Shell onFrame={setFrame} onLink={setLinked} />
+    </AppStateProvider>
+  );
+}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(FlowLock VERSION 2.0.4 LANGUAGES CXX RC)
+project(FlowLock VERSION 2.1.2 LANGUAGES CXX RC)
 
 # Short commit hash, shown on the About screen so bug reports name the build.
 # Passed as a generated header: command-line quoting of string defines is
@@ -66,3 +66,36 @@ add_custom_command(TARGET FlowLock POST_BUILD
 add_custom_command(TARGET FlowLock POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/assets/fonts $<TARGET_FILE_DIR:FlowLock>/assets/fonts)
+
+# --- The web UI (opt-in) -----------------------------------------------------
+# Off by default: the ImGui window is the shipped interface, and a build that
+# does not ask for the web UI is byte-for-byte the build it was before this
+# option existed.
+option(FLOWLOCK_WEB_UI "Build the WebView2 host that shows ui-web" OFF)
+if(FLOWLOCK_WEB_UI)
+  set(WV2_DIR ${CMAKE_SOURCE_DIR}/third_party/WebView2)
+  if(NOT EXISTS "${WV2_DIR}/build/native/include/WebView2.h")
+    message(FATAL_ERROR "Missing ${WV2_DIR}. Run: powershell -ExecutionPolicy Bypass -File scripts/fetch_deps.ps1")
+  endif()
+  target_sources(FlowLock PRIVATE
+    src/core/wsproto.cpp src/core/websocket.cpp src/core/snapshotjson.cpp
+    src/webui/host.cpp src/webui/appicon_png.cpp)
+  target_compile_definitions(FlowLock PRIVATE FLOWLOCK_WEB_UI=1)
+  target_include_directories(FlowLock PRIVATE ${WV2_DIR}/build/native/include)
+  # Static loader: no WebView2Loader.dll to ship beside the exe.
+  # windowscodecs: the app icons the host reads from each exe are encoded to PNG
+  # here, so the page gets an image instead of a texture handle.
+  target_link_libraries(FlowLock PRIVATE ${WV2_DIR}/build/native/x64/WebView2LoaderStatic.lib
+    windowscodecs)
+
+  # The built page travels next to the exe; the host loads it with relative paths.
+  add_custom_command(TARGET FlowLock POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/ui-web/dist" "$<TARGET_FILE_DIR:FlowLock>/ui-web"
+    COMMENT "Copying the built web UI next to the exe")
+
+  # The wire format is pure code, so CI proves it without a window or admin.
+  add_executable(wsproto_selftest tests/wsproto_main.cpp src/core/wsproto.cpp)
+  target_include_directories(wsproto_selftest PRIVATE src)
+  set_target_properties(wsproto_selftest PROPERTIES CXX_STANDARD 20)
+endif()

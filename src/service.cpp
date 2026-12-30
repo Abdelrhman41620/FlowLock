@@ -670,6 +670,46 @@ int Run() {
   return 0;
 }
 
+bool Start(std::string& err) {
+  if (ServiceRunning()) return true;
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!scm) {
+    err = "cannot open the service manager (administrator rights are needed)";
+    return false;
+  }
+  SC_HANDLE svc = OpenServiceW(scm, kName, SERVICE_START | SERVICE_QUERY_STATUS);
+  if (!svc) {
+    const DWORD e = GetLastError();
+    CloseServiceHandle(scm);
+    err = e == ERROR_SERVICE_DOES_NOT_EXIST ? "the service is not installed on this machine"
+                                            : "cannot open the service (error " + std::to_string(e) + ")";
+    return false;
+  }
+  // A start the manager already has in hand is not a failure: the state is
+  // waited for below either way, so the answer is the service's, not ours.
+  if (!StartServiceW(svc, 0, nullptr)) {
+    const DWORD e = GetLastError();
+    // Already running is not a refusal; anything else is, and the caller is told
+    // exactly what the manager said.
+    if (e != ERROR_SERVICE_ALREADY_RUNNING) {
+      CloseServiceHandle(svc);
+      CloseServiceHandle(scm);
+      err = "the service manager refused the start (error " + std::to_string(e) + ")";
+      return false;
+    }
+  }
+  bool running = false;
+  for (int i = 0; i < 60 && !running; ++i) {
+    SERVICE_STATUS st{};
+    if (QueryServiceStatus(svc, &st)) running = st.dwCurrentState == SERVICE_RUNNING;
+    if (!running) Sleep(100);
+  }
+  CloseServiceHandle(svc);
+  CloseServiceHandle(scm);
+  if (!running) err = "the service did not reach running";
+  return running;
+}
+
 bool Install(std::wstring& err) {
   wchar_t path[MAX_PATH]{};
   if (!GetModuleFileNameW(nullptr, path, MAX_PATH)) {

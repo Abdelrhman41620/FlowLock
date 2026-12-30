@@ -1,9 +1,13 @@
 ; FlowLock installer (Inno Setup 6). Same shape as the VYRON setup: one Setup.exe,
 ; Start Menu entry, optional desktop icon and start-with-Windows, clean uninstall.
 #define AppName "FlowLock"
-#define AppVersion "2.0.4"
+#define AppVersion "2.1.2"
 #define AppPublisher "VYRON"
 #define AppExe "FlowLock.exe"
+
+; The shipped installer has no browser inside it, so it checks for one and says
+; plainly where to get it. The workflow turns that on with /DBrowserCheck; the
+; full offline installer, which carries the browser, is built without it.
 
 [Setup]
 AppId={{6C2A9E44-5B71-4E3B-9A2C-1D7B3E5F8A10}
@@ -60,6 +64,13 @@ Source: "..\dist\FlowLock\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ign
 Source: "..\dist\FlowLock\README.md"; DestDir: "{app}"; Flags: ignoreversion
 ; The relay list the build fetched, so a first run on a blocked line still has
 ; countries to choose from. It is loaded as stale and refreshed on first use.
+; The web UI travels beside the exe when this build made one. The ImGui build
+; has no ui-web folder, so the line is skipped there and nothing changes.
+Source: "..\dist\FlowLock\ui-web\*"; DestDir: "{app}\ui-web"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; The browser the window uses travels with the app: WebView2 Fixed Version.
+; A build without it (the ImGui build) simply has no such folder and the line
+; is skipped.
+Source: "..\dist\FlowLock\WebView2Runtime\*"; DestDir: "{app}\WebView2Runtime"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\dist\FlowLock\relays-seed.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 ; The bundled VPN client and its adapter driver, so the OpenVPN over TCP 443
 ; mode works on a machine with nothing else installed. The client is unmodified
@@ -97,6 +108,42 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""FlowLock"" /F"; Flags
 Filename: "{app}\{#AppExe}"; Parameters: "--purge-rules"; Flags: runhidden waituntilterminated; RunOnceId: "FlowLockPurge"
 
 [Code]
+#ifdef BrowserCheck
+// This installer has no browser inside it, so it has to say, in plain words and
+// before anything is written, whether this PC already has one. It is not an
+// error and the install carries on either way: the only thing that changes is
+// whether the person is offered the free Microsoft install first.
+function WebView2Present: Boolean;
+var
+  Version: String;
+begin
+  // Edge's own record of the runtime, which is what every installer checks.
+  Result :=
+    RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version)
+    or RegQueryStringValue(HKCU, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version)
+    or RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version);
+  if (not Result) or (Version = '') or (Version = '0.0.0.0') then
+    Result := FileExists(ExpandConstant('{pf32}\Microsoft\EdgeWebView\Application\msedgewebview2.exe'))
+           or FileExists(ExpandConstant('{pf}\Microsoft\EdgeWebView\Application\msedgewebview2.exe'));
+end;
+
+procedure CheckBrowser;
+var
+  Answer: Integer;
+begin
+  if WebView2Present then exit;
+  Answer := MsgBox(
+    'FlowLock draws its window with Microsoft Edge WebView2, a free component from Microsoft that this PC ' +
+    'does not have yet.' + #13#10#13#10 +
+    'FlowLock installs and runs without it, but the window stays empty until it is there. It is a small ' +
+    'download from Microsoft and takes a minute.' + #13#10#13#10 +
+    'Open the Microsoft download page now?',
+    mbConfirmation, MB_YESNO);
+  if Answer = IDYES then
+    ShellExec('open', 'https://go.microsoft.com/fwlink/p/?LinkId=2124703', '', '', SW_SHOWNORMAL, ewNoWait, Answer);
+end;
+#endif
+
 // Release everything a previous install can hold: a running FlowLock (tray or
 // foreground) keeps its files open, and the WinDivert kernel driver keeps
 // WinDivert64.sys locked until the service is stopped. Deleting the service
@@ -107,6 +154,13 @@ Filename: "{app}\{#AppExe}"; Parameters: "--purge-rules"; Flags: runhidden waitu
 // under that program is not this installer's business. Ownership is recorded
 // once, at the install that found no WinDivert service already running, and the
 // record lives beside the app so an install-over keeps it.
+#ifdef BrowserCheck
+procedure InitializeWizard;
+begin
+  CheckBrowser;
+end;
+#endif
+
 function DriverMarker: String;
 begin
   Result := ExpandConstant('{app}\.flowlock-driver-owned');

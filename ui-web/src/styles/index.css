@@ -1,0 +1,474 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+/* Signal Obsidian: eight palettes over one layout, from the spec's own table.
+   Every colour in the interface is a token, so a palette changes the colour and
+   nothing else. The eleven values per palette are the document's; the extra
+   names are derived from them here rather than in code, which is this stack's
+   equivalent of theme.cpp computing them.
+
+   Tokens that are still read by components written before the redesign
+   (--text-strong, --accent-ink and so on) are kept and mapped onto the new
+   values, so the palette can change on its own before any layout moves. */
+:root,
+[data-palette='signal-obsidian'] {
+  /* the document's eleven */
+  --bg: #0E1116;
+  --card: #13171E;
+  --card-hi: #1B212B;
+  --text: #C8D0DA;
+  --dim: #7D8696;
+  --accent: #E59445;
+  --accent2: #56B6C2;
+  --border: #252C38;
+  --danger: #E06266;
+  --good: #52C18B;
+  /* derived, as the document derives them */
+  --bg-chassis: #0A0D10;
+  --accent-text: #0A0D10;
+  /* the older names, mapped so nothing has to be rewritten twice */
+  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
+  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
+  --text-dim: var(--dim);
+  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --tint: var(--card);
+  --sunken: var(--card-hi);
+  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
+  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
+  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
+  --ok: var(--good);
+  color-scheme: dark;
+}
+
+[data-palette='eye-comfort'] {
+  /* the document's eleven */
+  --bg: #191B1F;
+  --card: #202329;
+  --card-hi: #282C34;
+  --text: #C9CED6;
+  --dim: #838B96;
+  --accent: #7FB5A0;
+  --accent2: #70A2C9;
+  --border: #323842;
+  --danger: #DC7678;
+  --good: #6EC292;
+  /* derived, as the document derives them */
+  --bg-chassis: #0A0D10;
+  --accent-text: #0A0D10;
+  /* the older names, mapped so nothing has to be rewritten twice */
+  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
+  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
+  --text-dim: var(--dim);
+  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --tint: var(--card);
+  --sunken: var(--card-hi);
+  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
+  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
+  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
+  --ok: var(--good);
+  color-scheme: dark;
+}
+
+[data-palette='pure-light'] {
+  /* the document's eleven */
+  --bg: #F4F2ED;
+  --card: #FDFCFA;
+  --card-hi: #E9E6DE;
+  --text: #1E232A;
+  --dim: #59616E;
+  --accent: #A85414;
+  --accent2: #257A85;
+  --border: #CFCAC0;
+  --danger: #BF3F43;
+  --good: #2B7F57;
+  /* derived, as the document derives them */
+  --bg-chassis: #EBE8E2;
+  --accent-text: #F8F9FA;
+  /* the older names, mapped so nothing has to be rewritten twice */
+  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
+  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
+  --text-dim: var(--dim);
+  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --tint: var(--card);
+  --sunken: var(--card-hi);
+  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
+  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
+  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
+  --ok: var(--good);
+  color-scheme: light;
+}
+
+[data-palette='pitch-black'] {
+  /* the document's eleven */
+  --bg: #060709;
+  --card: #0D0F13;
+  --card-hi: #151920;
+  --text: #C6CCD4;
+  --dim: #798290;
+  --accent: #E08C3E;
+  --accent2: #58B0C2;
+  --border: #202630;
+  --danger: #DE6569;
+  --good: #52BF89;
+  /* derived, as the document derives them */
+  --bg-chassis: #0A0D10;
+  --accent-text: #0A0D10;
+  /* the older names, mapped so nothing has to be rewritten twice */
+  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
+  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
+  --text-dim: var(--dim);
+  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --tint: var(--card);
+  --sunken: var(--card-hi);
+  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
+  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
+  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
+  --ok: var(--good);
+  color-scheme: dark;
+}
+
+[data-palette='slate-gray'] {
+  /* the document's eleven */
+  --bg: #23272E;
+  --card: #2B3039;
+  --card-hi: #343A45;
+  --text: #CDD2DA;
+  --dim: #8C95A3;
+  --accent: #83B2D4;
+  --accent2: #E0A365;
+  --border: #3F4654;
+  --danger: #DC7678;
+  --good: #6AC292;
+  /* derived, as the document derives them */
+  --bg-chassis: #0A0D10;
+  --accent-text: #0A0D10;
+  /* the older names, mapped so nothing has to be rewritten twice */
+  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
+  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
+  --text-dim: var(--dim);
+  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --tint: var(--card);
+  --sunken: var(--card-hi);
+  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
+  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
+  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
+  --ok: var(--good);
+  color-scheme: dark;
+}
+
+[data-palette='nebula-rainbow'] {
+  /* the document's eleven */
+  --bg: #161421;
+  --card: #1E1B2D;
+  --card-hi: #28243A;
+  --text: #D0CCDF;
+  --dim: #8B84A6;
+  --accent: #A58BE0;
+  --accent2: #E091BC;
+  --border: #352F4D;
+  --danger: #DF7388;
+  --good: #6FCAA0;
+  /* derived, as the document derives them */
+  --bg-chassis: #0A0D10;
+  --accent-text: #0A0D10;
+  /* the older names, mapped so nothing has to be rewritten twice */
+  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
+  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
+  --text-dim: var(--dim);
+  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --tint: var(--card);
+  --sunken: var(--card-hi);
+  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
+  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
+  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
+  --ok: var(--good);
+  color-scheme: dark;
+}
+
+[data-palette='aqua-mint'] {
+  /* the document's eleven */
+  --bg: #101D21;
+  --card: #16262B;
+  --card-hi: #1F3238;
+  --text: #C8D9D4;
+  --dim: #7D9995;
+  --accent: #5CC4A9;
+  --accent2: #66A6D6;
+  --border: #284148;
+  --danger: #DC7678;
+  --good: #6AD09C;
+  /* derived, as the document derives them */
+  --bg-chassis: #0A0D10;
+  --accent-text: #0A0D10;
+  /* the older names, mapped so nothing has to be rewritten twice */
+  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
+  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
+  --text-dim: var(--dim);
+  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --tint: var(--card);
+  --sunken: var(--card-hi);
+  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
+  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
+  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
+  --ok: var(--good);
+  color-scheme: dark;
+}
+
+[data-palette='midnight-cyber'] {
+  /* the document's eleven */
+  --bg: #0B111C;
+  --card: #111A29;
+  --card-hi: #182438;
+  --text: #C8D4E4;
+  --dim: #7D8EA6;
+  --accent: #50BDD1;
+  --accent2: #E59445;
+  --border: #23324A;
+  --danger: #DE6C7E;
+  --good: #56C996;
+  /* derived, as the document derives them */
+  --bg-chassis: #0A0D10;
+  --accent-text: #0A0D10;
+  /* the older names, mapped so nothing has to be rewritten twice */
+  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
+  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
+  --text-dim: var(--dim);
+  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --tint: var(--card);
+  --sunken: var(--card-hi);
+  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
+  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
+  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
+  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
+  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
+  --ok: var(--good);
+  color-scheme: dark;
+}
+
+/* Type and shape, from Part 5.3 and 5.4. Five sizes only: Body 14, Caption 12,
+   Title 18, Hero 38, Mono 13, with 11 / 13 / 22 as the named scaled call sites. */
+:root {
+  --fs-body: 14px;
+  --fs-caption: 12px;
+  --fs-title: 18px;
+  --fs-hero: 38px;
+  --fs-mono: 13px;
+  --fs-tag: 11px;
+  --fs-card-title: 13px;
+  --fs-state: 22px;
+
+  --r-chassis: 0px;
+  --r-panel: 6px;
+  --r-inner: 4px;
+  --r-control: 4px;
+  --r-tag: 3px;
+  --r-popup: 6px;
+  --r-scroll: 3px;
+
+  --pad-workspace-x: 16px;
+  --pad-workspace-y: 14px;
+  --pad-panel-x: 16px;
+  --pad-panel-y: 14px;
+  --gap-item: 10px;
+  --gap-item-tight: 8px;
+  --gap-panel: 12px;
+  --scroll-w: 6px;
+
+  --font-body: 'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans Arabic', Tahoma, ui-sans-serif, system-ui, sans-serif;
+  --font-title: 'Segoe UI Semibold', 'Segoe UI Variable Display', 'Segoe UI', 'Noto Sans Arabic', Tahoma, ui-sans-serif, system-ui, sans-serif;
+  --font-mono: Consolas, 'Cascadia Mono', 'Courier New', ui-monospace, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg, #16110f); /* warm ink, never pure black */
+  color: var(--text, #f7efe6);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+/* Warm frosted glass. The blur is static; cards move with transform. */
+@layer components {
+  /* Panels are the palette's card with a crisp 1px edge: no blur, no glow, no
+     shadow. The radius and padding are the document's tokens. */
+  .glass {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--r-panel);
+  }
+
+
+  .glass-sunken {
+    border-radius: 0.75rem;
+    border: 1px solid rgba(255, 244, 234, 0.08);
+    background: color-mix(in srgb, var(--sunken, #2a1d1c) 40%, transparent);
+  }
+
+  .burgundy {
+    background-image: linear-gradient(135deg, var(--accent-deep, #7d2438) 0%, var(--accent-mid, #9d2f47) 45%, var(--accent, #b8455f) 100%);
+    border: 1px solid color-mix(in srgb, var(--accent-line, #e8a3b1) 25%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 220, 226, 0.18), 0 30px 60px -30px color-mix(in srgb, var(--accent-deep, #7d2438) 80%, black);
+  }
+
+  .num {
+    @apply tabular-nums tracking-tight;
+  }
+
+  .label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--text-dim, #c3aa9c);
+  }
+
+  /* The status light breathes: opacity and glow move together, slowly enough to
+     read as alive rather than as an alarm. It stops dead under reduced motion. */
+  .alive-dot {
+    animation: alive-breathe 3.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+  @keyframes alive-breathe {
+    0%,
+    100% {
+      opacity: 0.72;
+      box-shadow: 0 0 0 0 rgba(143, 224, 168, 0.0);
+    }
+    50% {
+      opacity: 1;
+      box-shadow: 0 0 6px 2px rgba(143, 224, 168, 0.45);
+    }
+  }
+
+  /* The page behind the glass drifts, very slowly, so the app is never a flat
+     fill. Two long cycles that do not line up, so the eye never catches a loop. */
+  .alive-a {
+    animation: alive-drift-a 34s ease-in-out infinite alternate;
+  }
+  .alive-b {
+    animation: alive-drift-b 47s ease-in-out infinite alternate;
+  }
+  @keyframes alive-drift-a {
+    from {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    to {
+      transform: translate3d(38px, 26px, 0) scale(1.08);
+    }
+  }
+  @keyframes alive-drift-b {
+    from {
+      transform: translate3d(0, 0, 0) scale(1.04);
+    }
+    to {
+      transform: translate3d(-30px, -22px, 0) scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .alive-dot,
+    .alive-a,
+    .alive-b {
+      animation: none;
+    }
+  }
+
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 244, 234, 0.16) transparent;
+  }
+
+  .scroll-thin::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .scroll-thin::-webkit-scrollbar-thumb {
+    background: rgba(255, 244, 234, 0.14);
+    border-radius: 999px;
+  }
+
+  .scroll-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+.recharts-cartesian-axis-tick-value {
+  fill: var(--text-dim, #a58f83);
+  font-size: 11px;
+}
+
+.recharts-default-tooltip {
+  border-radius: 12px !important;
+}
+
+::selection {
+  background: rgba(184, 69, 95, 0.35);
+}
+
+/* The workspace is the measuring container. Below an 800px band a screen lays
+   itself out in one column - the document's compact rule - instead of squeezing
+   two panels until the app names truncate. Plain CSS on purpose: it does not
+   depend on which Tailwind container-query syntax this version ships. */
+.workspace-container {
+  container-type: inline-size;
+}
+.apps-band {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--gap-panel);
+}
+.apps-band > .apps-band-main {
+  grid-column: span 5;
+}
+.apps-band > .apps-band-side {
+  grid-column: span 7;
+}
+@container (max-width: 800px) {
+  .workspace-container {
+  container-type: inline-size;
+}
+.apps-band {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .apps-band > .apps-band-main,
+  .apps-band > .apps-band-side {
+    grid-column: span 1;
+  }
+  .apps-band > .apps-band-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

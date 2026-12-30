@@ -1,0 +1,117 @@
+# Measures the app's cost while visible and while in the background, on a real
+# Windows machine. Dispatch only: it builds, runs tools/measure-background.ps1,
+# and uploads the JSON. It publishes nothing and touches no release.
+name: measure
+on:
+  # GitHub only offers manual dispatch for workflows on the default branch, and
+  # this one lives on the feature branch with everything else. So it runs on a
+  # push that carries [measure] in the commit message, and on dispatch once it
+  # reaches the default branch.
+  push:
+    branches: [ui-web-phase2]
+  workflow_dispatch:
+    inputs:
+      visible_seconds:
+        description: Seconds to sample with the window open
+        default: "60"
+      background_seconds:
+        description: Seconds to sample with the window minimised
+        default: "60"
+
+jobs:
+  measure:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[measure]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ui-web-phase2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Fetch dependencies
+        shell: pwsh
+        run: ./scripts/fetch_deps.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build the page
+        shell: pwsh
+        run: |
+          Push-Location ui-web
+          npm ci --no-audit --no-fund
+          npm run build
+          Pop-Location
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          cmake -S . -B build -DFLOWLOCK_WEB_UI=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+      - name: Measure
+        shell: pwsh
+        env:
+          VIS: ${{ github.event.inputs.visible_seconds || '45' }}
+          BG: ${{ github.event.inputs.background_seconds || '45' }}
+        run: |
+          $exe = Get-ChildItem build -Recurse -Filter FlowLock.exe | Select-Object -First 1
+          if (-not $exe) { throw "FlowLock.exe was not built" }
+          Copy-Item ui-web/dist/* (Join-Path $exe.DirectoryName "ui-web") -Recurse -Force -ErrorAction SilentlyContinue
+          pwsh -File tools/measure-background.ps1 -Exe $exe.FullName `
+            -VisibleSeconds ([int]$env:VIS) -BackgroundSeconds ([int]$env:BG) -Out measure.json
+      # The engine lives in its own service process. With the window closed, that
+      # process is the whole background cost of the app, so it is measured on its
+      # own, with nothing else running.
+      - name: Measure the engine alone
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = (Get-ChildItem build -Recurse -Filter FlowLock.exe | Select-Object -First 1).FullName
+          # The engine runs in its own process. Measured here with the window
+          # closed, which is what the app costs once the page is gone.
+          & $exe --service-install
+          Start-Sleep -Seconds 3
+          & sc.exe start FlowLockSvc
+          Start-Sleep -Seconds 10
+          & sc.exe query FlowLockSvc
+          $svcPid = (Get-CimInstance Win32_Service -Filter "Name='FlowLockSvc'").ProcessId
+          if (-not $svcPid -or $svcPid -eq 0) {
+            # The service manager would not keep it: run the engine process
+            # directly, so the figure is still a measurement of the engine.
+            Write-Host "service not running; starting the engine process directly"
+            $engine = Start-Process -FilePath $exe -ArgumentList "--service" -PassThru
+            Start-Sleep -Seconds 10
+            $svcPid = if ($engine.HasExited) { 0 } else { $engine.Id }
+          }
+          if (-not $svcPid -or $svcPid -eq 0) {
+            Write-Host "the engine process did not stay up"
+            [pscustomobject]@{ engine = @(); totalWSMB = $null; note = "engine process did not stay up on this machine" } |
+              ConvertTo-Json | Tee-Object -FilePath engine.json
+            exit 0
+          }
+          $p0 = Get-Process -Id $svcPid
+          $cpu0 = $p0.TotalProcessorTime.TotalSeconds
+          $io0 = $p0.ReadTransferCount 2>$null
+          Start-Sleep -Seconds 45
+          $p1 = Get-Process -Id $svcPid -ErrorAction SilentlyContinue
+          if (-not $p1) {
+            Write-Host "the engine process exited during the sample"
+            [pscustomobject]@{ engine = @(); totalWSMB = $null; note = "engine process exited during the sample" } |
+              ConvertTo-Json | Tee-Object -FilePath engine.json
+            exit 0
+          }
+          [pscustomobject]@{
+            pid        = $p1.Id
+            wsMB       = [math]::Round($p1.WorkingSet64 / 1MB, 1)
+            privateMB  = [math]::Round($p1.PrivateMemorySize64 / 1MB, 1)
+            cpuPct     = [math]::Round((($p1.TotalProcessorTime.TotalSeconds - $cpu0) / 45) * 100 / [Environment]::ProcessorCount, 2)
+            windowOpen = $false
+            note       = "engine process alone, window closed"
+          } | ConvertTo-Json -Depth 4 | Tee-Object -FilePath engine.json
+          try { Stop-Process -Id $p1.Id -Force } catch {}
+          & $exe --service-uninstall
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measure
+          path: |
+            measure.json
+            engine.json

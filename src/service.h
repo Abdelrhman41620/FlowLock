@@ -17,6 +17,12 @@ int Run();
 // user would feel as broken internet.
 bool ServiceRunning();
 
+// Ask the service manager to start the installed service and wait for it to
+// reach running. True only when it really is running: the web UI's one
+// lifecycle action is checked against this answer, so a start that did not
+// happen is never shown as one.
+bool Start(std::string& err);
+
 // One request over the pipe, with the connect retried while the service is
 // between clients: the service listens for one window at a time, so a client
 // that arrives in the instant it is re-arming has to wait, not fail.
