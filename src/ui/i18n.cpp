@@ -521,6 +521,7 @@ const Entry kEntries[] = {
     {"st_not_measured", "Not measured yet", "لسه ما اتقاسش"},
     {"st_down_short", "Down", "تحميل"},
     {"st_up_short", "Up", "رفع"},
+    {"st_ping", "Ping", "البينج"},
     {"st_router_hint", "The router mode is not wired yet: it will find the router, ask for its login through the vault, and read the speed it reports. Nothing is sent until you press Start.", "وضع الراوتر لسه مش متوصّل: هيلاقي الراوتر، ويطلب بيانات الدخول عن طريق الخزنة، ويقرا السرعة اللي بيقولها. مفيش حاجة بتتبعت غير لما تدوس ابدأ."},
     {"line_endpoint_hint", "Cloudflare's speed endpoint. Change it only if that address is blocked for you.", "سيرفر السرعة بتاع كلاودفلير. غيّره بس لو العنوان ده محجوب عندك."},
     {"line_reset_host", "Back to Cloudflare", "رجّع كلاودفلير"},

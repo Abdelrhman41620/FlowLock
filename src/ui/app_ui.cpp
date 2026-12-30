@@ -5019,87 +5019,150 @@ void UiRuntime::drawSpeedTest() {
   const double mbps = haveValue ? (which == 0 ? lt.downBps : lt.upBps) * 8.0 / 1e6 : 0.0;
   const float R = std::min(104 * scale_, cardW * 0.26f);
   const float gaugeH = R * 1.80f;
+  const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.05f);
+  // The needle eases to every new sample instead of snapping to it. The engine
+  // publishes a reading several times a second, and a needle that jumps at each
+  // one of them reads as a fault rather than as a measurement.
+  const float rawT01 =
+      haveValue ? (float)std::clamp(mbps / (double)GaugeMaxMbps(mbps), 0.0, 1.0) : 0.0f;
+  if (haveValue) {
+    const float kn = 1.0f - std::exp(-dt / 0.15f);
+    stNeedle_ += (rawT01 - stNeedle_) * kn;
+    if (std::fabs(rawT01 - stNeedle_) < 0.002f) stNeedle_ = rawT01;
+  } else {
+    stNeedle_ = 0.0f;
+  }
+  const float t01 = stNeedle_;
+  // A finished run turns the dial into its own result: the three numbers side by
+  // side in the space the dial already had, so the page does not jump and the
+  // dial is not left sitting there empty.
+  {
+    const float targetC = (lt.phase == 3) ? 1.0f : 0.0f;
+    const float kc = 1.0f - std::exp(-dt / 0.15f);
+    stCollapse_ += (targetC - stCollapse_) * kc;
+    if (std::fabs(targetC - stCollapse_) < 0.002f) stCollapse_ = targetC;
+  }
+  const float ease = 1.0f - std::pow(1.0f - stCollapse_, 3.0f);
   {
     const float avail = ImGui::GetContentRegionAvail().x;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    GaugeGeom g;
-    g.center = ImVec2(origin.x + avail * 0.5f, origin.y + R * 1.12f);
-    g.radius = R;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImU32 colTrack = ImGui::ColorConvertFloat4ToU32(Mix(t.cardHi, t.dim, 0.22f));
-    const ImU32 colFill = ImGui::ColorConvertFloat4ToU32(t.accent);
-    const ImU32 colTick = ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.55f));
-    const ImU32 colText = ImGui::ColorConvertFloat4ToU32(t.dim);
-    const float thick = std::max(6.f, R * 0.085f);
-    // Track as one stroke, then the part of it the reading covers as a second
-    // one: segment-by-segment strokes left a scalloped edge.
-    const int segs = 96;
-    const float t01 = haveValue ? (float)std::clamp(mbps / (double)GaugeMaxMbps(mbps), 0.0, 1.0) : 0.f;
-    dl->PathClear();
-    for (int i = 0; i <= segs; i++) dl->PathLineTo(GaugePoint(g, (float)i / segs, 1.f));
-    dl->PathStroke(colTrack, 0, thick);
-    if (haveValue && t01 > 0.f) {
-      const int lit = std::max(1, (int)std::round(t01 * segs));
+    // ---- the dial, while there is something for it to point at --------------
+    if (ease < 0.999f) {
+      const float Rg = R * (1.0f - 0.9f * ease);
+      GaugeGeom g;
+      g.center = ImVec2(origin.x + avail * 0.5f, origin.y + R * 1.12f);
+      g.radius = Rg;
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      const ImU32 colTrack = ImGui::ColorConvertFloat4ToU32(Mix(t.cardHi, t.dim, 0.22f));
+      const ImU32 colFill = ImGui::ColorConvertFloat4ToU32(t.accent);
+      const ImU32 colTick = ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.55f));
+      const ImU32 colText = ImGui::ColorConvertFloat4ToU32(t.dim);
+      const float thick = std::max(6.f, Rg * 0.085f);
+      // Track as one stroke, then the part of it the reading covers as a second
+      // one: segment-by-segment strokes left a scalloped edge.
+      const int segs = 96;
       dl->PathClear();
-      for (int i = 0; i <= lit; i++) dl->PathLineTo(GaugePoint(g, (float)i / segs, 1.f));
-      dl->PathStroke(colFill, 0, thick);
+      for (int i = 0; i <= segs; i++) dl->PathLineTo(GaugePoint(g, (float)i / segs, 1.f));
+      dl->PathStroke(colTrack, 0, thick);
+      if (haveValue && t01 > 0.f) {
+        const int lit = std::max(1, (int)std::round(t01 * segs));
+        dl->PathClear();
+        for (int i = 0; i <= lit; i++) dl->PathLineTo(GaugePoint(g, (float)i / segs, 1.f));
+        dl->PathStroke(colFill, 0, thick);
+      }
+      // Ticks and their labels: five stops, 0 to the scale's own top.
+      const float maxMbps = GaugeMaxMbps(mbps);
+      for (int i = 0; i <= 4; i++) {
+        const float f = (float)i / 4.f;
+        dl->AddLine(GaugePoint(g, f, 0.86f), GaugePoint(g, f, 0.96f), colTick, 1.5f);
+        char lb[16];
+        std::snprintf(lb, sizeof lb, "%d", (int)(maxMbps * f));
+        const ImVec2 p = GaugePoint(g, f, 0.72f);
+        const ImVec2 ts = ImGui::CalcTextSize(lb);
+        dl->AddText(ImVec2(p.x - ts.x * 0.5f, p.y - ts.y * 0.5f), colText, lb);
+      }
+      // The middle: the number and what it is, or the state of the run.
+      const char* midBig = nullptr;
+      char bigBuf[32];
+      const char* midSmall = nullptr;
+      if (haveValue) {
+        std::snprintf(bigBuf, sizeof bigBuf, "%s", GaugeNumber(mbps).c_str());
+        midBig = bigBuf;
+        midSmall = Tr(which == 0 ? "st_download" : "st_upload", lang);
+      } else if (running) {
+        midSmall = Tr(lt.phase == 2 ? "line_phase_up" : "line_phase_down", lang);
+      } else if (lt.phase == 4) {
+        midSmall = Tr("line_failed_t", lang);
+      } else {
+        midSmall = Tr("st_not_measured", lang);
+      }
+      if (midBig) {
+        SetSize(1.85f);
+        const ImVec2 ts = ImGui::CalcTextSize(midBig);
+        dl->AddText(ImVec2(g.center.x - ts.x * 0.5f, g.center.y - Rg * 0.40f - ts.y * 0.5f),
+                    ImGui::ColorConvertFloat4ToU32(t.text), midBig);
+        SetSize(1.0f);
+        const ImVec2 us = ImGui::CalcTextSize("Mbps");
+        dl->AddText(ImVec2(g.center.x - us.x * 0.5f, g.center.y - Rg * 0.02f), colText, "Mbps");
+        const ImVec2 ms = ImGui::CalcTextSize(midSmall);
+        dl->AddText(ImVec2(g.center.x - ms.x * 0.5f, g.center.y + Rg * 0.26f),
+                    ImGui::ColorConvertFloat4ToU32(t.dim), midSmall);
+      } else {
+        const ImVec2 ts = ImGui::CalcTextSize(midSmall);
+        dl->AddText(ImVec2(g.center.x - ts.x * 0.5f, g.center.y - Rg * 0.42f - ts.y * 0.5f),
+                    ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.35f)), midSmall);
+      }
+      // The needle lives in the ring, not across the middle: the number and its
+      // unit sit where a hub would be, and a needle drawn from the centre ran
+      // straight through the word Mbps.
+      if (haveValue) {
+        const ImVec2 tip = GaugePoint(g, t01, 0.955f);
+        const ImVec2 tail = GaugePoint(g, t01, 0.60f);
+        dl->AddLine(tail, tip, ImGui::ColorConvertFloat4ToU32(t.text), std::max(2.5f, Rg * 0.026f));
+        dl->AddCircleFilled(tail, std::max(3.f, Rg * 0.026f), ImGui::ColorConvertFloat4ToU32(t.text));
+      }
     }
-    // Ticks and their labels: five stops, 0 to the scale's own top.
-    const float maxMbps = GaugeMaxMbps(mbps);
-    for (int i = 0; i <= 4; i++) {
-      const float f = (float)i / 4.f;
-      dl->AddLine(GaugePoint(g, f, 0.86f), GaugePoint(g, f, 0.96f), colTick, 1.5f);
-      char lb[16];
-      std::snprintf(lb, sizeof lb, "%d", (int)(maxMbps * f));
-      const ImVec2 p = GaugePoint(g, f, 0.72f);
-      const ImVec2 ts = ImGui::CalcTextSize(lb);
-      dl->AddText(ImVec2(p.x - ts.x * 0.5f, p.y - ts.y * 0.5f), colText, lb);
+    // ---- and the three numbers, once the run has them ----------------------
+    if (ease > 0.001f) {
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      char dnum[32], unum[32], pnum[32];
+      std::snprintf(dnum, sizeof dnum, "%s", GaugeNumber(lt.downBps * 8.0 / 1e6).c_str());
+      std::snprintf(unum, sizeof unum, "%s", GaugeNumber(lt.upBps * 8.0 / 1e6).c_str());
+      const double pingNow = eng->pingMs();
+      if (pingNow > 0.0) std::snprintf(pnum, sizeof pnum, "%.0f", pingNow);
+      else std::snprintf(pnum, sizeof pnum, "-");
+      const char* labels[3] = {Tr("st_down_short", lang), Tr("st_up_short", lang), Tr("st_ping", lang)};
+      const char* values[3] = {dnum, unum, pnum};
+      const char* units[3] = {"Mbps", "Mbps", "ms"};
+      const float colW = avail / 3.0f;
+      const float midY = origin.y + gaugeH * 0.44f;
+      const float grow = 0.60f + 0.40f * ease;
+      for (int i = 0; i < 3; i++) {
+        // Reading order: the first column sits on the reading edge, so in Arabic
+        // Download is on the right.
+        const int slot = gRtl ? (2 - i) : i;
+        const float cx = origin.x + colW * ((float)slot + 0.5f);
+        SetSize(1.85f * grow);
+        const ImVec2 vs = ImGui::CalcTextSize(values[i]);
+        dl->AddText(ImVec2(cx - vs.x * 0.5f, midY - vs.y * 0.5f),
+                    ImGui::ColorConvertFloat4ToU32(t.text), values[i]);
+        SetSize(1.0f);
+        const ImVec2 us = ImGui::CalcTextSize(units[i]);
+        dl->AddText(ImVec2(cx - us.x * 0.5f, midY + vs.y * 0.42f),
+                    ImGui::ColorConvertFloat4ToU32(t.dim), units[i]);
+        const ImVec2 ls = ImGui::CalcTextSize(labels[i]);
+        dl->AddText(ImVec2(cx - ls.x * 0.5f, midY + vs.y * 0.42f + us.y + 4 * scale_),
+                    ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.35f)), labels[i]);
+      }
     }
-    // The middle: the number and what it is, or the state of the run.
-    const char* midBig = nullptr;
-    char bigBuf[32];
-    const char* midSmall = nullptr;
-    if (haveValue) {
-      std::snprintf(bigBuf, sizeof bigBuf, "%s", GaugeNumber(mbps).c_str());
-      midBig = bigBuf;
-      midSmall = Tr(which == 0 ? "st_download" : "st_upload", lang);
-    } else if (running) {
-      midSmall = Tr(lt.phase == 2 ? "line_phase_up" : "line_phase_down", lang);
-    } else if (lt.phase == 4) {
-      midSmall = Tr("line_failed_t", lang);
-    } else {
-      midSmall = Tr("st_not_measured", lang);
-    }
-    if (midBig) {
-      SetSize(1.85f);
-      const ImVec2 ts = ImGui::CalcTextSize(midBig);
-      dl->AddText(ImVec2(g.center.x - ts.x * 0.5f, g.center.y - R * 0.40f - ts.y * 0.5f),
-                  ImGui::ColorConvertFloat4ToU32(t.text), midBig);
-      SetSize(1.0f);
-      const ImVec2 us = ImGui::CalcTextSize("Mbps");
-      dl->AddText(ImVec2(g.center.x - us.x * 0.5f, g.center.y - R * 0.02f), colText, "Mbps");
-      const ImVec2 ms = ImGui::CalcTextSize(midSmall);
-      dl->AddText(ImVec2(g.center.x - ms.x * 0.5f, g.center.y + R * 0.26f), ImGui::ColorConvertFloat4ToU32(t.dim),
-                  midSmall);
-    } else {
-      const ImVec2 ts = ImGui::CalcTextSize(midSmall);
-      dl->AddText(ImVec2(g.center.x - ts.x * 0.5f, g.center.y - R * 0.42f - ts.y * 0.5f),
-                  ImGui::ColorConvertFloat4ToU32(Mix(t.text, t.dim, 0.35f)), midSmall);
-    }
-    // The needle lives in the ring, not across the middle: the number and its
-    // unit sit where a hub would be, and a needle drawn from the centre ran
-    // straight through the word Mbps.
-    if (haveValue) {
-      const ImVec2 tip = GaugePoint(g, t01, 0.955f);
-      const ImVec2 tail = GaugePoint(g, t01, 0.60f);
-      dl->AddLine(tail, tip, ImGui::ColorConvertFloat4ToU32(t.text), std::max(2.5f, R * 0.026f));
-      dl->AddCircleFilled(tail, std::max(3.f, R * 0.026f), ImGui::ColorConvertFloat4ToU32(t.text));
-    }
+    // The slot is the same height in both states, which is what keeps the page
+    // from jumping when a run finishes.
     ImGui::Dummy(ImVec2(avail, gaugeH));
   }
 
-  // Which number the needle shows, once there are two to choose from.
-  if (haveValue) {
+  // Which number the dial shows, once there are two to choose from: only while
+  // the dial is the thing on screen.
+  if (haveValue && ease < 0.5f) {
     static const char* const kWhich[2] = {"st_download", "st_upload"};
     const char* labels[2] = {Tr(kWhich[0], lang), Tr(kWhich[1], lang)};
     const float w0 = ImGui::CalcTextSize(labels[0]).x + 24 * scale_;
@@ -5112,7 +5175,7 @@ void UiRuntime::drawSpeedTest() {
     ImGui::Dummy(ImVec2(0, 8 * scale_));
   }
 
-  // The rest of the measurement, in words, only when it exists.
+  // When the run that produced these numbers finished.
   if (lt.phase == 3) {
     char when[32] = "";
     if (lt.atUnix > 0) {
@@ -5125,12 +5188,9 @@ void UiRuntime::drawSpeedTest() {
 #endif
       std::strftime(when, sizeof when, "%H:%M", &tmv);
     }
-    char line[160];
-    std::snprintf(line, sizeof line, "%s %s  ·  %s %s  ·  %s", Tr("st_down_short", lang),
-                  Rate(lt.downBps).c_str(), Tr("st_up_short", lang), Rate(lt.upBps).c_str(), when);
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    if (gRtl) ItemRight(ImGui::CalcTextSize(line).x);
-    Txt(line);
+    if (gRtl) ItemRight(ImGui::CalcTextSize(when).x);
+    Txt(when);
     ImGui::PopStyleColor();
   } else if (lt.phase == 4) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);

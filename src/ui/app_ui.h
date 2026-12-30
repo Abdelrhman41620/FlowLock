@@ -111,6 +111,12 @@ class UiRuntime {
   ImFont* monoFont_ = nullptr;
   ImFont* heroFont_ = nullptr;
   int tab_ = 0;
+  // The Speed Test dial animates itself: the engine owns the measurement, these
+  // two only decide how the page moves while it runs and what it shows when it
+  // is done. stNeedle_ is the eased needle position, stCollapse_ the crossfade
+  // from the dial to the three results.
+  float stNeedle_ = 0.f;
+  float stCollapse_ = 0.f;
   Doctor doctor_;
   int appliedTheme_ = -1;
   int appliedLang_ = -1;
