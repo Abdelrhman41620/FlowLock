@@ -1,6 +1,10 @@
 name: build
 on:
   push:
+    # Test builds get a tag so their installer has somewhere to live. They are
+    # not releases and must not start the release or the deploy path, so their
+    # tags are ignored here and published by hand as pre-releases.
+    tags-ignore: ['webui-test-*']
   workflow_dispatch:
     inputs:
       e2e_feed:
