@@ -2291,6 +2291,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     int th = num(L"--theme=", -1), lg = num(L"--lang=", -1);
     if (th >= 0) g_cfg.theme = th;
     if (lg >= 0) g_cfg.lang = lg;
+    // CI only: draw the compact layout without touching a config file.
+    int lay = num(L"--layout=", -1);
+    if (lay >= 0) g_cfg.uiLayout = lay;
     if (c.find(L"--osd") != std::wstring::npos) g_cfg.osd = true;
     if (c.find(L"--gamescroll") != std::wstring::npos) g_gameScrollDemo = 1;
     g_state.autoDoctor = num(L"--autodoctor=", 0);

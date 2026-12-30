@@ -577,7 +577,9 @@ jobs:
           }
           "@
           New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("speedtest-eye",11,0,0),@("limits-saver",9,0,0),@("limits-choke",9,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("voicefix-eye",4,0,0),@("vpn-eye",5,0,0),@("settings-eye",6,0,0),@("features-eye",7,0,0),@("about-eye",8,0,0),@("limits-eye",9,0,0),@("history-eye",10,0,0),@("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("speedtest-ar",11,0,1),@("limits-saver-ar",9,0,1),@("limits-choke-ar",9,0,1),@("doctor-ar",3,0,1),@("voicefix-ar",4,0,1),@("voicefix-ready",4,0,0),@("vpn-ar",5,0,1),@("vpn-ready",5,0,0),@("vpn-connected",5,0,0),@("vpn-connected-ar",5,0,1),@("vpn-list",5,0,0),@("vpn-list-ar",5,0,1),@("settings-ar",6,0,1),@("features-ar",7,0,1),@("about-ar",8,0,1),@("limits-ar",9,0,1),@("history-ar",10,0,1),@("game-osd",1,0,0),@("game-osd-ar",1,0,1),@("state-engine",0,0,0),@("state-engine-ar",0,0,1),@("state-light",0,0,0),@("state-light-ar",0,0,1),@("state-vpn",2,0,0),@("state-vpn-ar",2,0,1),@("state-panic",0,0,0),@("state-panic-ar",0,0,1),@("state-firstrun",0,0,0),@("state-firstrun-ar",0,0,1),@("rail-narrow",6,0,0),@("rail-narrow-ar",6,0,1),@("speedtest-low",11,0,0),@("speedtest-low-ar",11,0,1)
+          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("speedtest-eye",11,0,0),@("limits-saver",9,0,0),@("limits-choke",9,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("voicefix-eye",4,0,0),@("vpn-eye",5,0,0),@("settings-eye",6,0,0),@("features-eye",7,0,0),@("about-eye",8,0,0),@("limits-eye",9,0,0),@("history-eye",10,0,0),@("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("speedtest-ar",11,0,1),@("limits-saver-ar",9,0,1),@("limits-choke-ar",9,0,1),@("doctor-ar",3,0,1),@("voicefix-ar",4,0,1),@("voicefix-ready",4,0,0),@("vpn-ar",5,0,1),@("vpn-ready",5,0,0),@("vpn-connected",5,0,0),@("vpn-connected-ar",5,0,1),@("vpn-list",5,0,0),@("vpn-list-ar",5,0,1),@("settings-ar",6,0,1),@("features-ar",7,0,1),@("about-ar",8,0,1),@("limits-ar",9,0,1),@("history-ar",10,0,1),@("game-osd",1,0,0),@("game-osd-ar",1,0,1),@("state-engine",0,0,0),@("state-engine-ar",0,0,1),@("state-light",0,0,0),@("state-light-ar",0,0,1),@("state-vpn",2,0,0),@("state-vpn-ar",2,0,1),@("state-panic",0,0,0),@("state-panic-ar",0,0,1),@("state-firstrun",0,0,0),@("state-firstrun-ar",0,0,1),@("rail-narrow",6,0,0),@("rail-narrow-ar",6,0,1),@("speedtest-low",11,0,0),@("speedtest-low-ar",11,0,1),
+                    @("settings-mid",6,0,0),@("settings-mid-ar",6,0,1),
+                    @("settings-compact",6,0,0),@("settings-compact-ar",6,0,1)
                     @("apps-light",0,1,0),@("about-light",8,1,0),@("apps-nebula",0,4,0),
                     @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1),
                     @("shell-apps",0,7,0),@("shell-game",1,7,0),@("shell-ping",2,7,0),@("shell-doctor",3,7,0),@("shell-voicefix",4,7,0),@("shell-vpn",5,7,0),@("shell-settings",6,7,0),@("shell-features",7,7,0),@("shell-about",8,7,0),
@@ -598,6 +600,12 @@ jobs:
             # row is the one thing there that is not a page.
             if ($t[0] -like "rail-narrow*") { $extra += " --update-demo=1 --win=700x620" }
             if ($t[0] -like "speedtest-low*") { $extra += " --scroll=560 --measure-now" }
+            # The Settings page is taller than the window and has no tab bar: the
+            # shot of its middle is what proves the cards do not drift under the
+            # scrollbar, and the compact one is what proves the layout row does
+            # something structural rather than repainting a control.
+            if ($t[0] -like "settings-mid*") { $extra += " --scroll=520" }
+            if ($t[0] -like "settings-compact*") { $extra += " --layout=1" }
             # The tour's profile is always fresh, so every launch would open
             # the first-run card over the tab being captured. The two
             # state-firstrun shots force it back on with --banner-demo=5.
