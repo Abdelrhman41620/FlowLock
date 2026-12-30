@@ -4829,12 +4829,11 @@ ImVec2 GaugePoint(const GaugeGeom& g, float t01, float rr) {
 void UiRuntime::drawSpeedTest() {
   Config& cfg = *st_->cfg;
   Backend* eng = st_->eng;
-  int lang, theme, mode;
+  int lang, theme;
   {
     std::lock_guard<std::mutex> lk(cfg.m);
     lang = cfg.lang;
     theme = cfg.theme;
-    mode = cfg.lineTestMode;
   }
   const Theme& t = GetTheme(theme);
   const float cardW = ImGui::GetContentRegionAvail().x;
@@ -4863,23 +4862,13 @@ void UiRuntime::drawSpeedTest() {
   CardBeginAuto("##line", cardW, t, scale_);
   CardTitle(Tr("speedtest", lang), nullptr, t, scale_);
 
-  // Three ways to get a number, and each one says where the number came from:
-  // the official test on their own page, a measurement FlowLock runs here, and
-  // the router's own test.
-  {
-    static const char* const kModes[3] = {"st_mode_official", "st_mode_here", "st_mode_router"};
-    const char* labels[3] = {Tr(kModes[0], lang), Tr(kModes[1], lang), Tr(kModes[2], lang)};
-    int sel = mode;
-    if (SegN("##stmode", &sel, t, scale_, labels, 3, false)) {
-      std::lock_guard<std::mutex> lk(cfg.m);
-      cfg.lineTestMode = sel;
-      cfg.dirty = true;
-      mode = sel;
-    }
-  }
-  ImGui::Dummy(ImVec2(0, 6 * scale_));
+  // One page, not three. The measurement FlowLock runs itself and the router's
+  // own test used to be two different pages behind a switch, which meant the
+  // thing you were looking for was always the page you were not on. They are
+  // here together now: the dial first, the router under it, and the official
+  // test kept at the foot where it is reachable but never in the way.
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-  TxtWrap(Tr(mode == 2 ? "st_note_router" : (mode == 0 ? "st_note_official" : "st_note_here"), lang));
+  TxtWrap(Tr("st_note_here", lang));
   ImGui::PopStyleColor();
   ImGui::Dummy(ImVec2(0, 12 * scale_));
 
@@ -4888,7 +4877,7 @@ void UiRuntime::drawSpeedTest() {
   // called theirs, so FlowLock opens their page in the browser he already has
   // instead of pretending to be it. The number he gets there is his to record,
   // and the card keeps it labelled as the official test.
-  if (mode == 0) {
+  auto drawOfficial = [&]() {
     float offDown = 0.f, offUp = 0.f;
     long long offAt = 0;
     {
@@ -4975,9 +4964,7 @@ void UiRuntime::drawSpeedTest() {
         cfg.dirty = true;
       }
     }
-    CardEnd();
-    return;
-  }
+  };
 
   // ---- the gauge ---------------------------------------------------------
   // The needle follows the measurement while it runs, not only after it lands:
@@ -5127,9 +5114,8 @@ void UiRuntime::drawSpeedTest() {
   }
 
   RowSep(scale_);
-  // The endpoint is a setting for the measurement FlowLock runs itself: the
-  // router mode reads the router, and an address here would mean nothing to it.
-  if (mode == 1) {
+  // The endpoint is a setting for the measurement FlowLock runs itself.
+  {
     char host[128] = "";
     {
       std::lock_guard<std::mutex> lk(cfg.m);
@@ -5156,11 +5142,18 @@ void UiRuntime::drawSpeedTest() {
       cfg.lineTestHost = host;
       cfg.dirty = true;
     }
-  } else {
-    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    TxtWrap(Tr("st_router_hint", lang));
-    ImGui::PopStyleColor();
   }
+  // The router's own test sits on the same page as the one above it, under its
+  // own heading, instead of on a page of its own.
+  RowSep(scale_);
+  SetSize(1.15f);
+  Txt(Tr("st_mode_router", lang));
+  SetSize(1.0f);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+  TxtWrap(Tr("st_router_hint", lang));
+  ImGui::PopStyleColor();
+  RowSep(scale_);
+  drawOfficial();
   CardEnd();
 }
 
