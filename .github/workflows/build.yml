@@ -550,6 +550,190 @@ jobs:
       # on gets its internet within the interval, while something that was
       # already running stays at zero. This is the machine doing it, not the
       # decision function being tested again.
+      - name: Screenshot tour
+        shell: pwsh
+        timeout-minutes: 22
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          # The runner sometimes raises a Windows dialog (virtual-memory / paging
+          # file warning) over the app; it lands in every capture and reads as
+          # our bug. Close any plain Win32 dialog before each shot.
+          Add-Type @"
+          using System;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          public class TourDlg {
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+            public static int Close() {
+              int n = 0;
+              EnumWindows(delegate(IntPtr h, IntPtr l) {
+                if (!IsWindowVisible(h)) return true;
+                var sb = new StringBuilder(256); GetClassName(h, sb, 256);
+                if (sb.ToString() == "#32770") { SendMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); n++; }
+                return true;
+              }, IntPtr.Zero);
+              return n;
+            }
+          }
+          "@
+          New-Item -ItemType Directory -Force dist/shots | Out-Null
+          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("speedtest-eye",11,0,0),@("limits-saver",9,0,0),@("limits-choke",9,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("voicefix-eye",4,0,0),@("vpn-eye",5,0,0),@("settings-eye",6,0,0),@("features-eye",7,0,0),@("about-eye",8,0,0),@("limits-eye",9,0,0),@("history-eye",10,0,0),@("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("speedtest-ar",11,0,1),@("limits-saver-ar",9,0,1),@("limits-choke-ar",9,0,1),@("doctor-ar",3,0,1),@("voicefix-ar",4,0,1),@("voicefix-ready",4,0,0),@("vpn-ar",5,0,1),@("vpn-ready",5,0,0),@("vpn-connected",5,0,0),@("vpn-connected-ar",5,0,1),@("vpn-list",5,0,0),@("vpn-list-ar",5,0,1),@("settings-ar",6,0,1),@("features-ar",7,0,1),@("about-ar",8,0,1),@("limits-ar",9,0,1),@("history-ar",10,0,1),@("game-osd",1,0,0),@("game-osd-ar",1,0,1),@("state-engine",0,0,0),@("state-engine-ar",0,0,1),@("state-light",0,0,0),@("state-light-ar",0,0,1),@("state-vpn",2,0,0),@("state-vpn-ar",2,0,1),@("state-panic",0,0,0),@("state-panic-ar",0,0,1),@("state-firstrun",0,0,0),@("state-firstrun-ar",0,0,1),@("rail-narrow",6,0,0),@("rail-narrow-ar",6,0,1),@("speedtest-low",11,0,0),@("speedtest-low-ar",11,0,1)
+                    @("apps-light",0,1,0),@("about-light",8,1,0),@("apps-nebula",0,4,0),
+                    @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1),
+                    @("shell-apps",0,7,0),@("shell-game",1,7,0),@("shell-ping",2,7,0),@("shell-doctor",3,7,0),@("shell-voicefix",4,7,0),@("shell-vpn",5,7,0),@("shell-settings",6,7,0),@("shell-features",7,7,0),@("shell-about",8,7,0),
+                    @("shell-apps-ar",0,7,1),@("shell-game-ar",1,7,1),@("shell-ping-ar",2,7,1),@("shell-doctor-ar",3,7,1),@("shell-voicefix-ar",4,7,1),@("shell-vpn-ar",5,7,1),@("shell-settings-ar",6,7,1),@("shell-features-ar",7,7,1),@("shell-about-ar",8,7,1))
+          foreach ($t in $tour) {
+            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "game-osd*") { $extra = " --gamescroll=1" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" } if ($t[0] -like "speedtest*") { $extra = " --measure-now" }
+            if ($t[0] -like "limits-saver*") { $extra = " --limits=3" }; if ($t[0] -like "limits-choke*") { $extra = " --limits=3 --saver-on --saver-mode=1" } if ($t[0] -like "voicefix-confirm") { $extra = " --vf-confirm" }; if ($t[0] -like "voicefix-ready") { $extra = " --vf-ready" }; if ($t[0] -like "vpn-connected*") { $extra = " --vpn-demo=3 --relay-demo" }; if ($t[0] -like "vpn-ready") { $extra = " --vpn-demo=1 --relay-demo" }; if ($t[0] -like "vpn-list*") { $extra = " --vpn-demo=1 --relay-demo --vpn-list=1" }
+            if ($t[0] -like "state-engine*") { $extra = " --banner-demo=1" }
+            if ($t[0] -like "state-light*") { $extra = " --banner-demo=2" }
+            if ($t[0] -like "state-vpn*") { $extra = " --banner-demo=3" }
+            if ($t[0] -like "state-panic*") { $extra = " --banner-demo=4" }
+            if ($t[0] -like "state-firstrun*") { $extra = " --banner-demo=5" }
+            # The update control lives in the rail and on the Settings page: the
+            # tour asks for a waiting update so the shot shows the pulse, not a
+            # row that happens to be idle.
+            if ($t[0] -like "*settings*" -or $t[0] -like "about*") { $extra += " --update-demo=1" }
+            # The icon-only rail only exists in a narrow window, and the update
+            # row is the one thing there that is not a page.
+            if ($t[0] -like "rail-narrow*") { $extra += " --update-demo=1 --win=700x620" }
+            if ($t[0] -like "speedtest-low*") { $extra += " --scroll=560 --measure-now" }
+            # The tour's profile is always fresh, so every launch would open
+            # the first-run card over the tab being captured. The two
+            # state-firstrun shots force it back on with --banner-demo=5.
+            # A previous instance is killed after its shot; give it a moment to
+            # actually go away, or the next launch sees a live instance and exits.
+            Start-Sleep -Seconds 1
+            $appArgs = "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3]) --no-firstrun$extra"
+            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $appArgs -PassThru
+            $wait = 5; if ($t[0] -like "*doctor*" -and $t[0] -notlike "*demo*") { $wait = 22 }
+            # The Speed Test page shows a run, not a history: wait for the run
+            # this launch started to finish so the shot carries the numbers it
+            # measured on this machine, not a demo state.
+            if ($t[0] -like "speedtest*") { $wait = 16 }
+            # The apps screen is empty until the engine has sampled processes;
+            # give the shell shots room so the table is never captured blank.
+            if ($t[0] -like "shell-apps*") { $wait = 9 }
+            # The first launch of the tour is the slow one: the engine samples
+            # processes before the window is up. A fixed sleep captured the bare
+            # desktop once, which is a screenshot that proves nothing. Wait for
+            # the window itself, then give the screen its usual settle time.
+            # Ten seconds is the cap: a launch that has not put a window up by
+            # then is not going to, and waiting longer per shot cost the whole
+            # tour its ten-minute budget.
+            $until = (Get-Date).AddSeconds(10)
+            while ((Get-Date) -lt $until) {
+              $p.Refresh()
+              if ($p.HasExited) { break }
+              if ($p.MainWindowHandle -ne [System.IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($p.HasExited) {
+              # One retry: the usual reason is the previous shot's instance still
+              # shutting down, and a second launch a moment later is fine.
+              Write-Host "SMOKE $($t[0]) exited on launch, retrying once"
+              Start-Sleep -Seconds 3
+              $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $appArgs -PassThru
+              $until = (Get-Date).AddSeconds(10)
+              while ((Get-Date) -lt $until) {
+                $p.Refresh()
+                if ($p.HasExited) { break }
+                if ($p.MainWindowHandle -ne [System.IntPtr]::Zero) { break }
+                Start-Sleep -Milliseconds 250
+              }
+              if ($p.HasExited) { throw "the app exited before the $($t[0]) shot" }
+            }
+            Start-Sleep -Seconds $wait
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $dlg = [TourDlg]::Close()
+            if ($dlg -gt 0) { Write-Host "TOUR closed $dlg stray dialog(s)"; Start-Sleep -Milliseconds 500 }
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("dist/shots/$($t[0]).png")
+            Write-Host "SMOKE $($t[0]) alive=$(-not $p.HasExited) exit=$(if ($p.HasExited) { $p.ExitCode } else { 'running' })"
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+          }
+          # Voice Fix tab, TalkU-installed state: register a fake install
+          # (HKCU uninstall key + a real exe file on disk), shoot, clean up.
+          # The fake exe is never launched - detection checks existence only.
+          $fakeDir = Join-Path $env:TEMP "TalkUFake"
+          New-Item -ItemType Directory -Force $fakeDir | Out-Null
+          Copy-Item "$env:WINDIR\System32\curl.exe" (Join-Path $fakeDir "talku.exe") -Force
+          New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Force | Out-Null
+          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayName -Value "TalkU"
+          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayVersion -Value "3.0.0"
+          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayIcon -Value (Join-Path $fakeDir "talku.exe")
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=4 --theme=0 --lang=0" -PassThru
+          $until = (Get-Date).AddSeconds(45)
+          while ((Get-Date) -lt $until) {
+            $p.Refresh()
+            if ($p.HasExited -or $p.MainWindowHandle -ne [System.IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          Start-Sleep -Seconds 5
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $dlg = [TourDlg]::Close()
+          if ($dlg -gt 0) { Write-Host "TOUR closed $dlg stray dialog(s)"; Start-Sleep -Milliseconds 500 }
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("dist/shots/voicefix-installed.png")
+          Write-Host "SMOKE voicefix-installed alive=$(-not $p.HasExited) (must show TalkU is installed + Open TalkU)"
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path $fakeDir -Recurse -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+          # Row-order stability: ONE app instance, two captures, a new online
+          # process spawned in between. Existing rows must not move; the new
+          # app appends at the bottom. Verified visually from the two shots.
+          $url = "https://speed.cloudflare.com/__down?bytes=80000000"
+          $mk1 = Join-Path $env:TEMP "zz-order-marker.exe"
+          $mk2 = Join-Path $env:TEMP "zz-order-late.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $mk1 -Force
+          Copy-Item "$env:WINDIR\System32\curl.exe" $mk2 -Force
+          $m1 = Start-Process $mk1 -ArgumentList "-s","-o","NUL","--max-time","120","--limit-rate","64k","--retry","5","--retry-all-errors",$url -WindowStyle Hidden -PassThru
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0 --theme=0 --lang=0" -PassThru
+          Start-Sleep -Seconds 10
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $dlg = [TourDlg]::Close()
+          if ($dlg -gt 0) { Write-Host "TOUR closed $dlg stray dialog(s)"; Start-Sleep -Milliseconds 500 }
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("dist/shots/apps-order-1.png")
+          $m2 = Start-Process $mk2 -ArgumentList "-s","-o","NUL","--max-time","120","--limit-rate","64k","--retry","5","--retry-all-errors",$url -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 5
+          $bmp2 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+          $dlg = [TourDlg]::Close()
+          if ($dlg -gt 0) { Write-Host "TOUR closed $dlg stray dialog(s)"; Start-Sleep -Milliseconds 500 }
+          $g2.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp2.Save("dist/shots/apps-order-2.png")
+          Write-Host "SMOKE apps-order alive=$(-not $p.HasExited) (rows must not move; zz-order-late appends at bottom)"
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $m1.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $m2.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 3 | ForEach-Object { $m = ($_.Message -replace '\s+', ' '); Write-Host "TOUR crash-event $($_.TimeCreated): $($m.Substring(0, [Math]::Min(350, $m.Length)))" }
+          $ev = Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 1
+          if ($ev -and ($ev.Message -match 'Fault offset: 0x([0-9a-fA-F]+)') -and (Test-Path dist/FlowLock.map)) {
+            $off = [Convert]::ToUInt64($Matches[1], 16)
+            $best = $null
+            foreach ($ln in (Get-Content dist/FlowLock.map)) {
+              if ($ln -match '^ 0001:[0-9a-fA-F]+ +(\S+) +([0-9a-fA-F]{16})') {
+                $rva = [Convert]::ToUInt64($Matches[2], 16) - 0x140000000
+                if ($rva -le $off -and ($null -eq $best -or $rva -gt $best.rva)) { $best = @{ sym = $Matches[1]; rva = $rva } }
+              }
+            }
+            if ($best) { Write-Host "TOUR crash-symbol rva=0x$($off.ToString('x')) nearest=$($best.sym)+0x$(($off - $best.rva).ToString('x'))" }
+          }
+
       - name: Choke live test (an app opened after the mode is on gets through, one that is not stays at zero)
         shell: pwsh
         timeout-minutes: 6
@@ -997,189 +1181,6 @@ jobs:
           foreach ($c in $cand) { if ($c -and (Test-Path $c)) { Write-Host "APPS start $c"; Start-Process $c -ErrorAction SilentlyContinue } }
           Start-Sleep -Seconds 25
           Get-Process steam,Discord,DiscordPTB -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "APPS running $($_.ProcessName) -> $($_.Path)" }
-      - name: Screenshot tour
-        shell: pwsh
-        timeout-minutes: 22
-        run: |
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          # The runner sometimes raises a Windows dialog (virtual-memory / paging
-          # file warning) over the app; it lands in every capture and reads as
-          # our bug. Close any plain Win32 dialog before each shot.
-          Add-Type @"
-          using System;
-          using System.Text;
-          using System.Runtime.InteropServices;
-          public class TourDlg {
-            public delegate bool EnumProc(IntPtr h, IntPtr l);
-            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
-            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-            [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-            [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-            public static int Close() {
-              int n = 0;
-              EnumWindows(delegate(IntPtr h, IntPtr l) {
-                if (!IsWindowVisible(h)) return true;
-                var sb = new StringBuilder(256); GetClassName(h, sb, 256);
-                if (sb.ToString() == "#32770") { SendMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); n++; }
-                return true;
-              }, IntPtr.Zero);
-              return n;
-            }
-          }
-          "@
-          New-Item -ItemType Directory -Force dist/shots | Out-Null
-          $tour = @(@("apps-eye",0,0,0),@("game-eye",1,0,0),@("ping-eye",2,0,0),@("speedtest-eye",11,0,0),@("limits-saver",9,0,0),@("limits-choke",9,0,0),@("doctor-eye",3,0,0),@("doctor-demo1",3,0,0),@("doctor-demo2",3,0,1),@("voicefix-eye",4,0,0),@("vpn-eye",5,0,0),@("settings-eye",6,0,0),@("features-eye",7,0,0),@("about-eye",8,0,0),@("limits-eye",9,0,0),@("history-eye",10,0,0),@("apps-ar",0,0,1),@("game-ar",1,0,1),@("ping-ar",2,0,1),@("speedtest-ar",11,0,1),@("limits-saver-ar",9,0,1),@("limits-choke-ar",9,0,1),@("doctor-ar",3,0,1),@("voicefix-ar",4,0,1),@("voicefix-ready",4,0,0),@("vpn-ar",5,0,1),@("vpn-ready",5,0,0),@("vpn-connected",5,0,0),@("vpn-connected-ar",5,0,1),@("vpn-list",5,0,0),@("vpn-list-ar",5,0,1),@("settings-ar",6,0,1),@("features-ar",7,0,1),@("about-ar",8,0,1),@("limits-ar",9,0,1),@("history-ar",10,0,1),@("game-osd",1,0,0),@("game-osd-ar",1,0,1),@("state-engine",0,0,0),@("state-engine-ar",0,0,1),@("state-light",0,0,0),@("state-light-ar",0,0,1),@("state-vpn",2,0,0),@("state-vpn-ar",2,0,1),@("state-panic",0,0,0),@("state-panic-ar",0,0,1),@("state-firstrun",0,0,0),@("state-firstrun-ar",0,0,1),@("rail-narrow",6,0,0),@("rail-narrow-ar",6,0,1),@("speedtest-low",11,0,0),@("speedtest-low-ar",11,0,1)
-                    @("apps-light",0,1,0),@("about-light",8,1,0),@("apps-nebula",0,4,0),
-                    @("apps-aqua-osd",0,5,0),@("apps-cyber",0,6,0),@("apps-slate",0,3,0),@("apps-black",0,2,0),@("apps-lightmode",0,0,0),@("apps-lightmode-ar",0,0,1),
-                    @("shell-apps",0,7,0),@("shell-game",1,7,0),@("shell-ping",2,7,0),@("shell-doctor",3,7,0),@("shell-voicefix",4,7,0),@("shell-vpn",5,7,0),@("shell-settings",6,7,0),@("shell-features",7,7,0),@("shell-about",8,7,0),
-                    @("shell-apps-ar",0,7,1),@("shell-game-ar",1,7,1),@("shell-ping-ar",2,7,1),@("shell-doctor-ar",3,7,1),@("shell-voicefix-ar",4,7,1),@("shell-vpn-ar",5,7,1),@("shell-settings-ar",6,7,1),@("shell-features-ar",7,7,1),@("shell-about-ar",8,7,1))
-          foreach ($t in $tour) {
-            $extra = ""; if ($t[0] -like "*osd*") { $extra = " --osd" }; if ($t[0] -like "*lightmode*") { $extra = " --light" }; if ($t[0] -like "game-osd*") { $extra = " --gamescroll=1" }; if ($t[0] -like "doctor-eye" -or $t[0] -like "doctor-ar") { $extra = " --autodoctor=12 --no-driver" }; if ($t[0] -like "doctor-demo1") { $extra = " --doctor-demo=1 --no-driver" }; if ($t[0] -like "doctor-demo2") { $extra = " --doctor-demo=2 --no-driver" } if ($t[0] -like "speedtest*") { $extra = " --measure-now" }
-            if ($t[0] -like "limits-saver*") { $extra = " --limits=3" }; if ($t[0] -like "limits-choke*") { $extra = " --limits=3 --saver-on --saver-mode=1" } if ($t[0] -like "voicefix-confirm") { $extra = " --vf-confirm" }; if ($t[0] -like "voicefix-ready") { $extra = " --vf-ready" }; if ($t[0] -like "vpn-connected*") { $extra = " --vpn-demo=3 --relay-demo" }; if ($t[0] -like "vpn-ready") { $extra = " --vpn-demo=1 --relay-demo" }; if ($t[0] -like "vpn-list*") { $extra = " --vpn-demo=1 --relay-demo --vpn-list=1" }
-            if ($t[0] -like "state-engine*") { $extra = " --banner-demo=1" }
-            if ($t[0] -like "state-light*") { $extra = " --banner-demo=2" }
-            if ($t[0] -like "state-vpn*") { $extra = " --banner-demo=3" }
-            if ($t[0] -like "state-panic*") { $extra = " --banner-demo=4" }
-            if ($t[0] -like "state-firstrun*") { $extra = " --banner-demo=5" }
-            # The update control lives in the rail and on the Settings page: the
-            # tour asks for a waiting update so the shot shows the pulse, not a
-            # row that happens to be idle.
-            if ($t[0] -like "*settings*" -or $t[0] -like "about*") { $extra += " --update-demo=1" }
-            # The icon-only rail only exists in a narrow window, and the update
-            # row is the one thing there that is not a page.
-            if ($t[0] -like "rail-narrow*") { $extra += " --update-demo=1 --win=700x620" }
-            if ($t[0] -like "speedtest-low*") { $extra += " --scroll=560 --measure-now" }
-            # The tour's profile is always fresh, so every launch would open
-            # the first-run card over the tab being captured. The two
-            # state-firstrun shots force it back on with --banner-demo=5.
-            # A previous instance is killed after its shot; give it a moment to
-            # actually go away, or the next launch sees a live instance and exits.
-            Start-Sleep -Seconds 1
-            $appArgs = "--tab=$($t[1]) --theme=$($t[2]) --lang=$($t[3]) --no-firstrun$extra"
-            $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $appArgs -PassThru
-            $wait = 5; if ($t[0] -like "*doctor*" -and $t[0] -notlike "*demo*") { $wait = 22 }
-            # The Speed Test page shows a run, not a history: wait for the run
-            # this launch started to finish so the shot carries the numbers it
-            # measured on this machine, not a demo state.
-            if ($t[0] -like "speedtest*") { $wait = 16 }
-            # The apps screen is empty until the engine has sampled processes;
-            # give the shell shots room so the table is never captured blank.
-            if ($t[0] -like "shell-apps*") { $wait = 9 }
-            # The first launch of the tour is the slow one: the engine samples
-            # processes before the window is up. A fixed sleep captured the bare
-            # desktop once, which is a screenshot that proves nothing. Wait for
-            # the window itself, then give the screen its usual settle time.
-            # Ten seconds is the cap: a launch that has not put a window up by
-            # then is not going to, and waiting longer per shot cost the whole
-            # tour its ten-minute budget.
-            $until = (Get-Date).AddSeconds(10)
-            while ((Get-Date) -lt $until) {
-              $p.Refresh()
-              if ($p.HasExited) { break }
-              if ($p.MainWindowHandle -ne [System.IntPtr]::Zero) { break }
-              Start-Sleep -Milliseconds 250
-            }
-            if ($p.HasExited) {
-              # One retry: the usual reason is the previous shot's instance still
-              # shutting down, and a second launch a moment later is fine.
-              Write-Host "SMOKE $($t[0]) exited on launch, retrying once"
-              Start-Sleep -Seconds 3
-              $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList $appArgs -PassThru
-              $until = (Get-Date).AddSeconds(10)
-              while ((Get-Date) -lt $until) {
-                $p.Refresh()
-                if ($p.HasExited) { break }
-                if ($p.MainWindowHandle -ne [System.IntPtr]::Zero) { break }
-                Start-Sleep -Milliseconds 250
-              }
-              if ($p.HasExited) { throw "the app exited before the $($t[0]) shot" }
-            }
-            Start-Sleep -Seconds $wait
-            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $dlg = [TourDlg]::Close()
-            if ($dlg -gt 0) { Write-Host "TOUR closed $dlg stray dialog(s)"; Start-Sleep -Milliseconds 500 }
-            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("dist/shots/$($t[0]).png")
-            Write-Host "SMOKE $($t[0]) alive=$(-not $p.HasExited) exit=$(if ($p.HasExited) { $p.ExitCode } else { 'running' })"
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 1
-          }
-          # Voice Fix tab, TalkU-installed state: register a fake install
-          # (HKCU uninstall key + a real exe file on disk), shoot, clean up.
-          # The fake exe is never launched - detection checks existence only.
-          $fakeDir = Join-Path $env:TEMP "TalkUFake"
-          New-Item -ItemType Directory -Force $fakeDir | Out-Null
-          Copy-Item "$env:WINDIR\System32\curl.exe" (Join-Path $fakeDir "talku.exe") -Force
-          New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Force | Out-Null
-          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayName -Value "TalkU"
-          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayVersion -Value "3.0.0"
-          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Name DisplayIcon -Value (Join-Path $fakeDir "talku.exe")
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=4 --theme=0 --lang=0" -PassThru
-          $until = (Get-Date).AddSeconds(45)
-          while ((Get-Date) -lt $until) {
-            $p.Refresh()
-            if ($p.HasExited -or $p.MainWindowHandle -ne [System.IntPtr]::Zero) { break }
-            Start-Sleep -Milliseconds 250
-          }
-          Start-Sleep -Seconds 5
-          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $dlg = [TourDlg]::Close()
-          if ($dlg -gt 0) { Write-Host "TOUR closed $dlg stray dialog(s)"; Start-Sleep -Milliseconds 500 }
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("dist/shots/voicefix-installed.png")
-          Write-Host "SMOKE voicefix-installed alive=$(-not $p.HasExited) (must show TalkU is installed + Open TalkU)"
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TalkU" -Force -ErrorAction SilentlyContinue
-          Remove-Item -Path $fakeDir -Recurse -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 1
-          # Row-order stability: ONE app instance, two captures, a new online
-          # process spawned in between. Existing rows must not move; the new
-          # app appends at the bottom. Verified visually from the two shots.
-          $url = "https://speed.cloudflare.com/__down?bytes=80000000"
-          $mk1 = Join-Path $env:TEMP "zz-order-marker.exe"
-          $mk2 = Join-Path $env:TEMP "zz-order-late.exe"
-          Copy-Item "$env:WINDIR\System32\curl.exe" $mk1 -Force
-          Copy-Item "$env:WINDIR\System32\curl.exe" $mk2 -Force
-          $m1 = Start-Process $mk1 -ArgumentList "-s","-o","NUL","--max-time","120","--limit-rate","64k","--retry","5","--retry-all-errors",$url -WindowStyle Hidden -PassThru
-          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--tab=0 --theme=0 --lang=0" -PassThru
-          Start-Sleep -Seconds 10
-          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $dlg = [TourDlg]::Close()
-          if ($dlg -gt 0) { Write-Host "TOUR closed $dlg stray dialog(s)"; Start-Sleep -Milliseconds 500 }
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("dist/shots/apps-order-1.png")
-          $m2 = Start-Process $mk2 -ArgumentList "-s","-o","NUL","--max-time","120","--limit-rate","64k","--retry","5","--retry-all-errors",$url -WindowStyle Hidden -PassThru
-          Start-Sleep -Seconds 5
-          $bmp2 = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
-          $dlg = [TourDlg]::Close()
-          if ($dlg -gt 0) { Write-Host "TOUR closed $dlg stray dialog(s)"; Start-Sleep -Milliseconds 500 }
-          $g2.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp2.Save("dist/shots/apps-order-2.png")
-          Write-Host "SMOKE apps-order alive=$(-not $p.HasExited) (rows must not move; zz-order-late appends at bottom)"
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          Stop-Process -Id $m1.Id -Force -ErrorAction SilentlyContinue
-          Stop-Process -Id $m2.Id -Force -ErrorAction SilentlyContinue
-          Start-Sleep -Seconds 1
-          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 3 | ForEach-Object { $m = ($_.Message -replace '\s+', ' '); Write-Host "TOUR crash-event $($_.TimeCreated): $($m.Substring(0, [Math]::Min(350, $m.Length)))" }
-          $ev = Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*FlowLock*' } | Select-Object -First 1
-          if ($ev -and ($ev.Message -match 'Fault offset: 0x([0-9a-fA-F]+)') -and (Test-Path dist/FlowLock.map)) {
-            $off = [Convert]::ToUInt64($Matches[1], 16)
-            $best = $null
-            foreach ($ln in (Get-Content dist/FlowLock.map)) {
-              if ($ln -match '^ 0001:[0-9a-fA-F]+ +(\S+) +([0-9a-fA-F]{16})') {
-                $rva = [Convert]::ToUInt64($Matches[2], 16) - 0x140000000
-                if ($rva -le $off -and ($null -eq $best -or $rva -gt $best.rva)) { $best = @{ sym = $Matches[1]; rva = $rva } }
-              }
-            }
-            if ($best) { Write-Host "TOUR crash-symbol rva=0x$($off.ToString('x')) nearest=$($best.sym)+0x$(($off - $best.rva).ToString('x'))" }
-          }
       - name: Apps screen at 200% scale
         shell: pwsh
         timeout-minutes: 10
