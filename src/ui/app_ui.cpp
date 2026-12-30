@@ -1561,12 +1561,11 @@ void UiRuntime::draw() {
   // CI only: a page taller than the window has a lower half that no screenshot
   // has ever shown. The tour asks for one frame scrolled down so that half can
   // be looked at instead of assumed.
+  // Set until it sticks: on the first frame of a page the scroll range is still
+  // zero, so a single SetScrollY is clamped away and the shot shows the top.
   if (st_->scrollDemo > 0) {
-    static bool scrolled = false;
-    if (!scrolled) {
-      ImGui::SetScrollY((float)st_->scrollDemo * scale_);
-      scrolled = true;
-    }
+    const float want = (float)st_->scrollDemo * scale_;
+    if (ImGui::GetScrollY() < want - 1.f) ImGui::SetScrollY(want);
   }
   ImGui::PopStyleVar(3);
   switch (tab_) {
