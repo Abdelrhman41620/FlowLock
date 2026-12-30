@@ -20,6 +20,9 @@
 #include <vector>
 #include "config.h"
 #include "core/engine.h"
+#ifdef FLOWLOCK_WEB_UI
+#include "webui/host.h"
+#endif
 #include "core/sensors.h"
 #include "core/update.h"
 #include "core/appupdate.h"
@@ -2370,6 +2373,23 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.engineOk = localEngine->startLight(g_state.engineErr);
   } else {
     g_state.engineOk = localEngine->start(g_state.engineErr);
+
+#ifdef FLOWLOCK_WEB_UI
+  // Opt-in: the window is WebView2 showing ui-web, fed by the engine over a
+  // loopback WebSocket. Only reached when the build asked for it AND the setting
+  // is on, so the shipped ImGui build never takes this path.
+  if (g_cfg.webUi) {
+    wchar_t exePath[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    std::wstring dist(exePath);
+    dist = dist.substr(0, dist.find_last_of(L"\\")) + L"\\ui-web";
+    std::string webErr;
+    const int code = RunWebUiWindow(inst, back, dist, &webErr);
+    if (code != 0 && !webErr.empty())
+      MessageBoxA(nullptr, webErr.c_str(), "FlowLock web UI", MB_ICONERROR);
+    return code;
+  }
+#endif
   }
   // CI aid: a measurement that starts with the window, so a recording of the
   // Speed Test page catches the needle over live numbers instead of a page

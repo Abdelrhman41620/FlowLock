@@ -1,0 +1,53 @@
+import { motion } from 'framer-motion';
+import { Gamepad2, ShieldCheck } from 'lucide-react';
+import { useApp } from '../../lib/app-state';
+import { fade, press } from '../../lib/motion';
+import { screenMeta } from '../../screens/meta';
+
+export default function TopBar() {
+  const { screen, t, gameMode, setGameMode, snapshot, settings, frame, linked, live } = useApp();
+  // With a frame arriving, the dot reports what the engine says now; without
+  // one (the plain browser) it reports the mock. Once a frame has arrived, a
+  // dropped feed turns it grey: the numbers on screen stopped arriving and the
+  // strip must not keep saying everything is fine.
+  // In the host the dot follows the feed, not the mock: grey until the feed is
+  // up, then whatever the engine says. In a plain browser it is the mock.
+  const connected = live ? linked && (frame ? frame.engine.connected : true) : snapshot.engine.connected;
+  const meta = screenMeta(screen);
+  const copy = settings.lang === 'ar' ? meta.ar : meta.en;
+
+  return (
+    <motion.header
+      variants={{ hidden: { opacity: 0 }, show: { opacity: 1, transition: { ...fade } } }}
+      initial="hidden"
+      animate="show"
+      className="flex shrink-0 items-start justify-between gap-4 px-1 pb-3 pt-1"
+    >
+      <div className="min-w-0">
+        <h1 className="truncate text-[17px] font-semibold tracking-tight text-[var(--text-strong)]">{copy.title}</h1>
+        <p className="truncate text-[11.5px] text-[var(--text-dim)]">{copy.subtitle}</p>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="flex h-8 items-center gap-2 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-3 text-[11px] text-[var(--text-2)]">
+          <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-[var(--ok)]' : 'bg-[var(--text-faint)]'}`} />
+          <ShieldCheck className="h-3.5 w-3.5 text-[var(--text-dim)]" strokeWidth={2} />
+          {connected ? t('top.connected') : t('top.disconnected')}
+        </span>
+        <motion.button
+          type="button"
+          onClick={() => setGameMode(!gameMode)}
+          {...press}
+          className={`flex h-8 items-center gap-2 rounded-full border px-3 text-[11px] font-medium transition-colors ${
+            gameMode
+              ? 'border-[color-mix(in_srgb,var(--accent-line)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_25%,transparent)] text-[var(--accent-ink)]'
+              : 'border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] text-[var(--text-2)] hover:bg-[#fff4ea]/[0.08]'
+          }`}
+        >
+          <Gamepad2 className="h-3.5 w-3.5" strokeWidth={2} />
+          {gameMode ? t('top.gameModeOn') : t('top.gameMode')}
+        </motion.button>
+      </div>
+    </motion.header>
+  );
+}

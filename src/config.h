@@ -59,6 +59,10 @@ struct Config {
   bool autoGameMode = true;                 // turn game mode on by itself when a game owns the screen
   bool strictCut = true;                   // game mode: true = cut everything else, false = slow it down
   bool overlay = true;                     // show the on-screen game-mode button
+  // Opt-in web interface: the WebView2 window that shows ui-web. Only has an
+  // effect in a build made with -DFLOWLOCK_WEB_UI=ON; the ImGui window is the
+  // default everywhere else.
+  bool webUi = false;
   bool pingGuard = false;
   bool osd = false;
   bool showAll = false;                    // apps table: also list Windows/security processes
