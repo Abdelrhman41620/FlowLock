@@ -2300,6 +2300,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.limitsDemo = num(L"--limits=", 0);
     g_state.bannerDemo = num(L"--banner-demo=", 0);
     g_state.updDemo = num(L"--update-demo=", 0);
+    g_state.scrollDemo = num(L"--scroll=", 0);
     // CI only: the screenshot tour asks for a small window when the shot is
     // about the icon-only rail, which only a narrow window produces.
     {

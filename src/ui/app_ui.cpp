@@ -1558,6 +1558,16 @@ void UiRuntime::draw() {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
   ImGui::BeginChild("##content", ImVec2(contentW, bandH),
                     rtl ? ImGuiChildFlags_AlwaysUseWindowPadding : ImGuiChildFlags_None);
+  // CI only: a page taller than the window has a lower half that no screenshot
+  // has ever shown. The tour asks for one frame scrolled down so that half can
+  // be looked at instead of assumed.
+  if (st_->scrollDemo > 0) {
+    static bool scrolled = false;
+    if (!scrolled) {
+      ImGui::SetScrollY((float)st_->scrollDemo * scale_);
+      scrolled = true;
+    }
+  }
   ImGui::PopStyleVar(3);
   switch (tab_) {
     case 0: drawApps(); break;
