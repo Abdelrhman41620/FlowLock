@@ -195,7 +195,7 @@ export function AppsScreen() {
           {/* The heaviest program is the page's headline, not a footnote: its
               name is the largest thing here, its share is the ring, and what it
               is doing sits under both. */}
-          <Panel edge={!still} className="col-span-5 flex flex-col p-5">
+          <Panel edge={!still} className="col-span-5 flex h-full min-h-0 flex-col p-5">
             <p className="label">{ar ? 'حصته من الخط' : 'Its share of the line'}</p>
             <h3 className="mt-1.5 truncate text-[17px] font-semibold tracking-tight text-[var(--text-strong)]">{heaviest?.name}</h3>
             <div className="mt-2 flex flex-1 items-center justify-center">
@@ -211,7 +211,7 @@ export function AppsScreen() {
             </div>
           </Panel>
 
-          <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-7 grid grid-cols-2 gap-3">
+          <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-7 grid auto-rows-fr grid-cols-2 gap-3">
             {apps.slice(0, 4).map((a) => {
               const state = a.blocked ? (ar ? 'محجوب' : 'blocked') : a.throttled ? (ar ? 'مخفَّض' : 'throttled') : ar ? 'يعمل' : 'running';
               const lvl = ['critical', 'high', 'normal', 'low'][a.level] ?? 'normal';
@@ -286,25 +286,139 @@ export function AppsScreen() {
 }
 
 export function GameScreen() {
-  const { snapshot, settings, gameMode, setGameMode, frame, linked, live, engineState, t } = useApp();
+  const { snapshot, settings, gameMode, setGameMode, frame, linked, live, engineState, still, t } = useApp();
   const ar = settings.lang === 'ar';
-  // The one command that exists: Turn on Game Mode. The button waits for the
-  // engine's ACK before it flips; if none comes, it says so and stays off.
-  const [pending, setPending] = useState(false);
+  // The one control this page owns: the engine's own Game Mode switch, in both
+  // directions. The button waits for the engine's ACK before anything on the
+  // page says the mode changed; if none comes, it says so and stays as it was.
+  const [pending, setPending] = useState<'on' | 'off' | null>(null);
   const [note, setNote] = useState<string | null>(null);
   // One state decides both the words and whether an order can be sent: the
   // same state the strip at the top is showing.
   const canCommand = hostAvailable() && linked && engineState === 'connected';
   const engineWord =
     engineState === 'connected' ? t('top.connected') : engineState === 'offline' ? t('top.disconnected') : t('top.notReported');
-  const turnOn = async () => {
+
+  // Depth on the hero row: two numbers on the page root, read by the layers.
+  // Same listener shape as the Apps page - one passive handler, one frame, no
+  // render. Nothing is scheduled while the app is still.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const osStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still || osStill) {
+      el.style.setProperty('--px', '0');
+      el.style.setProperty('--py', '0');
+      return;
+    }
+    let raf = 0;
+    const onMove = (e: PointerEvent) => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const r = el.getBoundingClientRect();
+        el.style.setProperty('--px', (((e.clientX - r.left) / r.width - 0.5) * 2).toFixed(3));
+        el.style.setProperty('--py', (((e.clientY - r.top) / r.height - 0.5) * 2).toFixed(3));
+      });
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [still]);
+
+  // Three different facts, three different words. No engine: the page says so
+  // and fills nothing in. Host linked with no frame yet: that is not an answer,
+  // so it waits rather than guessing. Only a connected engine with a frame puts
+  // numbers on this screen.
+  const waiting = engineState === 'unknown' || (live && !frame);
+  const absent = !waiting && engineState !== 'connected';
+
+  if (absent) {
+    return (
+      <Panel variant={heroItem} className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <motion.div
+          initial={still ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: still ? 0 : 0.5, ease: [0.22, 1, 0.36, 1] }}
+          className="flex flex-col items-center gap-3"
+        >
+          <span className="flex h-8 items-center gap-2 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-3 text-[11px] text-[var(--text-2)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-faint)]" />
+            {t('top.disconnected')}
+          </span>
+          <div>
+            <p className="text-[13px] text-[var(--text-2)]">
+              {ar ? 'لا قياسات والمحرك متوقف' : 'No readings while the engine is not running'}
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--text-dim)]">
+              {ar ? 'لن يُملأ مكانها بأرقام' : 'Nothing is filled in its place'}
+            </p>
+          </div>
+        </motion.div>
+      </Panel>
+    );
+  }
+
+  if (waiting) {
+    return (
+      <Panel className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+        <p className="text-[13px] text-[var(--text-2)]">{ar ? 'بانتظار المحرك' : 'Waiting for the engine'}</p>
+        <p className="text-[11px] text-[var(--text-dim)]">
+          {ar ? 'لم يصل أي قياس بعد، ولن تُعرض أرقام بديلة' : 'No measurement has arrived yet, and nothing is filled in its place'}
+        </p>
+      </Panel>
+    );
+  }
+
+  const apps: ScreenApp[] = (frame?.apps ?? []).map((a) => ({
+    id: a.name.toLowerCase().replace(/\.exe$/, ''),
+    name: a.name,
+    icon: a.icon,
+    downBps: a.downBps,
+    upBps: a.upBps,
+    blocked: a.blocked,
+    throttled: a.throttled,
+    level: a.level,
+    isGame: a.isGame,
+  }));
+  const g = frame ? frame.game : snapshot.game;
+  const ping = frame ? frame.ping : snapshot.ping;
+  // Whether the mode is on is the engine's answer, not this page's.
+  const active = g.active;
+  // What the engine itself says is exempt, by name. Everything else is what the
+  // mode is holding back; the page never decides that for itself.
+  const exempt = new Set(g.exempt.map((n) => n.toLowerCase()));
+  const game = apps.find((a) => a.isGame) ?? null;
+  const kept = apps.filter((a) => a.isGame || exempt.has(a.name.toLowerCase()));
+  // Only what the engine is holding back right now: with the mode off, nothing
+  // is being cut, so the list is empty rather than listing every program as if
+  // it were under a rule it is not under.
+  const held = active ? apps.filter((a) => !a.isGame && !exempt.has(a.name.toLowerCase())) : [];
+  const total = Math.max(1, apps.reduce((n, a) => n + a.downBps, 0));
+  // The game's own share of the line: while Game Mode holds the rest back, this
+  // is the number that shows it working, and it is measured, not asserted.
+  const share = game ? (game.downBps / total) * 100 : 0;
+  const upSec = frame && Number.isFinite(frame.engine.uptimeSec) ? frame.engine.uptimeSec : null;
+  const upFor =
+    upSec === null
+      ? null
+      : upSec >= 3600
+        ? `${Math.floor(upSec / 3600)} h ${Math.floor((upSec % 3600) / 60)} m`
+        : `${Math.floor(upSec / 60)} m`;
+  const rule = g.auto ? (ar ? 'يبدأ تلقائياً عند اكتشاف لعبة' : 'starts by itself when a game is detected') : ar ? 'يبدأ يدوياً' : 'starts when you turn it on';
+
+  const toggle = async () => {
     if (pending || !canCommand) return;
-    setPending(true);
+    const want = !active;
+    setPending(want ? 'on' : 'off');
     setNote(null);
-    const ack = await sendCommand('gameMode.on');
-    setPending(false);
-    if (ack.ok && ack.state?.gameMode) {
-      setGameMode(true);
+    const ack = await sendCommand(want ? 'gameMode.on' : 'gameMode.off');
+    setPending(null);
+    if (ack.ok && ack.state?.gameMode === want) {
+      setGameMode(want);
       return;
     }
     setNote(
@@ -313,112 +427,134 @@ export function GameScreen() {
         : ar ? 'المحرك لم يأخذ الأمر' : 'The engine did not take it',
     );
   };
-  // Second screen on the live bridge: ping, loss, jitter, the detected game and
-  // what Game Mode is holding back come from the engine's own frame. Without a
-  // frame (a plain browser) the mock drives the screen as before.
-  const g = frame
-    ? {
-        detected: frame.game.detected,
-        auto: frame.game.auto,
-        cutCount: frame.game.cutCount,
-        exempt: frame.game.exempt,
-      }
-    : snapshot.game;
-  const ping = frame
-    ? { ms: frame.ping.ms, lossPct: frame.ping.lossPct, jitterMs: frame.ping.jitterMs, baselineMs: frame.ping.baselineMs }
-    : snapshot.ping;
-  // How long the engine has been up, in the engine's own seconds. With no
-  // frame there is nothing to report, so the panel says so rather than showing
-  // a made-up session length.
-  // Hosted with no frame yet: the screen shows dashes. Mock numbers under a
-  // header that says the engine is offline would read as live.
-  const waiting = live && !frame;
-  const dash = '—';
-  const noFrame = ar ? 'لا إطار بعد' : 'no frame yet';
-  const upSec = frame && Number.isFinite(frame.engine.uptimeSec) ? frame.engine.uptimeSec : null;
-  const upFor =
-    upSec === null
-      ? ar ? 'يعمل' : 'Running'
-      : upSec >= 3600
-        ? `${Math.floor(upSec / 3600)} h ${Math.floor((upSec % 3600) / 60)} m`
-        : `${Math.floor(upSec / 60)} m`;
-  // Nothing invented on this screen: the number is what the engine reports, and
-  // there is no "ping saved" ring until the engine can report the pre-guard ping
-  // (phase 3).
+
+  const stateChip = (label: string, online: boolean) => (
+    <span
+      className={`h-6 rounded-md border px-2 text-[10px] leading-[22px] ${
+        online ? 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] text-[var(--text-dim)]' : 'border-[#c4566b]/45 bg-[#c4566b]/[0.16] text-[var(--text-strong)]'
+      }`}
+    >
+      {label}
+    </span>
+  );
 
   return (
-    <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid min-h-0 auto-rows-fr grid-cols-12 gap-3">
-        <div className="col-span-8">
-          <Hero
-            eyebrow={ar ? 'اللعبة المكتشفة' : 'Detected game'}
-            title={waiting ? dash : g.detected ?? (ar ? 'لا توجد لعبة' : 'No game detected')}
-            value={waiting ? dash : g.cutCount}
-            unit={ar ? 'تطبيقاً موقوفاً' : 'apps held back'}
-            buttons={[
-              {
-                label: gameMode
-                  ? ar ? 'وضع اللعب يعمل' : 'Game Mode is on'
-                  : pending
-                    ? ar ? 'جارٍ التشغيل…' : 'Turning on…'
-                    : ar ? 'تشغيل وضع اللعب' : 'Turn on Game Mode',
-                primary: true,
-                onClick: turnOn,
-                disabled: gameMode || pending || !canCommand,
-              },
-              { label: ar ? 'تعديل قائمة السماح' : 'Edit allowed list' },
-            ]}
-          >
-            {(note || !canCommand) && (
-              <p className="mt-2 text-[10.5px] text-[color-mix(in_srgb,var(--accent-ink)_85%,transparent)]">
-                {note ??
-                  (engineState === 'connected'
-                    ? ''
-                    : ar
-                      ? `${engineWord} — لا يمكن إرسال الأمر`
-                      : `${engineWord} — nothing can be sent`)}
-              </p>
-            )}
-          </Hero>
+    <div ref={rootRef} className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
+      <motion.div variants={heroGroup} initial="hidden" animate="show" className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className={`grid grid-cols-12 gap-3 ${still ? '' : 'depth depth-near'}`}>
+          {/* The game is the headline: its name, its share of the line, and the
+              one switch that changes the mode. Everything under it is what the
+              mode is doing right now, in the engine's own numbers. */}
+          <div className="col-span-5 flex">
+            <Hero
+              eyebrow={ar ? 'اللعبة المكتشفة' : 'Detected game'}
+              title={g.detected ?? (ar ? 'لا توجد لعبة' : 'No game detected')}
+              value={g.cutCount}
+              unit={ar ? 'تطبيقاً موقوفاً' : 'apps held back'}
+              ring={share}
+              ringLabel={ar ? 'من الخط' : 'of the line'}
+              buttons={[
+                {
+                  label: active
+                    ? ar ? 'إيقاف وضع اللعب' : 'Turn off Game Mode'
+                    : pending === 'on'
+                      ? ar ? 'جارٍ التشغيل…' : 'Turning on…'
+                      : ar ? 'تشغيل وضع اللعب' : 'Turn on Game Mode',
+                  primary: true,
+                  onClick: toggle,
+                  disabled: pending !== null || !canCommand,
+                },
+              ]}
+            >
+              {(note || !canCommand) && (
+                <p className="mt-2 text-[10.5px] text-[color-mix(in_srgb,var(--accent-ink)_85%,transparent)]">
+                  {note ?? (engineState === 'connected' ? '' : ar ? `${engineWord} — لا يمكن إرسال الأمر` : `${engineWord} — nothing can be sent`)}
+                </p>
+              )}
+            </Hero>
+          </div>
+
+          <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-7 grid grid-cols-2 gap-3">
+            <Kpi label={ar ? 'البينغ' : 'Ping'} value={ping.ms.toFixed(0)} unit="ms" footer={`${ar ? 'الأساس' : 'baseline'} ${ping.baselineMs} ms`} />
+            <Kpi label={ar ? 'الفقدان' : 'Loss'} value={ping.lossPct.toFixed(1)} unit="%" footer={ar ? 'على الخط' : 'on the line'} />
+            <Kpi label={ar ? 'التذبذب' : 'Jitter'} value={ping.jitterMs.toFixed(1)} unit="ms" footer={ar ? 'آخر قياس' : 'last reading'} />
+            <Kpi label={ar ? 'يبقى متصلاً' : 'Kept online'} value={String(kept.length)} footer={ar ? 'في قائمة السماح' : 'on the allowed list'} />
+          </motion.div>
         </div>
 
-        <Panel className="col-span-4 p-5">
-          <p className="label">{ar ? 'المحرك' : 'Engine'}</p>
-          <p className="num mt-2 text-[22px] font-semibold text-[var(--text-strong)]">
-            {engineState !== 'connected' ? engineWord : upSec === null ? (ar ? 'يعمل' : 'Running') : upFor}
-          </p>
-          <p className="mt-1 text-[10.5px] text-[var(--text-dim)]">
-            {engineState !== 'connected'
-              ? ar ? 'لا قياسات بعد' : 'No measurement yet'
-              : upSec === null
-                ? ar ? 'المدة لم تُبلَّغ بعد' : 'uptime not reported yet'
-                : ar ? 'اللعبة وديسكورد فقط' : 'The game and Discord only'}
-          </p>
-          <div className="mt-3 space-y-1.5 border-t border-[#fff4ea]/[0.08] pt-2.5 text-[10.5px] text-[var(--text-dim)]">
-            <p className="flex justify-between"><span>{ar ? 'مقطوع' : 'Cut off'}</span><span className="num text-[var(--text-2)]">{waiting ? dash : g.cutCount}</span></p>
-            <p className="flex justify-between"><span>{ar ? 'يبقى متصلاً' : 'Kept online'}</span><span className="text-[var(--text-2)]">{waiting ? dash : g.exempt.join(', ')}</span></p>
-          </div>
-        </Panel>
+        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+          <SectionCard
+            edge={!still}
+            className="col-span-7 flex flex-col"
+            title={ar ? 'المكبوح أثناء اللعب' : 'Held back while the game runs'}
+            hint={ar ? 'كل ما ليس في قائمة السماح' : 'Everything not on the allowed list'}
+          >
+            {held.length === 0 ? (
+              <p className="py-3 text-[11.5px] text-[var(--text-dim)]">
+                {!active
+                  ? ar ? 'وضع اللعب متوقف، فلا شيء مكبوح' : 'Game Mode is off, so nothing is held back'
+                  : ar ? 'لا شيء مكبوح الآن' : 'Nothing is being held back right now'}
+              </p>
+            ) : (
+              <motion.div
+                variants={rowGroup}
+                initial="hidden"
+                animate="show"
+                className="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain pe-1 py-1"
+                style={{
+                  maskImage: 'linear-gradient(to bottom, black calc(100% - 22px), transparent)',
+                  WebkitMaskImage: 'linear-gradient(to bottom, black calc(100% - 22px), transparent)',
+                }}
+              >
+                {held.map((a) => (
+                  <motion.div key={a.id} variants={rowItem}>
+                    <BarRow
+                      icon={<AppIcon app={a} px={20} />}
+                      name={a.name}
+                      meta={a.blocked ? (ar ? 'محجوب' : 'blocked') : a.throttled ? (ar ? 'مخفَّض' : 'throttled') : ar ? 'يعمل' : 'running'}
+                      value={(a.downBps / total) * 100}
+                      tone="sand"
+                    />
+                  </motion.div>
+                ))}
+              </motion.div>
+            )}
+          </SectionCard>
 
-        <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-12 grid grid-cols-4 gap-3">
-          <Kpi label={ar ? 'البينغ' : 'Ping'} value={waiting ? dash : ping.ms.toFixed(0)} unit={waiting ? undefined : 'ms'} footer={waiting ? noFrame : `${ar ? 'الأساس' : 'baseline'} ${ping.baselineMs} ms`} tone="burgundy" />
-          <Kpi label={ar ? 'الفقدان' : 'Loss'} value={waiting ? dash : ping.lossPct.toFixed(1)} unit={waiting ? undefined : '%'} footer={waiting ? noFrame : ar ? 'نظيف' : 'clean'} />
-          <Kpi label={ar ? 'التذبذب' : 'Jitter'} value={waiting ? dash : ping.jitterMs.toFixed(1)} unit={waiting ? undefined : 'ms'} footer={waiting ? noFrame : ar ? 'مستقر' : 'steady'} />
-          <Kpi label={ar ? 'تطبيقات مقطوعة' : 'Apps cut'} value={waiting ? dash : String(g.cutCount)} footer={waiting ? noFrame : ar ? 'أثناء اللعب' : 'while playing'} />
-        </motion.div>
-
-        <div className="col-span-12 grid grid-cols-3 gap-3">
-          {[
-            { t: ar ? 'قائمة السماح' : 'Allowed list', b: waiting ? dash : g.exempt.join(' · '), h: ar ? 'تبقى متصلة في وضع اللعب' : 'stays online in game mode' },
-            { t: ar ? 'ما تم قطعه' : 'Held back', b: waiting ? dash : `${g.cutCount} ${ar ? 'تطبيقاً' : 'apps'}`, h: ar ? 'كل شيء آخر' : 'everything else' },
-            { t: ar ? 'القاعدة' : 'The rule', b: waiting ? dash : g.auto ? (ar ? 'يبدأ تلقائياً' : 'Starts by itself') : (ar ? 'يدوي' : 'Manual'), h: ar ? 'عند اكتشاف لعبة' : 'when a game is detected' },
-          ].map((c) => (
-            <Panel key={c.t} className="flex flex-col justify-center p-6">
-              <p className="text-[13px] text-[var(--text-dim)]">{c.t}</p>
-              <p className="mt-3 truncate text-[19px] font-medium text-[var(--text-strong)]">{c.b}</p>
-              <p className="mt-1.5 text-[12px] text-[var(--text-dim)]">{c.h}</p>
-            </Panel>
-          ))}
+          <Panel edge={!still} className="col-span-5 flex flex-col p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-[12.5px] font-medium text-[var(--text-strong)]">{ar ? 'يبقى متصلاً' : 'Kept online'}</h3>
+                <p className="mt-0.5 text-[10.5px] text-[var(--text-dim)]">{rule}</p>
+              </div>
+              <span className="flex h-6 shrink-0 items-center rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-2 text-[10px] text-[var(--text-dim)]">
+                {active ? (ar ? 'وضع اللعب يعمل' : 'Game Mode on') : ar ? 'متوقف' : 'off'}
+              </span>
+            </div>
+            <motion.div variants={rowGroup} initial="hidden" animate="show" className="mt-3 flex flex-1 flex-col justify-center">
+              {kept.length === 0 ? (
+                <p className="py-2 text-[11.5px] text-[var(--text-dim)]">{ar ? 'لا شيء على الخط الآن' : 'Nothing on the line right now'}</p>
+              ) : (
+                kept.map((a) => (
+                  <motion.div key={a.id} variants={rowItem}>
+                    <BarRow
+                      icon={<AppIcon app={a} px={20} />}
+                      name={a.name}
+                      meta={`${fmtMbps(a.downBps)} Mbps`}
+                      value={(a.downBps / total) * 100}
+                      tone={a.isGame ? 'wine' : 'sand'}
+                      action={stateChip(a.isGame ? (ar ? 'اللعبة' : 'game') : ar ? 'مُبقى' : 'kept', true)}
+                    />
+                  </motion.div>
+                ))
+              )}
+            </motion.div>
+            <p className="mt-auto pt-3 text-[10.5px] text-[var(--text-dim)]">
+              {upFor
+                ? ar ? `المحرك يعمل منذ ${upFor}` : `engine up ${upFor}`
+                : ar ? 'المدة لم تُبلَّغ بعد' : 'uptime not reported yet'}
+            </p>
+          </Panel>
         </div>
       </motion.div>
     </div>
