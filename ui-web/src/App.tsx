@@ -63,6 +63,13 @@ function KeepPlace({ screen }: { screen: string }) {
   return null;
 }
 
+// The settled screen, spelled out in full. Turning Game Mode on in the middle
+// of a page change used to hand the wrapper an animate of {opacity:1} alone,
+// which left whatever the entry had reached - a half-drawn blur - frozen on
+// screen. A still screen is this, and nothing else, so the blur always lands on
+// zero.
+const stillScreen = { opacity: 1, scale: 1, filter: 'blur(0px)' };
+
 function ScreenBody() {
   const { screen } = useApp();
   switch (screen) {
@@ -120,9 +127,9 @@ function Shell({ onFrame, onLink }: { onFrame: (frame: LiveFrame) => void; onLin
             <AnimatePresence initial={false} mode="sync">
               <motion.div
                 key={screen}
-                initial={gameMode || still ? { opacity: 1 } : screenIn.initial}
-                animate={gameMode || still ? { opacity: 1 } : screenIn.animate}
-                exit={gameMode || still ? { opacity: 1 } : screenIn.exit}
+                initial={gameMode || still ? stillScreen : screenIn.initial}
+                animate={gameMode || still ? stillScreen : screenIn.animate}
+                exit={gameMode || still ? stillScreen : screenIn.exit}
                 transition={gameMode || still ? { duration: 0 } : screenIn.transition}
                 className="absolute inset-0"
               >
