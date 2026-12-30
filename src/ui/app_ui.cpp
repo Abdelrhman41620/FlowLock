@@ -5161,7 +5161,12 @@ void UiRuntime::drawSpeedTest() {
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   TxtWrap(Tr("st_router_hint", lang));
   ImGui::PopStyleColor();
+  // Its own heading, because without one the official test's button and fields
+  // read as part of the router section above them.
   RowSep(scale_);
+  SetSize(1.15f);
+  Txt(Tr("st_mode_official", lang));
+  SetSize(1.0f);
   drawOfficial();
   CardEnd();
 }
