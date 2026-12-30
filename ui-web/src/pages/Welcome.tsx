@@ -171,26 +171,96 @@ export default function Welcome() {
           transition={{ duration: 0.55, ease: EASE }}
         />
       )}
-      {!still && (
-        <style>{`
-          @keyframes wl-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.25); } }
-        `}</style>
-      )}
+      <style>{`
+        @keyframes wl-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.25); } }
+        /* The page's own light: three soft fields drifting on long, unrelated
+           loops so the movement never repeats visibly. Transform and opacity
+           only, so the compositor does the work and the CPU stays quiet. */
+        @keyframes wl-drift-a {
+          0%   { transform: translate3d(-4%, -3%, 0) scale(1); }
+          50%  { transform: translate3d(7%, 6%, 0) scale(1.14); }
+          100% { transform: translate3d(-4%, -3%, 0) scale(1); }
+        }
+        @keyframes wl-drift-b {
+          0%   { transform: translate3d(5%, 4%, 0) scale(1.06); }
+          50%  { transform: translate3d(-6%, -5%, 0) scale(0.94); }
+          100% { transform: translate3d(5%, 4%, 0) scale(1.06); }
+        }
+        @keyframes wl-drift-c {
+          0%   { transform: translate3d(0%, 6%, 0) scale(1.02); opacity: .30; }
+          50%  { transform: translate3d(-5%, -4%, 0) scale(1.16); opacity: .55; }
+          100% { transform: translate3d(0%, 6%, 0) scale(1.02); opacity: .30; }
+        }
+        .wl-blob { will-change: transform; }
+        .wl-a { animation: wl-drift-a 34s ease-in-out infinite; }
+        .wl-b { animation: wl-drift-b 46s ease-in-out infinite; }
+        .wl-c { animation: wl-drift-c 58s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) {
+          .wl-a, .wl-b, .wl-c { animation: none !important; }
+        }
+      `}</style>
+
+      {/* The living background: three blurred fields in the palette's own
+          accent, drifting under everything. Nothing above them moves. */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" style={{ zIndex: 0 }}>
+        <span
+          className={still ? 'wl-blob' : 'wl-blob wl-a'}
+          style={{
+            position: 'absolute',
+            top: '-18%',
+            left: '-10%',
+            width: 720,
+            height: 720,
+            borderRadius: '50%',
+            background: 'radial-gradient(circle at 50% 50%, var(--glow-color), transparent 68%)',
+            filter: 'blur(70px)',
+            opacity: 0.55,
+          }}
+        />
+        <span
+          className={still ? 'wl-blob' : 'wl-blob wl-b'}
+          style={{
+            position: 'absolute',
+            bottom: '-28%',
+            right: '-6%',
+            width: 820,
+            height: 820,
+            borderRadius: '50%',
+            background: 'radial-gradient(circle at 50% 50%, var(--surface-tint), transparent 70%)',
+            filter: 'blur(80px)',
+            opacity: 0.7,
+          }}
+        />
+        <span
+          className={still ? 'wl-blob' : 'wl-blob wl-c'}
+          style={{
+            position: 'absolute',
+            top: '22%',
+            left: '38%',
+            width: 560,
+            height: 560,
+            borderRadius: '50%',
+            background: 'radial-gradient(circle at 50% 50%, var(--accent), transparent 72%)',
+            filter: 'blur(90px)',
+            opacity: 0.3,
+          }}
+        />
+      </div>
 
       {/* 60%: the words, on the page itself, no card */}
-      <div className="flex flex-col justify-center ps-12 pe-10">
+      <div className="relative flex flex-col justify-center ps-12 pe-10" style={{ zIndex: 1 }}>
         <motion.h1
-          initial={still ? false : { opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: still ? 0 : 0.4, ease: EASE }}
+          initial={still ? false : { opacity: 0, y: 26, filter: 'blur(10px)' }}
+          animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+          transition={{ duration: still ? 0 : 0.62, ease: EASE }}
           style={{ fontSize: 56, fontWeight: 750, letterSpacing: '-0.04em', lineHeight: 1.0, color: 'var(--page-title)' }}
         >
           {t.welcome}
         </motion.h1>
         <motion.p
-          initial={still ? false : { opacity: 0, y: 12 }}
+          initial={still ? false : { opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: still ? 0 : 0.12, duration: still ? 0 : 0.33, ease: EASE }}
+          transition={{ delay: still ? 0 : 0.18, duration: still ? 0 : 0.5, ease: EASE }}
           className="mt-5"
           style={{ fontSize: 22, fontWeight: 500, color: 'var(--accent)' }}
         >
@@ -199,7 +269,7 @@ export default function Welcome() {
         <motion.p
           initial={still ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: still ? 0 : 0.24, duration: still ? 0 : 0.21, ease: EASE }}
+          transition={{ delay: still ? 0 : 0.34, duration: still ? 0 : 0.45, ease: EASE }}
           className="mt-4"
           style={{ fontSize: 15, lineHeight: 1.65, maxWidth: '44ch', color: 'var(--page-body)' }}
         >
@@ -208,7 +278,7 @@ export default function Welcome() {
         <motion.div
           initial={still ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: still ? 0 : 0.32, duration: still ? 0 : 0.13, ease: EASE }}
+          transition={{ delay: still ? 0 : 0.5, duration: still ? 0 : 0.42, ease: EASE }}
           className="mt-8 flex flex-wrap items-center gap-3"
         >
           <button
@@ -231,11 +301,11 @@ export default function Welcome() {
       </div>
 
       {/* 40%: the status card, three layers of glass */}
-      <div className="flex items-center pe-12">
+      <div className="relative flex items-center pe-12" style={{ zIndex: 1 }}>
         <motion.div
           initial={still ? false : { opacity: 0, x: ar ? -14 : 14, scale: 0.96, filter: 'blur(18px)' }}
           animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
-          transition={{ delay: still ? 0 : 0.22, duration: still ? 0 : 0.6, ease: EASE }}
+          transition={{ delay: still ? 0 : 0.3, duration: still ? 0 : 0.75, ease: EASE }}
           className="relative w-full"
         >
           {/* 1. the halo: once, with the card, and then it stays still */}
