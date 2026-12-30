@@ -3231,6 +3231,10 @@ jobs:
         with:
           workload_identity_provider: projects/564364728740/locations/global/workloadIdentityPools/github/providers/ghprov
           service_account: gh-deploy@vyron-85e29.iam.gserviceaccount.com
+          # Without this the action only exports the credentials file and the
+          # access_token output stays empty, which is how the first run of this
+          # step got as far as the script and then found no token to send.
+          token_format: access_token
       # firebase-tools will not take the workload-identity credentials file this
       # action writes ("Failed to authenticate, have you run firebase login?"),
       # so the publish goes straight to the Hosting REST API with the access
@@ -3261,6 +3265,10 @@ jobs:
         with:
           workload_identity_provider: projects/564364728740/locations/global/workloadIdentityPools/github/providers/ghprov
           service_account: gh-deploy@vyron-85e29.iam.gserviceaccount.com
+          # Without this the action only exports the credentials file and the
+          # access_token output stays empty, which is how the first run of this
+          # step got as far as the script and then found no token to send.
+          token_format: access_token
       # A version and its files, released to nothing: this is what proves the
       # path works without changing what a visitor sees.
       - name: Stage a hosting version
