@@ -147,6 +147,7 @@ bool Config::loadText(const std::string& text) {
     saverOn = false;
     strictCut = j.value("strictCut", strictCut);
     overlay = j.value("overlay", overlay);
+    webUi = j.value("webUi", webUi);
     if (j.contains("games") && j["games"].is_array()) {
       games.clear();
       for (auto& g : j["games"]) games.push_back(Lower(g.get<std::string>()));
@@ -248,6 +249,7 @@ std::string Config::saveText() {
     j["doPrior"] = doPrior;
     j["strictCut"] = strictCut;
     j["overlay"] = overlay;
+    j["webUi"] = webUi;
     j["games"] = games;
     j["gameExclude"] = gameExclude;
     j["allow"] = allow;

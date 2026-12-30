@@ -1,7 +1,7 @@
 ; FlowLock installer (Inno Setup 6). Same shape as the VYRON setup: one Setup.exe,
 ; Start Menu entry, optional desktop icon and start-with-Windows, clean uninstall.
 #define AppName "FlowLock"
-#define AppVersion "2.0.4"
+#define AppVersion "2.1.2"
 #define AppPublisher "VYRON"
 #define AppExe "FlowLock.exe"
 
@@ -60,6 +60,13 @@ Source: "..\dist\FlowLock\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ign
 Source: "..\dist\FlowLock\README.md"; DestDir: "{app}"; Flags: ignoreversion
 ; The relay list the build fetched, so a first run on a blocked line still has
 ; countries to choose from. It is loaded as stale and refreshed on first use.
+; The web UI travels beside the exe when this build made one. The ImGui build
+; has no ui-web folder, so the line is skipped there and nothing changes.
+Source: "..\dist\FlowLock\ui-web\*"; DestDir: "{app}\ui-web"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; The browser the window uses travels with the app: WebView2 Fixed Version.
+; A build without it (the ImGui build) simply has no such folder and the line
+; is skipped.
+Source: "..\dist\FlowLock\WebView2Runtime\*"; DestDir: "{app}\WebView2Runtime"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\dist\FlowLock\relays-seed.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 ; The bundled VPN client and its adapter driver, so the OpenVPN over TCP 443
 ; mode works on a machine with nothing else installed. The client is unmodified

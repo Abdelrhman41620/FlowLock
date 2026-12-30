@@ -1,0 +1,183 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+/* Four palettes over one layout. Every colour in the interface is a token, so
+   switching a palette changes nothing about the structure, the type or the
+   motion - only the colours. */
+:root,
+[data-palette='burgundy'] {
+  --bg: #16110f;
+  --text: #f7efe6;
+  --text-strong: #faf2ea;
+  --text-2: #f0e3d8;
+  --text-dim: #b9a89c;
+  --text-faint: #8d786d;
+  --tint: #fff4ea;
+  --sunken: #2a1d1c;
+  --accent: #b8455f;
+  --accent-deep: #7d2438;
+  --accent-mid: #9d2f47;
+  --accent-soft: #c05a72;
+  --accent-line: #e8a3b1;
+  --accent-ink: #ffdfe6;
+  --accent-ink-strong: #fff6f7;
+  --ok: #8fe0a8;
+}
+
+[data-palette='teal'] {
+  --bg: #0d1917;
+  --text: #eaf6f1;
+  --text-strong: #f2fbf6;
+  --text-2: #dceee6;
+  --text-dim: #9fb8ae;
+  --text-faint: #7b968c;
+  --tint: #eafff7;
+  --sunken: #14251f;
+  --accent: #2f8f7f;
+  --accent-deep: #175f52;
+  --accent-mid: #237a6c;
+  --accent-soft: #4fb3a1;
+  --accent-line: #8fd6c8;
+  --accent-ink: #d8f5ee;
+  --accent-ink-strong: #f0fffb;
+  --ok: #8fe0a8;
+}
+
+[data-palette='indigo'] {
+  --bg: #0e1120;
+  --text: #eef0fb;
+  --text-strong: #f5f6ff;
+  --text-2: #dfe2f5;
+  --text-dim: #a3a9c9;
+  --text-faint: #7f86a8;
+  --tint: #eef0ff;
+  --sunken: #171b2e;
+  --accent: #5b6ee1;
+  --accent-deep: #33409c;
+  --accent-mid: #4657c4;
+  --accent-soft: #7d8cf0;
+  --accent-line: #a9b3f7;
+  --accent-ink: #e2e6ff;
+  --accent-ink-strong: #f6f7ff;
+  --ok: #8fe0a8;
+}
+
+[data-palette='cream'] .glass {
+  background: rgba(255, 255, 255, 0.55);
+  border-color: rgba(58, 43, 34, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 26px 50px -34px rgba(58, 43, 34, 0.45);
+}
+
+[data-palette='cream'] .glass-soft {
+  background: rgba(255, 255, 255, 0.42);
+  border-color: rgba(58, 43, 34, 0.12);
+}
+
+[data-palette='cream'] {
+  --bg: #efe7db;
+  --text: #2c231d;
+  --text-strong: #1d1712;
+  --text-2: #4a3b33;
+  --text-dim: #7a665a;
+  --text-faint: #9c8a7d;
+  --tint: #3a2b22;
+  --sunken: #e3d8c9;
+  --accent: #8e2b40;
+  --accent-deep: #6b1f30;
+  --accent-mid: #7d2437;
+  --accent-soft: #a8394f;
+  --accent-line: #d8a3ae;
+  --accent-ink: #fff1f4;
+  --accent-ink-strong: #fff8fa;
+  --ok: #4f9d6a;
+}
+
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg, #16110f); /* warm ink, never pure black */
+  color: var(--text, #f7efe6);
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Noto Sans Arabic', Tahoma, ui-sans-serif,
+    system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+/* Warm frosted glass. The blur is static; cards move with transform. */
+@layer components {
+  .glass {
+    @apply rounded-2xl border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.055] backdrop-blur-2xl;
+    box-shadow: inset 0 1px 0 rgba(255, 244, 234, 0.07), 0 28px 60px -34px rgba(0, 0, 0, 0.9);
+  }
+
+  .glass-soft {
+    @apply rounded-xl border border-[#fff4ea]/[0.09] bg-[#fff4ea]/[0.04];
+  }
+
+  .glass-sunken {
+    border-radius: 0.75rem;
+    border: 1px solid rgba(255, 244, 234, 0.08);
+    background: color-mix(in srgb, var(--sunken, #2a1d1c) 40%, transparent);
+  }
+
+  .burgundy {
+    background-image: linear-gradient(135deg, var(--accent-deep, #7d2438) 0%, var(--accent-mid, #9d2f47) 45%, var(--accent, #b8455f) 100%);
+    border: 1px solid color-mix(in srgb, var(--accent-line, #e8a3b1) 25%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 220, 226, 0.18), 0 30px 60px -30px color-mix(in srgb, var(--accent-deep, #7d2438) 80%, black);
+  }
+
+  .num {
+    @apply tabular-nums tracking-tight;
+  }
+
+  .label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--text-dim, #c3aa9c);
+  }
+
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 244, 234, 0.16) transparent;
+  }
+
+  .scroll-thin::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .scroll-thin::-webkit-scrollbar-thumb {
+    background: rgba(255, 244, 234, 0.14);
+    border-radius: 999px;
+  }
+
+  .scroll-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+.recharts-cartesian-axis-tick-value {
+  fill: var(--text-dim, #a58f83);
+  font-size: 11px;
+}
+
+.recharts-default-tooltip {
+  border-radius: 12px !important;
+}
+
+::selection {
+  background: rgba(184, 69, 95, 0.35);
+}
