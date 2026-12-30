@@ -105,8 +105,11 @@ function Shell({ onFrame, onLink }: { onFrame: (frame: LiveFrame) => void; onLin
       <div className="relative flex h-full overflow-hidden bg-[var(--bg)] text-[var(--text)]">
         <Backdrop />
         <Sidebar />
-        {/* The main glass window, sitting in front of the rail. */}
-        <div className="relative z-10 m-3 ms-0 flex min-w-0 flex-1 flex-col rounded-2xl border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.035] p-4 backdrop-blur-2xl shadow-glass">
+        {/* The page is its own surface, standing off the rail: the window
+            behind both shows through the gap, so the two panels read as two
+            objects rather than one surface with a line drawn on it. */}
+        <div className="relative z-10 m-2.5 ms-3.5 flex min-w-0 flex-1 flex-col rounded-2xl border border-[#fff4ea]/[0.13] bg-[#fff4ea]/[0.045] p-4 backdrop-blur-2xl shadow-glass">
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#fff4ea]/25 to-transparent" />
           <TopBar />
           <main className="relative min-h-0 flex-1 overflow-hidden">
             {/* The change carries the eye instead of replacing it: the outgoing
