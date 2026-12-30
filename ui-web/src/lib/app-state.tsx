@@ -84,7 +84,7 @@ const DEFAULTS: Settings = {
   delay: 'none',
   theme: 'calm-glass',
   accent: 'emerald',
-  palette: 'signal-obsidian',
+  palette: 'burgundy',
   reduceMotion: false,
 };
 
@@ -103,7 +103,7 @@ export const PALETTES = [
 
 function readPalette(): string {
   if (typeof window === 'undefined') return 'signal-obsidian';
-  const saved = window.localStorage.getItem('flowlock.palette') ?? 'signal-obsidian';
+  const saved = window.localStorage.getItem('flowlock.palette') ?? 'burgundy';
   return PALETTES.some((p) => p.id === saved) ? saved : 'signal-obsidian';
 }
 
@@ -171,17 +171,24 @@ export function AppStateProvider({
   // Hosted: the engine is connected only when the host's feed is up and the
   // last frame says so. A feed with no frame yet is not an answer, so it is
   // 'unknown', never 'offline' and never 'connected'.
-  const engineState: 'connected' | 'offline' | 'unknown' = live
-    ? linked
-      ? frame
-        ? frame.engine.connected
-          ? 'connected'
-          : 'offline'
-        : 'unknown'
-      : 'unknown'
-    : snapshot.engine.connected
-      ? 'connected'
-      : 'offline';
+  // A plain browser has no engine behind it, so the honest answer there is
+  // offline, not the mock's "connected": the first-run screen is the one a
+  // person actually meets, and it must be the offline one. A capture run can
+  // pin the state through localStorage when a screen is being photographed in
+  // its connected form.
+  const forced = typeof window === 'undefined' ? null : window.localStorage.getItem('flowlock.engineState');
+  const engineState: 'connected' | 'offline' | 'unknown' =
+    forced === 'connected' || forced === 'offline' || forced === 'unknown'
+      ? forced
+      : live
+        ? linked
+          ? frame
+            ? frame.engine.connected
+              ? 'connected'
+              : 'offline'
+            : 'unknown'
+          : 'unknown'
+        : 'offline';
 
   const value = useMemo<AppState>(
     () => ({ screen, setScreen, settings, set, gameMode, setGameMode, still, live, t, snapshot, setSnapshot, frame, linked, engineState }),

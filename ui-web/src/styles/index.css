@@ -6,271 +6,144 @@
   color-scheme: dark;
 }
 
-/* Signal Obsidian: eight palettes over one layout, from the spec's own table.
-   Every colour in the interface is a token, so a palette changes the colour and
-   nothing else. The eleven values per palette are the document's; the extra
-   names are derived from them here rather than in code, which is this stack's
-   equivalent of theme.cpp computing them.
+/* The four palettes this build ships, with the burgundy one as the default -
+   the colours FlowLock has always had. Every colour in the interface is a
+   token, so a palette changes the colour and nothing else: structure, type and
+   motion are the same in all four.
 
-   Tokens that are still read by components written before the redesign
-   (--text-strong, --accent-ink and so on) are kept and mapped onto the new
-   values, so the palette can change on its own before any layout moves. */
+   The eleven original names are the palette's own values. The names the later
+   components read (card, border, dim, good, danger, accent2, accent-text,
+   bg-chassis) are mapped from them here, so nothing has to be rewritten twice. */
 :root,
-[data-palette='signal-obsidian'] {
-  /* the document's eleven */
-  --bg: #0E1116;
-  --card: #13171E;
-  --card-hi: #1B212B;
-  --text: #C8D0DA;
-  --dim: #7D8696;
-  --accent: #E59445;
-  --accent2: #56B6C2;
-  --border: #252C38;
-  --danger: #E06266;
-  --good: #52C18B;
-  /* derived, as the document derives them */
-  --bg-chassis: #0A0D10;
-  --accent-text: #0A0D10;
-  /* the older names, mapped so nothing has to be rewritten twice */
-  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
-  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
-  --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
-  --tint: var(--card);
-  --sunken: var(--card-hi);
-  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
-  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
-  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
-  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
-  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
-  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
-  --ok: var(--good);
+[data-palette='burgundy'] {
+  --bg: #16110f;
+  --text: #f7efe6;
+  --text-strong: #faf2ea;
+  --text-2: #f0e3d8;
+  --text-dim: #b9a89c;
+  --text-faint: #8d786d;
+  --tint: #fff4ea;
+  --sunken: #2a1d1c;
+  --accent: #b8455f;
+  --accent-deep: #7d2438;
+  --accent-mid: #9d2f47;
+  --accent-soft: #c05a72;
+  --accent-line: #e8a3b1;
+  --accent-ink: #ffdfe6;
+  --accent-ink-strong: #fff6f7;
+  --ok: #8fe0a8;
+  /* mapped for the components written after the palettes */
+  --card: color-mix(in srgb, var(--tint) 5%, var(--bg));
+  --card-hi: color-mix(in srgb, var(--tint) 9%, var(--bg));
+  --bg-chassis: color-mix(in srgb, var(--bg) 82%, #000000);
+  --dim: #b9a89c;
+  --border: color-mix(in srgb, var(--tint) 14%, var(--bg));
+  --danger: #d4576a;
+  --good: var(--ok);
+  --accent2: #d9c7a3;
+  --accent-text: #fff6f7;
   color-scheme: dark;
 }
 
-[data-palette='eye-comfort'] {
-  /* the document's eleven */
-  --bg: #191B1F;
-  --card: #202329;
-  --card-hi: #282C34;
-  --text: #C9CED6;
-  --dim: #838B96;
-  --accent: #7FB5A0;
-  --accent2: #70A2C9;
-  --border: #323842;
-  --danger: #DC7678;
-  --good: #6EC292;
-  /* derived, as the document derives them */
-  --bg-chassis: #0A0D10;
-  --accent-text: #0A0D10;
-  /* the older names, mapped so nothing has to be rewritten twice */
-  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
-  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
-  --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
-  --tint: var(--card);
-  --sunken: var(--card-hi);
-  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
-  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
-  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
-  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
-  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
-  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
-  --ok: var(--good);
+[data-palette='teal'] {
+  --bg: #0d1917;
+  --text: #eaf6f1;
+  --text-strong: #f2fbf6;
+  --text-2: #dceee6;
+  --text-dim: #9fb8ae;
+  --text-faint: #7b968c;
+  --tint: #eafff7;
+  --sunken: #14251f;
+  --accent: #2f8f7f;
+  --accent-deep: #175f52;
+  --accent-mid: #237a6c;
+  --accent-soft: #4fb3a1;
+  --accent-line: #8fd6c8;
+  --accent-ink: #d8f5ee;
+  --accent-ink-strong: #f0fffb;
+  --ok: #8fe0a8;
+  --card: color-mix(in srgb, var(--tint) 5%, var(--bg));
+  --card-hi: color-mix(in srgb, var(--tint) 9%, var(--bg));
+  --bg-chassis: color-mix(in srgb, var(--bg) 82%, #000000);
+  --dim: #9fb8ae;
+  --border: color-mix(in srgb, var(--tint) 14%, var(--bg));
+  --danger: #d4576a;
+  --good: var(--ok);
+  --accent2: #d9c7a3;
+  --accent-text: #0d1917;
   color-scheme: dark;
 }
 
-[data-palette='pure-light'] {
-  /* the document's eleven */
-  --bg: #F4F2ED;
-  --card: #FDFCFA;
-  --card-hi: #E9E6DE;
-  --text: #1E232A;
-  --dim: #59616E;
-  --accent: #A85414;
-  --accent2: #257A85;
-  --border: #CFCAC0;
-  --danger: #BF3F43;
-  --good: #2B7F57;
-  /* derived, as the document derives them */
-  --bg-chassis: #EBE8E2;
-  --accent-text: #F8F9FA;
-  /* the older names, mapped so nothing has to be rewritten twice */
-  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
-  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
-  --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
-  --tint: var(--card);
-  --sunken: var(--card-hi);
-  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
-  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
-  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
-  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
-  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
-  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
-  --ok: var(--good);
+[data-palette='indigo'] {
+  --bg: #0e1120;
+  --text: #eef0fb;
+  --text-strong: #f5f6ff;
+  --text-2: #dfe2f5;
+  --text-dim: #a3a9c9;
+  --text-faint: #7f86a8;
+  --tint: #eef0ff;
+  --sunken: #171b2e;
+  --accent: #5b6ee1;
+  --accent-deep: #33409c;
+  --accent-mid: #4657c4;
+  --accent-soft: #7d8cf0;
+  --accent-line: #a9b3f7;
+  --accent-ink: #e2e6ff;
+  --accent-ink-strong: #f6f7ff;
+  --ok: #8fe0a8;
+  --card: color-mix(in srgb, var(--tint) 5%, var(--bg));
+  --card-hi: color-mix(in srgb, var(--tint) 9%, var(--bg));
+  --bg-chassis: color-mix(in srgb, var(--bg) 82%, #000000);
+  --dim: #a3a9c9;
+  --border: color-mix(in srgb, var(--tint) 14%, var(--bg));
+  --danger: #d4576a;
+  --good: var(--ok);
+  --accent2: #d9c7a3;
+  --accent-text: #f6f7ff;
+  color-scheme: dark;
+}
+
+[data-palette='cream'] .glass {
+  background: rgba(255, 255, 255, 0.55);
+  border-color: rgba(58, 43, 34, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 26px 50px -34px rgba(58, 43, 34, 0.45);
+}
+
+[data-palette='cream'] .glass-soft {
+  background: rgba(255, 255, 255, 0.42);
+  border-color: rgba(58, 43, 34, 0.12);
+}
+
+[data-palette='cream'] {
+  --bg: #efe7db;
+  --text: #2c231d;
+  --text-strong: #1d1712;
+  --text-2: #4a3b33;
+  --text-dim: #7a665a;
+  --text-faint: #9c8a7d;
+  --tint: #3a2b22;
+  --sunken: #e3d8c9;
+  --accent: #8e2b40;
+  --accent-deep: #6b1f30;
+  --accent-mid: #7d2437;
+  --accent-soft: #a8394f;
+  --accent-line: #d8a3ae;
+  --accent-ink: #fff1f4;
+  --accent-ink-strong: #fff8fa;
+  --ok: #4f9d6a;
+  --card: rgba(255, 255, 255, 0.55);
+  --card-hi: rgba(255, 255, 255, 0.42);
+  --bg-chassis: #e3d8c9;
+  --dim: #7a665a;
+  --border: rgba(58, 43, 34, 0.14);
+  --danger: #a8394f;
+  --good: var(--ok);
+  --accent2: #d9c7a3;
+  --accent-text: #fff8fa;
   color-scheme: light;
 }
 
-[data-palette='pitch-black'] {
-  /* the document's eleven */
-  --bg: #060709;
-  --card: #0D0F13;
-  --card-hi: #151920;
-  --text: #C6CCD4;
-  --dim: #798290;
-  --accent: #E08C3E;
-  --accent2: #58B0C2;
-  --border: #202630;
-  --danger: #DE6569;
-  --good: #52BF89;
-  /* derived, as the document derives them */
-  --bg-chassis: #0A0D10;
-  --accent-text: #0A0D10;
-  /* the older names, mapped so nothing has to be rewritten twice */
-  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
-  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
-  --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
-  --tint: var(--card);
-  --sunken: var(--card-hi);
-  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
-  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
-  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
-  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
-  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
-  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
-  --ok: var(--good);
-  color-scheme: dark;
-}
 
-[data-palette='slate-gray'] {
-  /* the document's eleven */
-  --bg: #23272E;
-  --card: #2B3039;
-  --card-hi: #343A45;
-  --text: #CDD2DA;
-  --dim: #8C95A3;
-  --accent: #83B2D4;
-  --accent2: #E0A365;
-  --border: #3F4654;
-  --danger: #DC7678;
-  --good: #6AC292;
-  /* derived, as the document derives them */
-  --bg-chassis: #0A0D10;
-  --accent-text: #0A0D10;
-  /* the older names, mapped so nothing has to be rewritten twice */
-  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
-  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
-  --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
-  --tint: var(--card);
-  --sunken: var(--card-hi);
-  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
-  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
-  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
-  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
-  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
-  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
-  --ok: var(--good);
-  color-scheme: dark;
-}
-
-[data-palette='nebula-rainbow'] {
-  /* the document's eleven */
-  --bg: #161421;
-  --card: #1E1B2D;
-  --card-hi: #28243A;
-  --text: #D0CCDF;
-  --dim: #8B84A6;
-  --accent: #A58BE0;
-  --accent2: #E091BC;
-  --border: #352F4D;
-  --danger: #DF7388;
-  --good: #6FCAA0;
-  /* derived, as the document derives them */
-  --bg-chassis: #0A0D10;
-  --accent-text: #0A0D10;
-  /* the older names, mapped so nothing has to be rewritten twice */
-  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
-  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
-  --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
-  --tint: var(--card);
-  --sunken: var(--card-hi);
-  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
-  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
-  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
-  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
-  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
-  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
-  --ok: var(--good);
-  color-scheme: dark;
-}
-
-[data-palette='aqua-mint'] {
-  /* the document's eleven */
-  --bg: #101D21;
-  --card: #16262B;
-  --card-hi: #1F3238;
-  --text: #C8D9D4;
-  --dim: #7D9995;
-  --accent: #5CC4A9;
-  --accent2: #66A6D6;
-  --border: #284148;
-  --danger: #DC7678;
-  --good: #6AD09C;
-  /* derived, as the document derives them */
-  --bg-chassis: #0A0D10;
-  --accent-text: #0A0D10;
-  /* the older names, mapped so nothing has to be rewritten twice */
-  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
-  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
-  --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
-  --tint: var(--card);
-  --sunken: var(--card-hi);
-  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
-  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
-  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
-  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
-  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
-  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
-  --ok: var(--good);
-  color-scheme: dark;
-}
-
-[data-palette='midnight-cyber'] {
-  /* the document's eleven */
-  --bg: #0B111C;
-  --card: #111A29;
-  --card-hi: #182438;
-  --text: #C8D4E4;
-  --dim: #7D8EA6;
-  --accent: #50BDD1;
-  --accent2: #E59445;
-  --border: #23324A;
-  --danger: #DE6C7E;
-  --good: #56C996;
-  /* derived, as the document derives them */
-  --bg-chassis: #0A0D10;
-  --accent-text: #0A0D10;
-  /* the older names, mapped so nothing has to be rewritten twice */
-  --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
-  --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
-  --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
-  --tint: var(--card);
-  --sunken: var(--card-hi);
-  --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
-  --accent-mid: color-mix(in srgb, var(--accent) 80%, var(--bg));
-  --accent-soft: color-mix(in srgb, var(--accent) 88%, var(--text));
-  --accent-line: color-mix(in srgb, var(--accent) 55%, var(--border));
-  --accent-ink: color-mix(in srgb, var(--accent) 70%, var(--text));
-  --accent-ink-strong: color-mix(in srgb, var(--accent) 45%, var(--text));
-  --ok: var(--good);
-  color-scheme: dark;
-}
 
 /* Type and shape, from Part 5.3 and 5.4. Five sizes only: Body 14, Caption 12,
    Title 18, Hero 38, Mono 13, with 11 / 13 / 22 as the named scaled call sites. */
@@ -444,7 +317,7 @@ body {
    scaling on a laptop produces - it gives back 48px and the labels still fit.
    Nothing else about it changes. */
 .rail {
-  width: 248px;
+  width: 224px;
 }
 @media (max-width: 760px) {
   .rail {

@@ -71,7 +71,7 @@ export default function Sidebar() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-      className="rail relative z-20 m-3 flex shrink-0 flex-col rounded-2xl border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.055] px-3 pb-3 pt-4 backdrop-blur-2xl shadow-glass"
+      className="rail relative z-20 my-2.5 ms-2.5 me-0 flex shrink-0 flex-col rounded-2xl border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.055] px-3 pb-3 pt-4 backdrop-blur-2xl shadow-glass"
     >
       <div className="flex items-center gap-2.5 px-1.5">
         <img src={appIcon} alt="" className="h-8 w-8 shrink-0 object-contain" />
