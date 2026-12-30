@@ -3771,15 +3771,23 @@ void UiRuntime::drawSettings() {
   // whole question someone is asking when they open this card.
   {
     const float sw = 104 * scale_, sh = 46 * scale_, gapS = 8 * scale_;
+    const float cellH = sh + 16 * scale_ + gapS;
     const float rowW = ImGui::GetContentRegionAvail().x;
-    float x = 0.f;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float leftX = origin.x;
+    const float rightX = origin.x + rowW;
+    int perRow = (int)((rowW + gapS) / (sw + gapS));
+    if (perRow < 1) perRow = 1;
+    const int rows = (kThemeCount + perRow - 1) / perRow;
     for (int i = 0; i < kThemeCount; i++) {
       const Theme& th = GetTheme(i);
-      if (x > 0.f && x + sw > rowW) {
-        ImGui::NewLine();
-        x = 0.f;
-      }
-      if (x > 0.f) ImGui::SameLine(0, gapS);
+      // Placed by hand rather than by the cursor's flow: in Arabic the second
+      // row has to start at the right edge like the first, and SameLine after a
+      // right-aligned item has always put the next one past the card's edge.
+      const int col = i % perRow, row = i / perRow;
+      const float off = (float)col * (sw + gapS);
+      const float x = gRtl ? (rightX - off - sw) : (leftX + off);
+      ImGui::SetCursorScreenPos(ImVec2(x, origin.y + (float)row * cellH));
       ImGui::PushID(1000 + i);
       const ImVec2 p = ImGui::GetCursorScreenPos();
       ImGui::InvisibleButton("##swatch", ImVec2(sw, sh + 16 * scale_));
@@ -3801,8 +3809,9 @@ void UiRuntime::drawSettings() {
       dl->AddText(ImVec2(gRtl ? (p.x + sw - ts.x) : p.x, p.y + sh + 2 * scale_),
                   ImGui::ColorConvertFloat4ToU32(i == theme ? t.text : t.dim), nm);
       ImGui::PopID();
-      x += sw + gapS;
     }
+    ImGui::SetCursorScreenPos(ImVec2(leftX, origin.y + (float)rows * cellH));
+    ImGui::Dummy(ImVec2(0, 0));
   }
   ImGui::Dummy(ImVec2(0, 6));
   Txt(Tr("language", lang));
