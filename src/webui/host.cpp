@@ -1,6 +1,7 @@
 #include "webui/host.h"
 
 #include <windows.h>
+#include <commdlg.h>
 #include <dwmapi.h>
 #include <functional>
 #include <wrl.h>
@@ -267,6 +268,24 @@ std::string RunCommand(Backend& b, const CommandJob& job) {
     out["ok"] = !on;
     out["state"] = nlohmann::json{{"gameMode", on}};
     if (on) out["error"] = "the engine did not take it";
+  } else if (job.cmd == "app.pick") {
+    // Add app: the Windows program picker, owned by the window, returning the
+    // chosen exe's full path. The page takes the file name from it and registers
+    // the program through app.rule, so nothing is added that the engine cannot
+    // name.
+    wchar_t file[MAX_PATH] = L"";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = L"Programs\0*.exe\0All files\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Add a program to FlowLock";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    const bool chose = GetOpenFileNameW(&ofn) == TRUE;
+    out["ok"] = chose;
+    out["state"] = nlohmann::json{{"path", chose ? WideToUtf8(file) : std::string()}};
+    if (!chose) out["error"] = "nothing was chosen";
   } else if (job.cmd == "app.rule") {
     // Block or unblock one program. The flag is the same one the app's own
     // switch writes, and the page does not flip anything itself: the next frame

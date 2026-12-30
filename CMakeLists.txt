@@ -85,8 +85,9 @@ if(FLOWLOCK_WEB_UI)
   # Static loader: no WebView2Loader.dll to ship beside the exe.
   # windowscodecs: the app icons the host reads from each exe are encoded to PNG
   # here, so the page gets an image instead of a texture handle.
+  # comdlg32: the Add app button opens the Windows program picker in the host.
   target_link_libraries(FlowLock PRIVATE ${WV2_DIR}/build/native/x64/WebView2LoaderStatic.lib
-    windowscodecs)
+    windowscodecs comdlg32)
 
   # The built page travels next to the exe; the host loads it with relative paths.
   add_custom_command(TARGET FlowLock POST_BUILD

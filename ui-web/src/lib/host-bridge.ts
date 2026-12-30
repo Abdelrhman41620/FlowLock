@@ -11,7 +11,7 @@ export type Ack = {
   error?: string;
   // What the engine reports after the command. `started` is set by the one
   // lifecycle action, `gameMode` by the one network command.
-  state?: { gameMode?: boolean; started?: boolean; engine?: boolean };
+  state?: { gameMode?: boolean; started?: boolean; engine?: boolean; exe?: string; blocked?: boolean; path?: string };
 };
 
 type Webview = {

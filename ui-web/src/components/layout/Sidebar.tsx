@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Clock,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import appIcon from '../../assets/flowlock-icon.png';
 import { useApp } from '../../lib/app-state';
+import { hostAvailable, sendCommand } from '../../lib/host-bridge';
 import { springBase, springButton } from '../../lib/motion';
 import { SCREEN_META, type ScreenId } from '../../screens/meta';
 
@@ -44,7 +46,25 @@ const ICONS: Record<string, typeof Gauge> = {
 // The rail floats: its own margin off the window edge, its own rounded glass,
 // a search field on top and the add action pinned to the bottom.
 export default function Sidebar() {
-  const { screen, setScreen, t, gameMode, snapshot, settings, frame, live } = useApp();
+  const { screen, setScreen, t, gameMode, snapshot, settings, frame, live, linked, engineState } = useApp();
+  // Add app: the host opens the Windows program picker and returns the chosen
+  // exe's path; the file name is what a rule is keyed by, so the program is
+  // registered through the same app.rule command the Block button uses. Nothing
+  // is added that the engine cannot name.
+  const [adding, setAdding] = useState(false);
+  const canCommand = hostAvailable() && linked && engineState === 'connected';
+  const addApp = async () => {
+    if (adding || !canCommand) return;
+    setAdding(true);
+    const picked = await sendCommand('app.pick', 120000);
+    const path = typeof picked.state?.path === 'string' ? picked.state.path : '';
+    const exe = path.split(/[\\/]/).pop() ?? '';
+    if (picked.ok && exe) {
+      await sendCommand('app.rule', 4000, { arg: exe, on: false });
+      setScreen('apps');
+    }
+    setAdding(false);
+  };
 
   return (
     <motion.aside
@@ -114,14 +134,17 @@ export default function Sidebar() {
 
       <motion.button
         type="button"
+        onClick={addApp}
+        disabled={adding || !canCommand}
         whileHover={{ y: -1 }}
         whileTap={{ scale: 0.985 }}
         transition={springButton}
         className="mt-1 flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--accent-line)_25%,transparent)] bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-[11.5px] font-medium text-[var(--text-strong)] hover:bg-[color-mix(in_srgb,var(--accent)_30%,transparent)]"
       >
         <Plus className="h-3.5 w-3.5" strokeWidth={2.4} />
-        {t('nav.add')}
+        {adding ? (settings.lang === 'ar' ? 'جارٍ الإضافة…' : 'Adding…') : t('nav.add')}
       </motion.button>
+
 
       <p className="mt-2 shrink-0 px-1.5 text-[10px] text-[var(--text-faint)]">
         {frame
