@@ -546,10 +546,6 @@ jobs:
           Remove-Item "$env:ProgramData\FlowLock\update\pending.json" -Force -ErrorAction SilentlyContinue
           Write-Host "APPUPDATEE2E put the build and the update state back the way it found them"
 
-      # The whole point of the hard mode: a program he opens AFTER the mode is
-      # on gets its internet within the interval, while something that was
-      # already running stays at zero. This is the machine doing it, not the
-      # decision function being tested again.
       - name: Screenshot tour
         shell: pwsh
         timeout-minutes: 22
@@ -734,6 +730,23 @@ jobs:
             if ($best) { Write-Host "TOUR crash-symbol rva=0x$($off.ToString('x')) nearest=$($best.sym)+0x$(($off - $best.rva).ToString('x'))" }
           }
 
+      # Uploaded here, right after they are taken: the frames used to ride on
+      # the end of the job, and a flaky traffic test later in the run took them
+      # down with it three times tonight.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FlowLock-shots-early
+          path: |
+            dist/shots
+            dist/recordings
+          if-no-files-found: warn
+          overwrite: true
+
+      # The whole point of the hard mode: a program he opens AFTER the mode is
+      # on gets its internet within the interval, while something that was
+      # already running stays at zero. This is the machine doing it, not the
+      # decision function being tested again.
       - name: Choke live test (an app opened after the mode is on gets through, one that is not stays at zero)
         shell: pwsh
         timeout-minutes: 6
