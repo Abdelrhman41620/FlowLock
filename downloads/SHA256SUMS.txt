@@ -1,2 +1,2 @@
-94dcc85c06df26a3761276d953f1569a2998c753162ff156981a6c6deed68b85  FlowLock-2.0.3-setup.exe
-ed0daa37dfe60c5cd11aec9d22973b7b8e7b09c640d3250b482da14cbc628ab6  FlowLock-App-2.0.3.zip
+b479117e4f6055bf280fbaf6e5c5d1d1cdc1da0ed64a2c780fa70a27c2dba8d5  FlowLock-2.0.4-setup.bin
+8c5f11b60c891cbd7dacaaa4258ff105abee6c4efd70a7bbb01ac2cc3289f708  FlowLock-App-2.0.4.zip
