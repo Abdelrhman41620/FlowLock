@@ -56,7 +56,7 @@ function AppIcon({ app, px }: { app: ScreenApp; px: number }) {
 }
 
 export function AppsScreen() {
-  const { snapshot, settings, frame, live, linked, engineState } = useApp();
+  const { snapshot, settings, frame, live, linked, engineState, t } = useApp();
   const ar = settings.lang === 'ar';
   // Block and unblock are the one order this screen can give. Nothing flips
   // here: the row's state comes from the engine's own frame, so a rule that did
@@ -95,12 +95,33 @@ export function AppsScreen() {
         isGame: a.isGame,
       }))
     : null;
-  // Hosted but no frame yet: there is nothing to draw. Mock rows here would be
-  // mock numbers under a live-looking header, so the screen says it is waiting.
-  const waiting = live && !frame;
+  // Nothing to draw means nothing on the page: no frame yet, or no engine to
+  // send one. Mock rows under a header that says offline would be invented
+  // numbers read as current, so the screen says which of the two it is.
+  const waiting = engineState === 'unknown' || (live && !frame);
+  const absent = !waiting && engineState !== 'connected';
   const apps = [...(waiting ? [] : liveApps ?? snapshot.apps)].sort((a, b) => b.downBps - a.downBps);
   const total = Math.max(1, apps.reduce((n, a) => n + a.downBps, 0));
   const heaviest = apps[0];
+
+  if (absent) {
+    return (
+      <Panel className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <span className="flex h-8 items-center gap-2 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-3 text-[11px] text-[var(--text-2)]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-faint)]" />
+          {t('top.disconnected')}
+        </span>
+        <div>
+          <p className="text-[13px] text-[var(--text-2)]">
+            {ar ? 'لا قياسات والمحرك متوقف' : 'No readings while the engine is not running'}
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--text-dim)]">
+            {ar ? 'لن يُملأ مكانها بأرقام' : 'Nothing is filled in its place'}
+          </p>
+        </div>
+      </Panel>
+    );
+  }
 
   if (waiting) {
     return (
