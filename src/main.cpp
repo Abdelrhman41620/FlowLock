@@ -49,6 +49,7 @@
 #include "backend.h"
 #include "core/linebw.h"
 #include "nlohmann/json.hpp"
+#include "core/snapshotjson.h"
 #include "ui/app_ui.h"
 #include "ui/voicefix.h"
 #include "ui/i18n.h"
@@ -715,6 +716,82 @@ static int SelfTestTunnelMask() {
   check("app-traffic-not-masked", !tunnelmask::IsOuter(lan, site) && !tunnelmask::IsOuter(site, lan), "lan<->site");
   tunnelmask::Clear();
   check("cleared-after-stop", !tunnelmask::IsOuter(lan, relay), "relay cleared");
+  return fails ? 1 : 0;
+}
+
+// --webui-feed-selftest: the frame the page reads, checked against the engine
+// that produced it, and the Block/Unblock rule round-tripped through the saved
+// config. No window, no driver, no desktop: it proves the wiring, not pixels.
+static int SelfTestWebUiFeed() {
+  int fails = 0;
+  std::string report;
+  auto line = [&](bool ok, const std::string& what, const std::string& detail) {
+    report += std::string(ok ? "PASS " : "FAIL ") + what + (detail.empty() ? "" : "  (" + detail + ")") + "\n";
+    if (!ok) fails++;
+  };
+
+  Config cfg;
+  cfg.load();
+  Engine eng(cfg);
+  std::string err;
+  const bool started = eng.startLight(err);
+  line(started, "the engine starts in light mode", started ? "" : err);
+  Backend back(&eng);
+
+  auto frameOf = [&]() {
+    return nlohmann::json::parse(BuildLiveFrameJson(back), nullptr, false);
+  };
+
+  Sleep(1200);
+  const auto a = frameOf();
+  line(!a.is_discarded(), "the frame parses as JSON", "");
+  if (!a.is_discarded()) {
+    const std::string ver = a["engine"].value("version", std::string());
+    line(ver == FLOWLOCK_VERSION, "engine.version is this binary's own version",
+         ver + " against " + FLOWLOCK_VERSION);
+    line(a["engine"].value("uptimeSec", -1) >= 0, "engine.uptimeSec is a number the process reports",
+         std::to_string(a["engine"].value("uptimeSec", -1)));
+    line(a.contains("apps") && a["apps"].is_array(), "the app list is present", "");
+    line(a["ping"].contains("ms") && a["ping"]["ms"].is_number(), "ping.ms is a number", "");
+    line(a["ping"].contains("jitterMs") && a["ping"].contains("lossPct") && a["ping"].contains("baselineMs"),
+         "jitter, loss and baseline are all present", "");
+  }
+  const int up1 = a.is_discarded() ? -1 : a["engine"].value("uptimeSec", -1);
+  Sleep(1300);
+  const auto b = frameOf();
+  const int up2 = b.is_discarded() ? -1 : b["engine"].value("uptimeSec", -1);
+  line(up1 >= 0 && up2 > up1, "uptime grows between two frames",
+       std::to_string(up1) + " then " + std::to_string(up2));
+
+  // Block, read the flag back, save, reload; then unblock and do it again. A
+  // flag that sets but will not clear is a program the person cannot get back.
+  const std::string exe = "flowlock-selftest.exe";
+  back.setAppRule(exe, true);
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    line(cfg.rules.count(exe) > 0 && cfg.rules[exe].block, "block reaches the config", "");
+  }
+  cfg.save();
+  {
+    Config reread;
+    reread.load();
+    std::lock_guard<std::mutex> lk(reread.m);
+    line(reread.rules.count(exe) > 0 && reread.rules[exe].block, "block survives a save and a reload", "");
+  }
+  back.setAppRule(exe, false);
+  cfg.save();
+  {
+    Config reread;
+    reread.load();
+    std::lock_guard<std::mutex> lk(reread.m);
+    line(reread.rules.count(exe) == 0 || !reread.rules[exe].block, "unblock survives a save and a reload", "");
+  }
+
+  eng.stop();
+  std::ofstream f(DataDir() / L"webui-feed-selftest.txt", std::ios::trunc);
+  f << report;
+  f.close();
+  printf("%s", report.c_str());
   return fails ? 1 : 0;
 }
 
@@ -2221,6 +2298,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       size_t ep = c0.find(L"--export-stats=");
       if (ep != std::wstring::npos) return ExportStats(c0.substr(ep + 15));
     }
+    if (c0.find(L"--webui-feed-selftest") != std::wstring::npos) return SelfTestWebUiFeed();
     if (c0.find(L"--sensors-selftest") != std::wstring::npos) return SelfTestSensors();
     if (c0.find(L"--prio-selftest") != std::wstring::npos) return SelfTestPriority();
     if (c0.find(L"--saver-selftest") != std::wstring::npos) return SelfTestSaver();
