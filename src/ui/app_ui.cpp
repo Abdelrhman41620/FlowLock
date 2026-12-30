@@ -5208,9 +5208,15 @@ void UiRuntime::drawSpeedTest() {
 
   ImGui::Dummy(ImVec2(0, 10 * scale_));
   if (!running) {
+    // The one control this page is for, in the middle of the page and in the
+    // accent colour: it used to be an ordinary form button in the corner, which
+    // is what made the page read as dull. One click runs the whole thing.
     const char* btn = (lt.phase == 3 || lt.phase == 4) ? "line_again" : "line_run";
-    if (gRtl) ItemRight(ImGui::CalcTextSize(Tr(btn, lang)).x + ImGui::GetStyle().FramePadding.x * 2);
-    if (ImGui::Button(Tr(btn, lang))) eng->measureLineNow();
+    const std::string lbl = Lbl(btn, lang, btn);
+    const float bw = ImGui::CalcTextSize(lbl.c_str()).x + 64 * scale_;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - bw) * 0.5f);
+    if (PrimaryButton(lbl.c_str(), t, bw, scale_)) eng->measureLineNow();
   }
 
   RowSep(scale_);
