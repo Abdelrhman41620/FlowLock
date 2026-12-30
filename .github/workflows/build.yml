@@ -7,6 +7,10 @@ on:
         description: "Base URL of a signed update feed for the in-place update test (blank: skip that step)"
         required: false
         default: ""
+      hosting_mode:
+        description: "Publish the site: none, or stage (a version and its files, released to nothing)"
+        required: false
+        default: "none"
 permissions:
   contents: write
 
@@ -3207,6 +3211,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: repo
+      - uses: actions/checkout@v4
+        with:
           ref: site-deploy
           path: site
       - uses: actions/download-artifact@v4
@@ -3219,12 +3226,46 @@ jobs:
           cp -a staged/. site/
           echo "TEST site feed: $(cat site/flowlock/version.json | tr -d '\n' | cut -c1-400)"
           ls site/downloads
-      - uses: google-github-actions/auth@v2
+      - id: auth
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: projects/564364728740/locations/global/workloadIdentityPools/github/providers/ghprov
           service_account: gh-deploy@vyron-85e29.iam.gserviceaccount.com
-      - name: Deploy the vyron-gg site
-        working-directory: site
+      # firebase-tools will not take the workload-identity credentials file this
+      # action writes ("Failed to authenticate, have you run firebase login?"),
+      # so the publish goes straight to the Hosting REST API with the access
+      # token the same step produces. No key, no refresh token, no hand deploy.
+      - name: Publish the vyron-gg site
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
         run: |
           set -e
-          npx --yes firebase-tools@13 deploy --only hosting:vyron-gg --project vyron-85e29 --non-interactive
+          python3 repo/scripts/deploy_hosting.py --dir site --site vyron-gg --project vyron-85e29 --mode live
+
+  deploy-stage:
+    if: github.event_name == 'workflow_dispatch' && inputs.hosting_mode == 'stage'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - uses: actions/checkout@v4
+        with:
+          ref: site-deploy
+          path: site
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/564364728740/locations/global/workloadIdentityPools/github/providers/ghprov
+          service_account: gh-deploy@vyron-85e29.iam.gserviceaccount.com
+      # A version and its files, released to nothing: this is what proves the
+      # path works without changing what a visitor sees.
+      - name: Stage a hosting version
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -e
+          python3 repo/scripts/deploy_hosting.py --dir site --site vyron-gg --project vyron-85e29 --mode stage
