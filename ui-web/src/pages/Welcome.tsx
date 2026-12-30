@@ -104,7 +104,10 @@ export default function Welcome() {
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    if (still) {
+    // The OS switch counts as well as the app's own: a person who asked Windows
+    // for less motion did not ask for a parallax because our setting is off.
+    const osStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still || osStill) {
       el.style.setProperty('--px', '0');
       el.style.setProperty('--py', '0');
       return;

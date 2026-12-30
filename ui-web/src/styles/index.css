@@ -271,11 +271,44 @@ body {
     }
   }
 
+  /* A soft light crossing a panel's top edge now and then, so a card reads as
+     lit glass rather than printed glass. Transform only, on a 1px child, so it
+     costs the compositor a single layer and never repaints the panel. */
+  .edge-light {
+    animation: edge-travel 11s linear infinite;
+  }
+  @keyframes edge-travel {
+    0% {
+      transform: translate3d(-140%, 0, 0);
+    }
+    100% {
+      transform: translate3d(380%, 0, 0);
+    }
+  }
+
+  /* Depth: a layer answers the pointer at its own rate, eased so it trails.
+     The numbers come from one listener on the page, written straight onto the
+     element - no render, no loop. */
+  .depth {
+    transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
+  .depth-near {
+    transform: translate3d(calc(var(--px, 0) * 9px), calc(var(--py, 0) * 7px), 0);
+  }
+  .depth-far {
+    transform: translate3d(calc(var(--px, 0) * -4px), calc(var(--py, 0) * -3px), 0);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .alive-dot,
     .alive-a,
-    .alive-b {
+    .alive-b,
+    .edge-light {
       animation: none;
+    }
+    .depth {
+      transition: none;
     }
   }
 

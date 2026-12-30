@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowDown, ArrowUp, Gamepad2, MessageCircle, Chrome, Music2, RefreshCw, Download } from 'lucide-react';
 import { useApp } from '../lib/app-state';
 import { hostAvailable, sendCommand } from '../lib/host-bridge';
 import { fmtMbps } from '../lib/format';
-import { heroGroup, secondaryGroup, rowGroup, rowItem } from '../lib/motion';
+import { heroGroup, heroItem, secondaryGroup, rowGroup, rowItem } from '../lib/motion';
 import { BarRow, Bars, ClientCard, Donut, Hero, Kpi, Panel, SectionCard } from '../components/ui/Templates';
 import AnimatedNumber from '../components/ui/AnimatedNumber';
 
@@ -56,13 +56,44 @@ function AppIcon({ app, px }: { app: ScreenApp; px: number }) {
 }
 
 export function AppsScreen() {
-  const { snapshot, settings, frame, live, linked, engineState, t } = useApp();
+  const { snapshot, settings, frame, live, linked, engineState, still, t } = useApp();
   const ar = settings.lang === 'ar';
   // Block and unblock are the one order this screen can give. Nothing flips
   // here: the row's state comes from the engine's own frame, so a rule that did
   // not save keeps reading as the engine reports it.
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Depth on the hero row: two numbers on the page root, read by the layers.
+  // Same listener shape as the Welcome page - one passive handler, one frame,
+  // no render. Nothing is scheduled while the app is still.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    // The OS switch counts as well as the app's own: a person who asked Windows
+    // for less motion did not ask for a parallax because our setting is off.
+    const osStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still || osStill) {
+      el.style.setProperty('--px', '0');
+      el.style.setProperty('--py', '0');
+      return;
+    }
+    let raf = 0;
+    const onMove = (e: PointerEvent) => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const r = el.getBoundingClientRect();
+        el.style.setProperty('--px', (((e.clientX - r.left) / r.width - 0.5) * 2).toFixed(3));
+        el.style.setProperty('--py', (((e.clientY - r.top) / r.height - 0.5) * 2).toFixed(3));
+      });
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [still]);
   const canCommand = hostAvailable() && linked && engineState === 'connected';
   const setBlocked = async (exe: string, on: boolean) => {
     if (busy || !canCommand) return;
@@ -106,19 +137,26 @@ export function AppsScreen() {
 
   if (absent) {
     return (
-      <Panel className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <span className="flex h-8 items-center gap-2 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-3 text-[11px] text-[var(--text-2)]">
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-faint)]" />
-          {t('top.disconnected')}
-        </span>
-        <div>
-          <p className="text-[13px] text-[var(--text-2)]">
-            {ar ? 'لا قياسات والمحرك متوقف' : 'No readings while the engine is not running'}
-          </p>
-          <p className="mt-1 text-[11px] text-[var(--text-dim)]">
-            {ar ? 'لن يُملأ مكانها بأرقام' : 'Nothing is filled in its place'}
-          </p>
-        </div>
+      <Panel variant={heroItem} className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <motion.div
+          initial={still ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: still ? 0 : 0.5, ease: [0.22, 1, 0.36, 1] }}
+          className="flex flex-col items-center gap-3"
+        >
+          <span className="flex h-8 items-center gap-2 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-3 text-[11px] text-[var(--text-2)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-faint)]" />
+            {t('top.disconnected')}
+          </span>
+          <div>
+            <p className="text-[13px] text-[var(--text-2)]">
+              {ar ? 'لا قياسات والمحرك متوقف' : 'No readings while the engine is not running'}
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--text-dim)]">
+              {ar ? 'لن يُملأ مكانها بأرقام' : 'Nothing is filled in its place'}
+            </p>
+          </div>
+        </motion.div>
       </Panel>
     );
   }
@@ -148,21 +186,28 @@ export function AppsScreen() {
   }
 
   return (
-    <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
+    <div ref={rootRef} className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
       <motion.div variants={heroGroup} initial="hidden" animate="show" className="flex flex-col gap-3">
         {/* The gauge first, with the four app cards beside it; the heaviest-apps
             list sits under both. Same cards, same type, same spacing - only the
             arrangement changed. */}
-        <div className="grid grid-cols-12 gap-3">
-          <Panel className="col-span-5 flex flex-col p-5">
-            <h3 className="text-[12.5px] font-medium text-[var(--text-strong)]">{ar ? 'حصته من الخط' : 'Its share of the line'}</h3>
-            <p className="mt-0.5 text-[10.5px] text-[var(--text-dim)]">{heaviest?.name}</p>
-            <div className="mt-4 flex flex-1 items-center justify-center">
-              <Donut value={(heaviest.downBps / total) * 100} caption={ar ? 'من الاستخدام' : 'of the line'} size={196} />
+        <div className={`grid grid-cols-12 gap-3 ${still ? '' : 'depth depth-near'}`}>
+          {/* The heaviest program is the page's headline, not a footnote: its
+              name is the largest thing here, its share is the ring, and what it
+              is doing sits under both. */}
+          <Panel edge={!still} className="col-span-5 flex flex-col p-5">
+            <p className="label">{ar ? 'حصته من الخط' : 'Its share of the line'}</p>
+            <h3 className="mt-1.5 truncate text-[17px] font-semibold tracking-tight text-[var(--text-strong)]">{heaviest?.name}</h3>
+            <div className="mt-2 flex flex-1 items-center justify-center">
+              <Donut value={(heaviest.downBps / total) * 100} caption={ar ? 'من الاستخدام' : 'of the line'} size={172} draw={!still} />
             </div>
-            <div className="mt-3 flex items-center justify-center gap-3 text-[10.5px] text-[var(--text-dim)]">
-              <span className="flex items-center gap-1"><ArrowDown className="h-3 w-3 text-[var(--accent-soft)]" />{fmtMbps(heaviest.downBps)} Mbps</span>
-              <span className="flex items-center gap-1"><ArrowUp className="h-3 w-3 text-[#d9c7a3]/80" />{fmtMbps(heaviest.upBps)} Mbps</span>
+            <div className="mt-2 flex items-center justify-center gap-2 text-[10.5px]">
+              <span className="flex items-center gap-1 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-2.5 py-[3px] text-[var(--text-2)]">
+                <ArrowDown className="h-3 w-3 text-[var(--accent-soft)]" />{fmtMbps(heaviest.downBps)} Mbps
+              </span>
+              <span className="flex items-center gap-1 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-2.5 py-[3px] text-[var(--text-dim)]">
+                <ArrowUp className="h-3 w-3 text-[#d9c7a3]/80" />{fmtMbps(heaviest.upBps)} Mbps
+              </span>
             </div>
           </Panel>
 
@@ -187,6 +232,7 @@ export function AppsScreen() {
         </div>
 
         <SectionCard
+          edge={!still}
           title={ar ? 'أثقل التطبيقات' : 'Heaviest apps'}
           hint={ar ? 'الاستخدام الآن، مرتّباً' : 'Right now, heaviest first'}
         >
@@ -200,6 +246,12 @@ export function AppsScreen() {
             initial="hidden"
             animate="show"
             className="scroll-thin max-h-[329px] overflow-y-auto overscroll-contain pe-1 py-1"
+            style={{
+              // A row that does not fit fades out at the card's edge instead of
+              // being sliced in half, so the list reads as continuing.
+              maskImage: 'linear-gradient(to bottom, black calc(100% - 22px), transparent)',
+              WebkitMaskImage: 'linear-gradient(to bottom, black calc(100% - 22px), transparent)',
+            }}
           >
             {apps.map((a) => (
               <motion.div key={a.id} variants={rowItem}>

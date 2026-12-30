@@ -7,10 +7,31 @@ import AnimatedNumber from './AnimatedNumber';
 // the visual language is identical from screen to screen and only the numbers
 // and the wording change.
 
-export function Panel({ children, className = '', variant = secondaryItem }: { children: ReactNode; className?: string; variant?: typeof secondaryItem }) {
+export function Panel({
+  children,
+  className = '',
+  variant = secondaryItem,
+  edge = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  variant?: typeof secondaryItem;
+  // A light that crosses the top edge now and then. Only the screens that ask
+  // for it get one; it is off entirely under reduced motion and game mode.
+  edge?: boolean;
+}) {
   return (
     <motion.div variants={variant} {...lift} className={`glass relative overflow-hidden ${className}`}>
-      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#fff4ea]/20 to-transparent" />
+      {edge ? (
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px overflow-hidden">
+          <span
+            className="edge-light block h-px w-1/3"
+            style={{ background: 'linear-gradient(90deg, transparent, rgba(255,240,235,0.6), transparent)' }}
+          />
+        </div>
+      ) : (
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#fff4ea]/20 to-transparent" />
+      )}
       {children}
     </motion.div>
   );
@@ -170,14 +191,27 @@ export function Bars({ values, labels }: { values: number[]; labels?: string[] }
   );
 }
 
-export function Donut({ value, caption, size = 148 }: { value: number; caption: string; size?: number }) {
+export function Donut({
+  value,
+  caption,
+  size = 148,
+  draw = true,
+}: {
+  value: number;
+  caption: string;
+  size?: number;
+  // The arc draws itself once when the page opens, so the number is arrived at
+  // rather than snapped to. Off under reduced motion: it starts at its value.
+  draw?: boolean;
+}) {
   const r = size / 2 - 10;
   const c = 2 * Math.PI * r;
+  const offset = c * (1 - Math.min(1, Math.max(0, value / 100)));
   return (
     <div className="relative grid place-items-center" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,244,234,0.09)" strokeWidth={12} />
-        <circle
+        <motion.circle
           cx={size / 2}
           cy={size / 2}
           r={r}
@@ -186,8 +220,9 @@ export function Donut({ value, caption, size = 148 }: { value: number; caption: 
           strokeWidth={12}
           strokeLinecap="round"
           strokeDasharray={c}
-          strokeDashoffset={c * (1 - value / 100)}
-          style={{ transition: 'stroke-dashoffset 900ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+          initial={{ strokeDashoffset: draw ? c : offset }}
+          animate={{ strokeDashoffset: offset }}
+          transition={{ duration: draw ? 1.15 : 0, ease: [0.22, 1, 0.36, 1] }}
         />
       </svg>
       <span className="absolute text-center">
@@ -309,15 +344,17 @@ export function SectionCard({
   action,
   children,
   className = '',
+  edge = false,
 }: {
   title: string;
   hint?: string;
   action?: ReactNode;
   children: ReactNode;
   className?: string;
+  edge?: boolean;
 }) {
   return (
-    <Panel className={`p-5 ${className}`}>
+    <Panel edge={edge} className={`p-5 ${className}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-[12.5px] font-medium text-[var(--text-strong)]">{title}</h3>
