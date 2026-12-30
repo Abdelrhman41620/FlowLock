@@ -3750,8 +3750,6 @@ void UiRuntime::drawSettings() {
   const float lookW = placeCard(360);
   CardBeginAuto("##setlook", lookW, t, scale_);
   Txt(Tr("theme", lang));
-  if (gRtl) ItemRight(300 * scale_);
-  ImGui::SetNextItemWidth(300 * scale_);
   // The two glass palettes are named in the interface's own language. The
   // older palettes keep their names: the design did not rename them.
   auto themeName = [&](int i) -> const char* {
@@ -3759,10 +3757,43 @@ void UiRuntime::drawSettings() {
     if (i == 1) return Tr("theme_gl", lang);
     return GetTheme(i).name;
   };
-  if (ImGui::BeginCombo("##theme", themeName(theme))) {
-    for (int i = 0; i < kThemeCount; i++)
-      if (ImGui::Selectable(themeName(i), i == theme)) { theme = i; changed = true; }
-    ImGui::EndCombo();
+  // Every theme in one place, and you can see them. The combo hid them behind a
+  // click and said nothing about what any of them looks like, which is the
+  // whole question someone is asking when they open this card.
+  {
+    const float sw = 104 * scale_, sh = 46 * scale_, gapS = 8 * scale_;
+    const float rowW = ImGui::GetContentRegionAvail().x;
+    float x = 0.f;
+    for (int i = 0; i < kThemeCount; i++) {
+      const Theme& th = GetTheme(i);
+      if (x > 0.f && x + sw > rowW) {
+        ImGui::NewLine();
+        x = 0.f;
+      }
+      if (x > 0.f) ImGui::SameLine(0, gapS);
+      ImGui::PushID(1000 + i);
+      const ImVec2 p = ImGui::GetCursorScreenPos();
+      ImGui::InvisibleButton("##swatch", ImVec2(sw, sh + 16 * scale_));
+      const bool hov = ImGui::IsItemHovered();
+      if (ImGui::IsItemClicked()) {
+        theme = i;
+        changed = true;
+      }
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      dl->AddRectFilled(p, ImVec2(p.x + sw, p.y + sh), ImGui::ColorConvertFloat4ToU32(th.card), 10 * scale_);
+      dl->AddRectFilled(ImVec2(p.x + 8 * scale_, p.y + sh - 15 * scale_),
+                        ImVec2(p.x + 48 * scale_, p.y + sh - 7 * scale_),
+                        ImGui::ColorConvertFloat4ToU32(th.accent), 4 * scale_);
+      const ImU32 edge = (i == theme) ? ImGui::ColorConvertFloat4ToU32(t.accent)
+                                      : ImGui::ColorConvertFloat4ToU32(hov ? Mix(t.line2, t.accent, 0.5f) : t.line2);
+      dl->AddRect(p, ImVec2(p.x + sw, p.y + sh), edge, 10 * scale_, 0, (i == theme) ? 2.0f : 1.0f);
+      const char* nm = themeName(i);
+      const ImVec2 ts = ImGui::CalcTextSize(nm);
+      dl->AddText(ImVec2(gRtl ? (p.x + sw - ts.x) : p.x, p.y + sh + 2 * scale_),
+                  ImGui::ColorConvertFloat4ToU32(i == theme ? t.text : t.dim), nm);
+      ImGui::PopID();
+      x += sw + gapS;
+    }
   }
   ImGui::Dummy(ImVec2(0, 6));
   Txt(Tr("language", lang));
