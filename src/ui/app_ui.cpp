@@ -3679,6 +3679,7 @@ void UiRuntime::drawSettings() {
   bool allowHttp = cfg.vpnAllowHttpMirrors;
   lk.unlock();
   const Theme& t = GetTheme(theme);
+  const Tok tk = Tokens(t);
   bool changed = false;
   // The three cards are taller than a short window, so the whole page scrolls.
   const float availW = ImGui::GetContentRegionAvail().x;
@@ -3785,7 +3786,7 @@ void UiRuntime::drawSettings() {
                         ImVec2(p.x + 48 * scale_, p.y + sh - 7 * scale_),
                         ImGui::ColorConvertFloat4ToU32(th.accent), 4 * scale_);
       const ImU32 edge = (i == theme) ? ImGui::ColorConvertFloat4ToU32(t.accent)
-                                      : ImGui::ColorConvertFloat4ToU32(hov ? Mix(t.line2, t.accent, 0.5f) : t.line2);
+                                      : ImGui::ColorConvertFloat4ToU32(hov ? Mix(tk.line2, t.accent, 0.5f) : tk.line2);
       dl->AddRect(p, ImVec2(p.x + sw, p.y + sh), edge, 10 * scale_, 0, (i == theme) ? 2.0f : 1.0f);
       const char* nm = themeName(i);
       const ImVec2 ts = ImGui::CalcTextSize(nm);
