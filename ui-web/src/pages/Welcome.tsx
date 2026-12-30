@@ -96,6 +96,35 @@ export default function Welcome() {
   const [status, setStatus] = useState<Status>(engineUp ? 'connected' : 'idle');
   const [ack, setAck] = useState<'none' | 'pending' | 'ok'>('none');
   const pressedAt = useRef(0);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  // Depth on pointer: two numbers on the root, and each layer reads them at its
+  // own rate. Written straight to the element inside one frame, so the pointer
+  // costs a transform and no render. Nothing is scheduled while it is still.
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    if (still) {
+      el.style.setProperty('--px', '0');
+      el.style.setProperty('--py', '0');
+      return;
+    }
+    let raf = 0;
+    const onMove = (e: PointerEvent) => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const r = el.getBoundingClientRect();
+        el.style.setProperty('--px', (((e.clientX - r.left) / r.width - 0.5) * 2).toFixed(3));
+        el.style.setProperty('--py', (((e.clientY - r.top) / r.height - 0.5) * 2).toFixed(3));
+      });
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [still]);
 
   useEffect(() => {
     if (pressedAt.current) return;
@@ -159,7 +188,7 @@ export default function Welcome() {
   ];
 
   return (
-    <div className="grid h-full grid-cols-[60%_40%]" style={vars as React.CSSProperties}>
+    <div ref={rootRef} className="grid h-full grid-cols-[60%_40%]" style={vars as React.CSSProperties}>
       {/* The screen opens from black, then the words, then the card comes up
           out of a heavy blur into focus. Nothing moves in a loop after that. */}
       {!still && (
@@ -195,14 +224,56 @@ export default function Welcome() {
         .wl-a { animation: wl-drift-a 34s ease-in-out infinite; }
         .wl-b { animation: wl-drift-b 46s ease-in-out infinite; }
         .wl-c { animation: wl-drift-c 58s ease-in-out infinite; }
+
+        /* The page after it has arrived: nothing sits still. The words breathe
+           on a long loop, the card floats a few pixels, and a soft light
+           travels along the card's top edge and down its three rules. All of
+           it is transform and opacity, so the compositor carries it and the
+           CPU stays quiet. Nothing moves behind a line of text. */
+        @keyframes wl-live {
+          0%   { transform: translate3d(0, 0, 0); }
+          50%  { transform: translate3d(0, -5px, 0); }
+          100% { transform: translate3d(0, 0, 0); }
+        }
+        @keyframes wl-float {
+          0%   { transform: translate3d(0, 0, 0); }
+          50%  { transform: translate3d(0, -8px, 0); }
+          100% { transform: translate3d(0, 0, 0); }
+        }
+        @keyframes wl-sheen {
+          0%   { transform: translate3d(-130%, 0, 0); }
+          100% { transform: translate3d(360%, 0, 0); }
+        }
+        @keyframes wl-label {
+          0%, 100% { opacity: .50; }
+          50%      { opacity: .70; }
+        }
+        @keyframes wl-dot {
+          0%, 100% { opacity: .55; transform: scale(.88); }
+          50%      { opacity: 1;   transform: scale(1.14); }
+        }
+        .wl-live  { animation: wl-live 19s ease-in-out infinite; }
+        .wl-float { animation: wl-float 23s ease-in-out infinite; }
+        .wl-sheen { animation: wl-sheen 9s linear infinite; }
+        .wl-rule-sheen { animation: wl-sheen 13s linear infinite; }
+        .wl-label { animation: wl-label 7s ease-in-out infinite; }
+        .wl-dot   { animation: wl-dot 4.5s ease-in-out infinite; }
+        /* Depth: the layers answer the pointer at different speeds, so the
+           composition has a front and a back. Event-driven and eased, not a
+           loop - the values are written straight onto the element. */
+        .wl-par { transition: transform 700ms cubic-bezier(.22,1,.36,1); will-change: transform; }
+        .wl-par-bg    { transform: translate3d(calc(var(--px, 0) * 16px), calc(var(--py, 0) * 12px), 0); }
+        .wl-par-words { transform: translate3d(calc(var(--px, 0) * -5px), calc(var(--py, 0) * -4px), 0); }
+        .wl-par-card  { transform: translate3d(calc(var(--px, 0) * 11px), calc(var(--py, 0) * 8px), 0); }
         @media (prefers-reduced-motion: reduce) {
-          .wl-a, .wl-b, .wl-c { animation: none !important; }
+          .wl-a, .wl-b, .wl-c, .wl-live, .wl-float, .wl-sheen, .wl-rule-sheen, .wl-label, .wl-dot { animation: none !important; }
+          .wl-par { transition: none !important; }
         }
       `}</style>
 
       {/* The living background: three blurred fields in the palette's own
           accent, drifting under everything. Nothing above them moves. */}
-      <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" style={{ zIndex: 0 }}>
+      <div aria-hidden className={`pointer-events-none absolute inset-0 overflow-hidden ${still ? '' : 'wl-par wl-par-bg'}`} style={{ zIndex: 0 }}>
         <span
           className={still ? 'wl-blob' : 'wl-blob wl-a'}
           style={{
@@ -248,7 +319,8 @@ export default function Welcome() {
       </div>
 
       {/* 60%: the words, on the page itself, no card */}
-      <div className="relative flex flex-col justify-center ps-12 pe-10" style={{ zIndex: 1 }}>
+      <div className={`relative flex flex-col justify-center ps-12 pe-10 ${still ? '' : 'wl-par wl-par-words'}`} style={{ zIndex: 1 }}>
+        <div className={still ? '' : 'wl-live'}>
         <motion.h1
           initial={still ? false : { opacity: 0, y: 26, filter: 'blur(10px)' }}
           animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
@@ -275,6 +347,7 @@ export default function Welcome() {
         >
           {t.body}
         </motion.p>
+        </div>
         <motion.div
           initial={still ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -301,7 +374,8 @@ export default function Welcome() {
       </div>
 
       {/* 40%: the status card, three layers of glass */}
-      <div className="relative flex items-center pe-12" style={{ zIndex: 1 }}>
+      <div className={`relative flex items-center pe-12 ${still ? '' : 'wl-par wl-par-card'}`} style={{ zIndex: 1 }}>
+        <div className={still ? '' : 'wl-float w-full'}>
         <motion.div
           initial={still ? false : { opacity: 0, x: ar ? -14 : 14, scale: 0.96, filter: 'blur(18px)' }}
           animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
@@ -318,6 +392,23 @@ export default function Welcome() {
               opacity: 0.45,
             }}
           />
+          {/* a light that crosses the top edge and the three rules, now and
+              then, so the card reads as lit rather than printed */}
+          {!still && (
+            <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[24px]">
+              <span
+                className="wl-sheen"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  height: 1,
+                  width: '34%',
+                  background: 'linear-gradient(90deg, transparent, rgba(255,240,235,0.55), transparent)',
+                }}
+              />
+            </div>
+          )}
           {/* 2. the glass body: tint over blur, fading out at the bottom only */}
           <div
             aria-hidden
@@ -343,8 +434,24 @@ export default function Welcome() {
                     initial={still ? false : { scaleX: 0 }}
                     animate={{ scaleX: 1 }}
                     transition={{ delay: still ? 0 : 0.35 + i * 0.08, duration: still ? 0 : 0.4, ease: EASE }}
-                    style={{ height: 1, background: 'var(--glass-edge-soft)', transformOrigin: ar ? 'right' : 'left' }}
-                  />
+                    style={{ height: 1, background: 'var(--glass-edge-soft)', transformOrigin: ar ? 'right' : 'left', position: 'relative', overflow: 'hidden' }}
+                  >
+                    {!still && (
+                      <span
+                        aria-hidden
+                        className="wl-rule-sheen"
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          height: 1,
+                          width: '32%',
+                          background: 'linear-gradient(90deg, transparent, rgba(255,240,235,0.5), transparent)',
+                          animationDelay: `${i * 1.7}s`,
+                        }}
+                      />
+                    )}
+                  </motion.div>
                 )}
                 <motion.div
                   initial={still ? false : { opacity: 0, y: 10 }}
@@ -354,8 +461,8 @@ export default function Welcome() {
                   style={{ padding: '16px 0' }}
                 >
                   <span
-                    className="uppercase"
-                    style={{ fontSize: 12, fontWeight: 500, letterSpacing: '0.04em', opacity: 0.58, color: 'var(--text-label)' }}
+                    className={`uppercase ${still ? '' : 'wl-label'}`}
+                    style={{ fontSize: 12, fontWeight: 500, letterSpacing: '0.04em', opacity: 0.58, color: 'var(--text-label)', animationDelay: `${i * 0.9}s` }}
                   >
                     {label}
                   </span>
@@ -365,7 +472,7 @@ export default function Welcome() {
                   >
                     {i === 0 && (
                       <span className="relative flex h-1.5 w-1.5 items-center justify-center">
-                        <span className="absolute inset-0 rounded-full" style={{ background: dot }} />
+                        <span className={`absolute inset-0 rounded-full ${still ? '' : 'wl-dot'}`} style={{ background: dot }} />
                         {!still && status === 'starting' && (
                           <span
                             className="absolute h-2.5 w-2.5 rounded-full"
@@ -381,6 +488,7 @@ export default function Welcome() {
             ))}
           </div>
         </motion.div>
+        </div>
       </div>
     </div>
   );
