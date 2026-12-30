@@ -387,37 +387,49 @@ export function GuardScreen() {
 }
 
 export function LimitsScreen() {
-  const { snapshot, settings } = useApp();
+  const { snapshot, settings, frame, live } = useApp();
   const ar = settings.lang === 'ar';
-  const usedGb = 310;
-  const capGb = 500;
-  const used = Math.round((usedGb / capGb) * 100);
-  const leftGb = capGb - usedGb;
-
-  const quotas = [
-    { name: 'VALORANT', used: 28, cap: 40, at: ar ? 'تنبيه فقط' : 'notify only' },
-    { name: 'Discord', used: 24, cap: 30, at: ar ? 'تخفيض إلى ١٢٨ ك.ب/ث' : 'throttle 128 KB/s' },
-    { name: 'Google Chrome', used: 20, cap: 25, at: ar ? 'تخفيض إلى ٢٥٦ ك.ب/ث' : 'throttle 256 KB/s' },
-    { name: 'Steam', used: 16, cap: 100, at: ar ? 'حجب' : 'block' },
-    { name: ar ? 'هذا الجهاز' : 'This PC', used: usedGb, cap: capGb, at: ar ? 'تنبيه فقط' : 'notify only' },
-  ];
+  // The numbers on this screen are the engine's own: how much each program has
+  // moved since the engine started. Nothing is estimated and nothing is capped
+  // by a figure the page made up - a program with no cap says so.
+  const dash = '—';
+  const waiting = live && !frame;
+  const size = (bytes: number) => {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0';
+    if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+    if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(0)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+  };
+  const rows = (frame ? frame.apps : snapshot.apps)
+    .map((a) => ({ name: a.name, moved: (a.totalDown ?? 0) + (a.totalUp ?? 0) }))
+    .sort((x, y) => y.moved - x.moved);
+  const totalMoved = rows.reduce((n, r) => n + r.moved, 0);
+  const top = rows[0];
+  const topShare = totalMoved > 0 && top ? Math.round((top.moved / totalMoved) * 100) : 0;
+  const upSec = frame ? frame.engine.uptimeSec : null;
+  const since = upSec === null
+    ? (ar ? 'منذ بدء المحرك' : 'since the engine started')
+    : upSec >= 3600
+      ? `${Math.floor(upSec / 3600)} h ${Math.floor((upSec % 3600) / 60)} m`
+      : `${Math.floor(upSec / 60)} m`;
+  const quotas = rows.slice(0, 5).map((r) => ({ name: r.name, moved: r.moved, share: totalMoved > 0 ? Math.round((r.moved / totalMoved) * 100) : 0 }));
 
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
       <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid grid-cols-12 gap-3">
         <Panel className="col-span-4 flex flex-col p-5">
-          <h3 className="text-[12.5px] font-medium text-[var(--text-strong)]">{ar ? 'الميزانية الشهرية' : 'Monthly budget'}</h3>
+          <h3 className="text-[12.5px] font-medium text-[var(--text-strong)]">{ar ? 'الاستخدام' : 'Usage'}</h3>
           <p className="mt-0.5 text-[10.5px] text-[var(--text-dim)]">
-            {usedGb} GB {ar ? 'من' : 'of'} {capGb} GB
+            {waiting ? (ar ? 'لا إطار بعد' : 'no frame yet') : `${size(totalMoved)} ${since}`}
           </p>
           <div className="mt-3 flex justify-center">
-            <Donut value={used} caption={ar ? 'مستخدم' : 'used'} />
+            <Donut value={topShare} caption={ar ? 'من الجلسة' : 'of the session'} />
           </div>
           <div className="mt-3 space-y-0 text-[11px]">
             {[
-              [ar ? 'مستخدم' : 'Used', `${usedGb} GB`],
-              [ar ? 'باقٍ' : 'Left', `${leftGb} GB`],
-              [ar ? 'يتجدد' : 'Resets', ar ? '١ من الشهر، ٤ ص' : '1st of the month, 4 am'],
+              [ar ? 'المنقول' : 'Moved', waiting ? dash : size(totalMoved)],
+              [ar ? 'الأعلى' : 'Top app', waiting || !top ? dash : `${top.name} · ${size(top.moved)}`],
+              [ar ? 'منذ' : 'Since', waiting ? dash : since],
             ].map(([k, v]) => (
               <div key={k} className="flex justify-between border-t border-[#fff4ea]/[0.06] py-2 first:border-0">
                 <span className="text-[var(--text-dim)]">{k}</span>
@@ -427,26 +439,31 @@ export function LimitsScreen() {
           </div>
         </Panel>
 
-        <SectionCard className="col-span-8" title={ar ? 'توزيع الاستخدام' : 'Where it goes'} hint={ar ? 'أعلى التطبيقات هذا الشهر' : 'Top apps this month'}>
+        <SectionCard className="col-span-8" title={ar ? 'توزيع الاستخدام' : 'Where it goes'} hint={ar ? 'منذ بدء المحرك' : 'Since the engine started'}>
           <motion.div variants={rowGroup} initial="hidden" animate="show" className="space-y-3">
-            {snapshot.apps.slice(0, 5).map((a, i) => (
-              <motion.div key={a.id} variants={rowItem}>
-                <BarRow name={a.name} meta={`${(28 - i * 4).toFixed(0)} GB`} value={38 - i * 6} tone={i === 0 ? 'wine' : 'sand'} />
+            {rows.slice(0, 5).map((r, i) => (
+              <motion.div key={r.name} variants={rowItem}>
+                <BarRow
+                  name={r.name}
+                  meta={waiting ? dash : size(r.moved)}
+                  value={rows[0] && rows[0].moved > 0 ? Math.max(2, Math.round((r.moved / rows[0].moved) * 100)) : 0}
+                  tone={i === 0 ? 'wine' : 'sand'}
+                />
               </motion.div>
             ))}
           </motion.div>
         </SectionCard>
 
-        <SectionCard className="col-span-8" title={ar ? 'الحصص' : 'Quotas'} hint={ar ? 'صف لكل تطبيق، وللجهاز' : 'One row per app, and the machine'}>
+        <SectionCard className="col-span-8" title={ar ? 'الحصص' : 'Quotas'} hint={ar ? 'استخدام كل تطبيق، بلا حدود مفترضة' : 'What each app moved, no assumed caps'}>
           <motion.div variants={rowGroup} initial="hidden" animate="show" className="divide-y divide-[#fff4ea]/[0.06]">
             {quotas.map((q) => {
-              const pct = Math.round((q.used / q.cap) * 100);
+              const pct = q.share;
               return (
                 <motion.div key={q.name} variants={rowItem} className="py-2.5">
                   <div className="flex items-baseline justify-between gap-3 text-[11.5px]">
                     <span className="truncate text-[var(--text-2)]">{q.name}</span>
                     <span className="num shrink-0 text-[var(--text-dim)]">
-                      {q.used} / {q.cap} GB
+                      {waiting ? dash : size(q.moved)}
                     </span>
                   </div>
                   <div className="mt-1.5 h-[5px] w-full overflow-hidden rounded-full bg-[#fff4ea]/[0.07]">
@@ -459,11 +476,10 @@ export function LimitsScreen() {
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[10px] text-[var(--text-dim)]">
                     <span>
-                      {ar ? 'شهرياً' : 'monthly'} · {pct}%
+                      {ar ? 'من الجلسة' : 'of the session'} · {pct}%
                     </span>
-                    <span className={pct >= 75 ? 'text-[var(--accent-ink)]' : ''}>
-                      {ar ? 'عند الحد: ' : 'at the limit: '}
-                      {q.at}
+                    <span>
+                      {ar ? 'لا حد مضبوط' : 'no cap set'}
                     </span>
                   </div>
                 </motion.div>

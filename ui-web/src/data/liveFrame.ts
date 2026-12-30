@@ -12,6 +12,10 @@ export type LiveApp = {
   icon?: string;
   downBps: number;
   upBps: number;
+  // What this program has moved since the engine started, in bytes. The engine
+  // has always sent these; the page uses them for Limits.
+  totalDown: number;
+  totalUp: number;
   level: number;
   blocked: boolean;
   throttled: boolean;

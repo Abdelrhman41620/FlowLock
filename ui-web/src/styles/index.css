@@ -438,3 +438,16 @@ body {
 ::selection {
   background: rgba(184, 69, 95, 0.35);
 }
+
+/* The rail is 248px while the window can give it that. On a window narrow
+   enough that a fixed rail would eat half the workspace - which is what 200%
+   scaling on a laptop produces - it gives back 48px and the labels still fit.
+   Nothing else about it changes. */
+.rail {
+  width: 248px;
+}
+@media (max-width: 760px) {
+  .rail {
+    width: 200px;
+  }
+}
