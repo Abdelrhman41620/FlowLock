@@ -8,6 +8,7 @@ import { screenIn, springBase } from './lib/motion';
 import Sidebar from './components/layout/Sidebar';
 import TopBar from './components/layout/TopBar';
 import CommandPalette from './components/layout/CommandPalette';
+import PageAbout from './components/ui/PageAbout';
 import { AppsScreen, GameScreen, GuardScreen, LimitsScreen } from './pages/ScreensCore';
 import {
   AboutScreen,
@@ -122,7 +123,14 @@ function Shell({ onFrame, onLink }: { onFrame: (frame: LiveFrame) => void; onLin
                 transition={gameMode || still ? { duration: 0 } : screenIn.transition}
                 className="absolute inset-0"
               >
-                <ScreenBody />
+                <div className="flex h-full flex-col">
+                  <div className="min-h-0 flex-1">
+                    <ScreenBody />
+                  </div>
+                  {/* Every page carries its own about line at the foot, outside
+                      its scroller so it never scrolls away from the page. */}
+                  {screen !== 'welcome' && <PageAbout screen={screen} />}
+                </div>
                 <KeepPlace screen={screen} />
               </motion.div>
             </AnimatePresence>

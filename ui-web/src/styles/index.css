@@ -475,3 +475,15 @@ body {
     flex: 1 1 100%;
   }
 }
+
+/* Every page shares this header. Above the band the chips sit on the title's
+   line; below it they take their own line instead of running past the card. */
+@media (max-width: 760px) {
+  .page-head {
+    flex-wrap: wrap;
+  }
+  .page-head-chips {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+}

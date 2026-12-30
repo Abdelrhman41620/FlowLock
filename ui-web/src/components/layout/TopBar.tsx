@@ -29,14 +29,14 @@ export default function TopBar() {
       variants={{ hidden: { opacity: 0 }, show: { opacity: 1, transition: { ...fade } } }}
       initial="hidden"
       animate="show"
-      className="flex shrink-0 items-start justify-between gap-4 px-1 pb-3 pt-1"
+      className="page-head flex shrink-0 items-start justify-between gap-4 px-1 pb-3 pt-1"
     >
       <div className="min-w-0">
         <h1 className="truncate text-[17px] font-semibold tracking-tight text-[var(--text-strong)]">{copy.title}</h1>
         <p className="truncate text-[11.5px] text-[var(--text-dim)]">{copy.subtitle}</p>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="page-head-chips flex shrink-0 items-center gap-2">
         <span className="flex h-8 items-center gap-2 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-3 text-[11px] text-[var(--text-2)]">
           {/* A light that is alive, not a lamp that is on: it breathes while the
               engine is connected, and holds still when it is not. */}
