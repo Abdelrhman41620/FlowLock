@@ -1534,7 +1534,14 @@ void UiRuntime::draw() {
   // icon-only rail: at 200% in a small window the labels were taking half the
   // width and the page had none left for its own content.
   const float logicalW = ImGui::GetIO().DisplaySize.x / scale_;
-  const bool narrow = logicalW < 820.f;
+  // The compact layout is a structural choice, not a colour: it runs the rail
+  // icon-only and gives the width back to the page, whatever the window size.
+  int uiLayout = 0;
+  {
+    std::unique_lock<std::mutex> lk(st_->cfg->m);
+    uiLayout = st_->cfg->uiLayout;
+  }
+  const bool narrow = logicalW < 820.f || uiLayout == 1;
   const float railW = (narrow ? 64.f : 180.f) * scale_;
   const float gap = 14 * scale_;
   const float bandH = ImGui::GetContentRegionAvail().y;
@@ -3672,6 +3679,7 @@ void UiRuntime::drawSettings() {
   std::unique_lock<std::mutex> lk(cfg.m);
   int lang = cfg.lang;
   int theme = cfg.theme;
+  int uiLayout = cfg.uiLayout;
   bool auto_ = cfg.autostart;
   bool osd = cfg.osd;
   bool noDrv = cfg.noDriver;
@@ -3807,6 +3815,17 @@ void UiRuntime::drawSettings() {
   const int langHit = ButtonRow(langLabels, 2, ImGui::GetStyle().ItemSpacing.x);
   if (langHit == 0) { lang = 0; changed = true; }
   else if (langHit == 1) { lang = 1; changed = true; }
+  ImGui::Dummy(ImVec2(0, 6));
+  Txt(Tr("set_layout", lang));
+  // A layout choice, not a colour: the compact one runs the rail as icons and
+  // hands the width to the page, which is what a small window at 200% needs.
+  const std::string layStd = std::string(Tr("lay_std", lang)) + "###laystd";
+  const std::string layCmp = std::string(Tr("lay_compact", lang)) + "###laycmp";
+  const char* layLabels[2] = {layStd.c_str(), layCmp.c_str()};
+  const int layHit = ButtonRow(layLabels, 2, ImGui::GetStyle().ItemSpacing.x);
+  if (layHit == 0) { uiLayout = 0; changed = true; }
+  else if (layHit == 1) { uiLayout = 1; changed = true; }
+  TxtBody(Tr("set_layout_hint", lang));
   CardEnd();
   ImGui::Dummy(ImVec2(0, gap));
   const float setW = placeCard(620);
@@ -3853,6 +3872,7 @@ void UiRuntime::drawSettings() {
     cfg.osd = osd;
     cfg.noDriver = noDrv;
     cfg.lightMode = lightOn;
+    cfg.uiLayout = uiLayout;
     cfg.vpnAllowHttpMirrors = allowHttp;
     cfg.dirty = true;
   }

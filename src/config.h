@@ -50,6 +50,7 @@ struct Config {
   std::vector<std::string> allow;          // exe names allowed to stay online in game mode
   int theme = 7;                           // see theme.h (7 = Stealth Glass, the default look)
   int lang = 0;                            // 0 = English, 1 = Arabic
+  int uiLayout = 0;                        // 0 = rail with labels, 1 = compact icon-only rail
   bool gameMode = true;                    // game mode feature: show the button when a game runs
   int osdLayout = 0;                        // 0 row, 1 stack, 2 grid
   int osdCorner = 0;                        // 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right

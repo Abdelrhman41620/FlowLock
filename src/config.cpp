@@ -53,6 +53,7 @@ bool Config::loadText(const std::string& text) {
     json j = json::parse(text, nullptr, true, true);
     theme = j.value("theme", theme);
     lang = j.value("lang", lang);
+    uiLayout = j.value("uiLayout", uiLayout);
     gameMode = j.value("gameMode", gameMode);
     pingGuard = j.value("pingGuard", pingGuard);
     osd = j.value("osd", osd);
@@ -185,6 +186,7 @@ std::string Config::saveText() {
     std::lock_guard<std::mutex> lk(m);
     j["theme"] = theme;
     j["lang"] = lang;
+    j["uiLayout"] = uiLayout;
     j["gameMode"] = gameMode;
     j["pingGuard"] = pingGuard;
     j["osd"] = osd;
