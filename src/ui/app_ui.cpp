@@ -5043,6 +5043,10 @@ void UiRuntime::drawSpeedTest() {
     if (std::fabs(targetC - stCollapse_) < 0.002f) stCollapse_ = targetC;
   }
   const float ease = 1.0f - std::pow(1.0f - stCollapse_, 3.0f);
+  // The dial needs a tall slot; the three numbers do not. The slot eases shorter
+  // with the crossfade so the card closes up instead of leaving a hole above the
+  // numbers, and it never changes in one step.
+  const float slotH = gaugeH * (1.0f - 0.30f * ease);
   {
     const float avail = ImGui::GetContentRegionAvail().x;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -5133,9 +5137,9 @@ void UiRuntime::drawSpeedTest() {
       else std::snprintf(pnum, sizeof pnum, "-");
       const char* labels[3] = {Tr("st_down_short", lang), Tr("st_up_short", lang), Tr("st_ping", lang)};
       const char* values[3] = {dnum, unum, pnum};
-      const char* units[3] = {"Mbps", "Mbps", "ms"};
+      const char* units[3] = {"Mbps", "Mbps", pingNow > 0.0 ? "ms" : ""};
       const float colW = avail / 3.0f;
-      const float midY = origin.y + gaugeH * 0.44f;
+      const float midY = origin.y + slotH * 0.52f;
       const float grow = 0.60f + 0.40f * ease;
       for (int i = 0; i < 3; i++) {
         // Reading order: the first column sits on the reading edge, so in Arabic
@@ -5157,7 +5161,7 @@ void UiRuntime::drawSpeedTest() {
     }
     // The slot is the same height in both states, which is what keeps the page
     // from jumping when a run finishes.
-    ImGui::Dummy(ImVec2(avail, gaugeH));
+    ImGui::Dummy(ImVec2(avail, slotH));
   }
 
   // Which number the dial shows, once there are two to choose from: only while
@@ -5189,8 +5193,9 @@ void UiRuntime::drawSpeedTest() {
       std::strftime(when, sizeof when, "%H:%M", &tmv);
     }
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    if (gRtl) ItemRight(ImGui::CalcTextSize(when).x);
-    Txt(when);
+    const std::string line = std::string(Tr("st_measured_at", lang)) + " " + when;
+    if (gRtl) ItemRight(ImGui::CalcTextSize(line.c_str()).x);
+    Txt(line.c_str());
     ImGui::PopStyleColor();
   } else if (lt.phase == 4) {
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
