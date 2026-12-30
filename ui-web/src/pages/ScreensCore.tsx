@@ -416,8 +416,8 @@ export function LimitsScreen() {
 
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid grid-cols-12 gap-3">
-        <Panel className="col-span-4 flex flex-col p-5">
+      <motion.div variants={heroGroup} initial="hidden" animate="show" className="lim-band">
+        <Panel className="lim-4 flex flex-col p-5">
           <h3 className="text-[12.5px] font-medium text-[var(--text-strong)]">{ar ? 'الاستخدام' : 'Usage'}</h3>
           <p className="mt-0.5 text-[10.5px] text-[var(--text-dim)]">
             {waiting ? (ar ? 'لا إطار بعد' : 'no frame yet') : `${size(totalMoved)} ${since}`}
@@ -439,7 +439,7 @@ export function LimitsScreen() {
           </div>
         </Panel>
 
-        <SectionCard className="col-span-8" title={ar ? 'توزيع الاستخدام' : 'Where it goes'} hint={ar ? 'منذ بدء المحرك' : 'Since the engine started'}>
+        <SectionCard className="lim-8" title={ar ? 'توزيع الاستخدام' : 'Where it goes'} hint={ar ? 'منذ بدء المحرك' : 'Since the engine started'}>
           <motion.div variants={rowGroup} initial="hidden" animate="show" className="space-y-3">
             {rows.slice(0, 5).map((r, i) => (
               <motion.div key={r.name} variants={rowItem}>
@@ -454,7 +454,7 @@ export function LimitsScreen() {
           </motion.div>
         </SectionCard>
 
-        <SectionCard className="col-span-8" title={ar ? 'الحصص' : 'Quotas'} hint={ar ? 'استخدام كل تطبيق، بلا حدود مفترضة' : 'What each app moved, no assumed caps'}>
+        <SectionCard className="lim-8" title={ar ? 'الحصص' : 'Quotas'} hint={ar ? 'استخدام كل تطبيق، بلا حدود مفترضة' : 'What each app moved, no assumed caps'}>
           <motion.div variants={rowGroup} initial="hidden" animate="show" className="divide-y divide-[#fff4ea]/[0.06]">
             {quotas.map((q) => {
               const pct = q.share;
@@ -479,7 +479,7 @@ export function LimitsScreen() {
                       {ar ? 'من الجلسة' : 'of the session'} · {pct}%
                     </span>
                     <span>
-                      {ar ? 'لا حد مضبوط' : 'no cap set'}
+                      {ar ? 'لا حصة' : 'no cap'}
                     </span>
                   </div>
                 </motion.div>
@@ -488,8 +488,8 @@ export function LimitsScreen() {
           </motion.div>
         </SectionCard>
 
-        <Panel className="col-span-4 p-5">
-          <p className="label">{ar ? 'عند الوصول إلى الحد' : 'When a cap is hit'}</p>
+        <Panel className="lim-4 p-5">
+          <p className="label">{ar ? 'لو ضبطت حصة' : 'Once you set a cap'}</p>
           <ul className="mt-2 space-y-1.5">
             {(ar
               ? ['التطبيق يُخفَّض إلى السرعة في صفه، أو يُحجب إن كان الصف حجباً', 'اللعبة والصوت لا يُقطعان بحصة', '٧٥ و٩٠ و٩٨٪ درجات لون على الشريط، لا نوافذ منبثقة']
@@ -510,12 +510,6 @@ export function LimitsScreen() {
           </p>
         </Panel>
 
-        <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-12 grid grid-cols-4 gap-3">
-          <ClientCard icon={<ArrowDown className="h-4 w-4" />} name={ar ? 'حد يومي' : 'Daily limit'} secondary={ar ? 'يتجدد ٤ ص' : 'resets 4 am'} primary="40 GB" />
-          <ClientCard icon={<ArrowUp className="h-4 w-4" />} name={ar ? 'حد شهري' : 'Monthly limit'} secondary={ar ? 'يتجدد ١' : 'resets on the 1st'} primary="500 GB" />
-          <ClientCard icon={<Download className="h-4 w-4" />} name={ar ? 'حد الخلفية' : 'Background cap'} secondary={ar ? 'عند اللعب' : 'during games'} primary="64 KB/s" />
-          <ClientCard icon={<Gamepad2 className="h-4 w-4" />} name={ar ? 'أولوية اللعبة' : 'Game priority'} secondary={ar ? 'دائماً' : 'always'} primary={ar ? 'حرجة' : 'Critical'} />
-        </motion.div>
       </motion.div>
     </div>
   );

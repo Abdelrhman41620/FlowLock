@@ -451,3 +451,27 @@ body {
     width: 200px;
   }
 }
+
+/* Limits puts its two columns side by side while the window can hold them and
+   stacks them below that width - the same band the rail changes at. Nothing
+   above the band changes. */
+.lim-band {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+.lim-band > .lim-4 {
+  flex: 4 1 240px;
+  min-width: 0;
+}
+.lim-band > .lim-8 {
+  flex: 8 1 360px;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .lim-band > .lim-4,
+  .lim-band > .lim-8 {
+    flex: 1 1 100%;
+  }
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { AppStateProvider, useApp } from './lib/app-state';
 import { useEngineStream } from './hooks/useEngineStream';
@@ -139,9 +139,68 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<EngineSnapshot>(MOCK_SNAPSHOT);
   const [frame, setFrame] = useState<LiveFrame | null>(null);
   const [linked, setLinked] = useState(false);
+  // A frame is the engine's own answer, so it does not only feed the screens
+  // that read `frame` directly: it replaces the design numbers everywhere else
+  // too. Doctor, About, History and the header read `snapshot`, and after this
+  // they read the engine's version, driver, mode, uptime, ping and apps rather
+  // than the ones this file was designed on. What the engine does not send yet
+  // (the line test, the update check) is left as it was rather than blanked.
+  const onFrame = useCallback((f: LiveFrame) => {
+    setFrame(f);
+    setSnapshot((prev) => {
+      const apps = f.apps.map((a) => ({
+        id: a.name.toLowerCase(),
+        name: a.name,
+        exe: a.path ?? a.name,
+        downBps: a.downBps,
+        upBps: a.upBps,
+        totalDown: a.totalDown ?? 0,
+        totalUp: a.totalUp ?? 0,
+        blocked: a.blocked,
+        throttled: a.throttled,
+        level: (a.level === 3 ? 3 : a.level === 2 ? 2 : a.level === 1 ? 1 : 0) as 0 | 1 | 2 | 3,
+        isGame: a.isGame,
+        allowed: true,
+        icon: a.icon,
+      }));
+      return {
+        ...prev,
+        ts: f.ts,
+        engine: {
+          ...prev.engine,
+          connected: f.engine.connected,
+          version: f.engine.version,
+          driver: f.engine.driver,
+          mode: f.engine.mode === 'light' ? 'light' : 'full',
+          uptimeSec: f.engine.uptimeSec,
+        },
+        ping: {
+          ...prev.ping,
+          ms: f.ping.ms,
+          jitterMs: f.ping.jitterMs,
+          lossPct: f.ping.lossPct,
+          baselineMs: f.ping.baselineMs,
+          guardActive: f.ping.guardActive,
+        },
+        apps,
+        totals: {
+          ...prev.totals,
+          downBps: apps.reduce((n, a) => n + a.downBps, 0),
+          upBps: apps.reduce((n, a) => n + a.upBps, 0),
+        },
+        game: {
+          active: f.game.active,
+          auto: f.game.auto,
+          detected: f.game.detected,
+          exempt: f.game.exempt,
+          cutCount: f.game.cutCount,
+        },
+      };
+    });
+  }, []);
   return (
     <AppStateProvider snapshot={snapshot} setSnapshot={setSnapshot} frame={frame} linked={linked}>
-      <Shell onFrame={setFrame} onLink={setLinked} />
+      <Shell onFrame={onFrame} onLink={setLinked} />
     </AppStateProvider>
   );
 }
