@@ -59,10 +59,16 @@ struct Config {
   bool autoGameMode = true;                 // turn game mode on by itself when a game owns the screen
   bool strictCut = true;                   // game mode: true = cut everything else, false = slow it down
   bool overlay = true;                     // show the on-screen game-mode button
-  // Opt-in web interface: the WebView2 window that shows ui-web. Only has an
-  // effect in a build made with -DFLOWLOCK_WEB_UI=ON; the ImGui window is the
-  // default everywhere else.
+  // The WebView2 window that shows ui-web. A build made with
+  // -DFLOWLOCK_WEB_UI=ON opens into it unless this is turned off: a test build
+  // that needs a config file edited before it shows the thing it was built to
+  // show is not a test of anything. The shipped ImGui build keeps it off, and
+  // the key is written either way so a saved setting still round-trips.
+#ifdef FLOWLOCK_WEB_UI
+  bool webUi = true;
+#else
   bool webUi = false;
+#endif
   bool pingGuard = false;
   bool osd = false;
   bool showAll = false;                    // apps table: also list Windows/security processes
