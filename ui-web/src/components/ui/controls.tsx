@@ -111,6 +111,48 @@ export function RailSlider({
   );
 }
 
+// Segmented control: one unified container, 2px inner pad, the active segment
+// filled with the accent and its label in the contrast ink the palette chose.
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      className="inline-flex h-[30px] max-w-full items-center gap-[2px] overflow-x-auto rounded-[var(--r-control)] border border-[var(--border)] bg-[var(--bg-chassis)] p-[2px]"
+    >
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => onChange(o.value)}
+            className={`h-full shrink-0 rounded-[3px] px-2.5 text-[length:var(--fs-caption)] transition-colors duration-150 ${
+              on
+                ? 'bg-[var(--accent)] font-medium text-[var(--accent-text)]'
+                : 'text-[var(--dim)] hover:text-[var(--text)]'
+            }`}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function PrimaryButton({ children, onClick, disabled }: { children: ReactNode; onClick?: () => void; disabled?: boolean }) {
   return (
     <button

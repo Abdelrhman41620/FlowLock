@@ -47,7 +47,7 @@ export default function Sidebar() {
   const { screen, setScreen, t, gameMode, snapshot, settings, frame, live } = useApp();
 
   return (
-    <aside className="relative z-20 flex w-[148px] shrink-0 flex-col border-e border-[var(--border)] bg-[var(--bg-chassis)] py-1.5">
+    <aside className="scroll-thin relative z-20 flex w-[148px] shrink-0 flex-col overflow-y-auto border-e border-[var(--border)] bg-[var(--bg-chassis)] py-1.5">
       {/* The brand sits at the top of the rail, on the same 44px rhythm as the
           header so the two read as one band. */}
       <div className="mb-1 flex h-8 items-center gap-2 px-3.5">
@@ -55,7 +55,7 @@ export default function Sidebar() {
         <span className="min-w-0 truncate text-[length:var(--fs-body)] font-semibold text-[var(--text)]">{t('app.name')}</span>
       </div>
 
-      <nav className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+      <nav className="shrink-0">
         {GROUP_ORDER.map((group) => (
           <div key={group} className="mb-1">
             <p className="truncate px-3.5 pb-1 text-[10px] uppercase tracking-[0.06em] text-[var(--text-faint)]">
@@ -84,22 +84,25 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      {/* Text only, like every other row in the rail: the action is the accent
-          colour, not a box. */}
-      <button
-        type="button"
-        className="mt-1 flex h-7 items-center px-3.5 text-start text-[length:var(--fs-body)] text-[var(--accent)] hover:text-[color-mix(in_srgb,var(--accent)_60%,var(--text))]"
-      >
-        <span className="truncate">{t('nav.add')}</span>
-      </button>
+      {/* The footer is its own band, below the list and outside it: a scrolled
+          row can never be drawn under it, and the hairline says where the list
+          stops. Text only, like every other row. */}
+      <div className="shrink-0 border-t border-[var(--border)] pt-1">
+        <button
+          type="button"
+          className="flex h-7 w-full items-center px-3.5 text-start text-[length:var(--fs-body)] text-[var(--accent)] hover:text-[color-mix(in_srgb,var(--accent)_60%,var(--text))]"
+        >
+          <span className="truncate">{t('nav.add')}</span>
+        </button>
 
-      <p className="mt-1 truncate px-3.5 text-[10px] text-[var(--text-faint)]">
+        <p className="truncate px-3.5 pb-0.5 text-[10px] text-[var(--text-faint)]">
         {frame
           ? t('nav.footer', { v: frame.engine.version, d: frame.engine.driver })
           : live
             ? settings.lang === 'ar' ? 'المحرّك —' : 'Engine —'
             : t('nav.footer', { v: snapshot.engine.version, d: 'WinDivert' })}
-      </p>
+        </p>
+      </div>
     </aside>
   );
 }

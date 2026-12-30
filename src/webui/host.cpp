@@ -256,6 +256,14 @@ std::string RunCommand(Backend& b, const CommandJob& job) {
     out["ok"] = on;
     out["state"] = nlohmann::json{{"gameMode", on}};
     if (!on) out["error"] = "the engine did not take it";
+  } else if (job.cmd == "gameMode.off") {
+    // The page's Exit is the same order the engine's own UI sends: disengage,
+    // then report what the engine says it is now doing.
+    b.disengage();
+    const bool on = b.engaged();
+    out["ok"] = !on;
+    out["state"] = nlohmann::json{{"gameMode", on}};
+    if (on) out["error"] = "the engine did not take it";
   } else {
     out["error"] = "unknown command";
   }
