@@ -101,14 +101,18 @@ function Shell({ onFrame, onLink }: { onFrame: (frame: LiveFrame) => void; onLin
 
   return (
     <MotionConfig reducedMotion={gameMode ? 'always' : 'never'} transition={springBase}>
-      <div className="relative flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+      <div className="relative flex h-full overflow-hidden bg-[var(--bg)] text-[var(--text)]">
         <Backdrop />
-        {/* Header, then the rail and the workspace, meeting edge to edge with a
-            1px hairline between each band. No floating card, no outer margin. */}
-        <TopBar />
-        <div className="relative z-10 flex min-h-0 flex-1">
-          <Sidebar />
-          <main className="workspace-container relative min-h-0 flex-1 overflow-hidden px-4 py-3.5">
+        <Sidebar />
+        {/* The main glass window, sitting in front of the rail. */}
+        <div className="relative z-10 m-3 ms-0 flex min-w-0 flex-1 flex-col rounded-2xl border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.035] p-4 backdrop-blur-2xl shadow-glass">
+          <TopBar />
+          <main className="relative min-h-0 flex-1 overflow-hidden">
+            {/* The change carries the eye instead of replacing it: the outgoing
+                screen is still there, already built, while the incoming one
+                resolves over it out of a blur. Both are mounted for the whole
+                transition, so there is never a frame with nothing in it and
+                never a moment where the new screen is empty and then fills. */}
             <AnimatePresence initial={false} mode="sync">
               <motion.div
                 key={screen}
@@ -116,7 +120,7 @@ function Shell({ onFrame, onLink }: { onFrame: (frame: LiveFrame) => void; onLin
                 animate={gameMode || still ? { opacity: 1 } : screenIn.animate}
                 exit={gameMode || still ? { opacity: 1 } : screenIn.exit}
                 transition={gameMode || still ? { duration: 0 } : screenIn.transition}
-                className="absolute inset-0 px-4 py-3.5"
+                className="absolute inset-0"
               >
                 <ScreenBody />
                 <KeepPlace screen={screen} />

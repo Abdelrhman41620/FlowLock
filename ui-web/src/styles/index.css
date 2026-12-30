@@ -35,7 +35,7 @@
   --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
   --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
   --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
   --tint: var(--card);
   --sunken: var(--card-hi);
   --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
@@ -67,7 +67,7 @@
   --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
   --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
   --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
   --tint: var(--card);
   --sunken: var(--card-hi);
   --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
@@ -99,7 +99,7 @@
   --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
   --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
   --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
   --tint: var(--card);
   --sunken: var(--card-hi);
   --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
@@ -131,7 +131,7 @@
   --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
   --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
   --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
   --tint: var(--card);
   --sunken: var(--card-hi);
   --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
@@ -163,7 +163,7 @@
   --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
   --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
   --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
   --tint: var(--card);
   --sunken: var(--card-hi);
   --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
@@ -195,7 +195,7 @@
   --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
   --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
   --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
   --tint: var(--card);
   --sunken: var(--card-hi);
   --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
@@ -227,7 +227,7 @@
   --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
   --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
   --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
   --tint: var(--card);
   --sunken: var(--card-hi);
   --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
@@ -259,7 +259,7 @@
   --text-strong: color-mix(in srgb, var(--text) 88%, #FFFFFF);
   --text-2: color-mix(in srgb, var(--text) 78%, var(--dim));
   --text-dim: var(--dim);
-  --text-faint: color-mix(in srgb, var(--dim) 78%, var(--text));
+  --text-faint: color-mix(in srgb, var(--dim) 70%, var(--bg));
   --tint: var(--card);
   --sunken: var(--card-hi);
   --accent-deep: color-mix(in srgb, var(--accent) 62%, var(--bg));
@@ -437,131 +437,4 @@ body {
 
 ::selection {
   background: rgba(184, 69, 95, 0.35);
-}
-
-/* The workspace is the measuring container. Below an 800px band a screen lays
-   itself out in one column - the document's compact rule - instead of squeezing
-   two panels until the app names truncate. Plain CSS on purpose: it does not
-   depend on which Tailwind container-query syntax this version ships. */
-.workspace-container {
-  container-type: inline-size;
-}
-.apps-band {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: var(--gap-panel);
-}
-.apps-band > .apps-band-main {
-  grid-column: span 5;
-}
-.apps-band > .apps-band-side {
-  grid-column: span 7;
-}
-@container (max-width: 800px) {
-  .workspace-container {
-  container-type: inline-size;
-}
-.apps-band {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .apps-band > .apps-band-main,
-  .apps-band > .apps-band-side {
-    grid-column: span 1;
-  }
-  .apps-band > .apps-band-side {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* Game Mode: the command row, the options form and the two list wells. Each
-   breakpoint is the band width the document names, so the panel wraps where the
-   document says it wraps. */
-.gm-cmd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.gm-cmd-cta {
-  display: flex;
-  justify-content: flex-end;
-}
-.gm-form {
-  display: grid;
-  grid-template-columns: 100px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px 14px;
-}
-.gm-form > .gm-label {
-  align-self: start;
-  padding-top: 6px;
-  font-size: var(--fs-tag);
-  color: var(--dim);
-}
-.gm-lists {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--gap-panel);
-  align-items: start;
-}
-.gm-addrow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-@container (max-width: 760px) {
-  .gm-cmd {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .gm-cmd-cta {
-    margin-top: 12px;
-  }
-  .gm-cmd-cta > div {
-    width: 100% !important;
-  }
-  .gm-lists {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-@container (max-width: 660px) {
-  .gm-addrow {
-    flex-wrap: wrap;
-  }
-}
-@container (max-width: 620px) {
-  .gm-form {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px 0;
-  }
-  .gm-form > .gm-label {
-    padding-top: 8px;
-  }
-}
-
-/* Limits holds its two columns while the band has room for them and falls to
-   one column when it does not. Flex with a basis does the falling by itself, so
-   the cards can never be squeezed into slivers on a narrow band. */
-.lim-band {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--gap-panel);
-  align-items: flex-start;
-}
-.lim-band > .lim-4 {
-  flex: 4 1 240px;
-  min-width: 0;
-}
-.lim-band > .lim-8 {
-  flex: 8 1 360px;
-  min-width: 0;
-}
-@container (max-width: 800px) {
-  .lim-band > .lim-4,
-  .lim-band > .lim-8 {
-    flex: 1 1 100%;
-  }
-  .lim-band .donut-wrap {
-    transform: scale(0.72);
-  }
 }

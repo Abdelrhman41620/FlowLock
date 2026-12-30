@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { springButton } from '../../lib/motion';
 
 type Props = {
   checked: boolean;
@@ -7,10 +8,9 @@ type Props = {
   disabled?: boolean;
 };
 
-// The machined rocker from the document: 30 x 16, radius 3, a 10 x 10 thumb with
-// a 2px radius, off is the chassis with a hairline, on is solid accent with the
-// thumb in the contrast ink the palette chose. The 120ms ease-out stops ticking
-// once it has settled - nothing here runs while the control is idle.
+// The knob is a layout-animated element: it springs from one side to the other,
+// and because the track is a flex row the direction follows the document (RTL
+// included) with no separate code path.
 export default function Toggle({ checked, onChange, label, disabled = false }: Props) {
   return (
     <button
@@ -20,17 +20,16 @@ export default function Toggle({ checked, onChange, label, disabled = false }: P
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`flex h-4 w-[30px] shrink-0 items-center rounded-[3px] border p-[2px] transition-colors duration-150 ${
-        checked
-          ? 'justify-end border-transparent bg-[var(--accent)]'
-          : 'justify-start border-[color-mix(in_srgb,var(--border)_65%,var(--dim))] bg-[var(--bg-chassis)]'
-      } ${disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}`}
+      className={`flex h-6 w-11 shrink-0 items-center rounded-full border px-[3px] transition-colors duration-200 ${
+        checked ? 'justify-end border-[color-mix(in_srgb,var(--accent-line)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_30%,transparent)]' : 'justify-start border-[color-mix(in_srgb,var(--tint)_30%,transparent)] bg-[color-mix(in_srgb,var(--tint)_16%,transparent)]'
+      } ${disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer hover:border-[color-mix(in_srgb,var(--tint)_42%,transparent)]'}`}
     >
       <motion.span
         layout
-        transition={{ duration: 0.12, ease: 'easeOut' }}
-        className="block h-2.5 w-2.5 rounded-[2px]"
-        style={{ background: checked ? 'var(--accent-text)' : 'var(--dim)' }}
+        transition={springButton}
+        className={`h-[18px] w-[18px] rounded-full shadow-[0_2px_6px_rgba(0,0,0,0.45)] ${
+          checked ? 'bg-[var(--accent-soft)]' : 'bg-[color-mix(in_srgb,var(--tint)_70%,transparent)]'
+        }`}
       />
     </button>
   );

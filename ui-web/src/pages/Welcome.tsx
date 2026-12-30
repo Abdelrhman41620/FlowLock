@@ -238,11 +238,31 @@ export default function Welcome() {
           transition={{ delay: still ? 0 : 0.22, duration: still ? 0 : 0.6, ease: EASE }}
           className="relative w-full"
         >
-          {/* The status card is a panel like every other panel in the app: the
-              palette's card, one hairline, 6px. No halo, no blur, no tint. */}
+          {/* 1. the halo: once, with the card, and then it stays still */}
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 rounded-[var(--r-panel)] border border-[var(--border)] bg-[var(--card)]"
+            className="pointer-events-none absolute -inset-10 rounded-[28px]"
+            style={{
+              background: 'radial-gradient(circle at 70% 20%, var(--glow-color), transparent 70%)',
+              filter: 'blur(56px)',
+              opacity: 0.45,
+            }}
+          />
+          {/* 2. the glass body: tint over blur, fading out at the bottom only */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 rounded-[24px]"
+            style={{
+              background: 'linear-gradient(135deg, var(--surface-tint) 0%, transparent 85%)',
+              backdropFilter: 'blur(18px)',
+              WebkitBackdropFilter: 'blur(18px)',
+              maskImage: 'linear-gradient(to bottom, black 55%, transparent 100%)',
+              WebkitMaskImage: 'linear-gradient(to bottom, black 55%, transparent 100%)',
+              border: '1px solid transparent',
+              borderTopColor: 'var(--glass-edge-strong)',
+              borderLeftColor: 'var(--glass-edge-soft)',
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)',
+            }}
           />
           {/* 3. the values, above all of it, so the mask never reaches them */}
           <div className="relative z-[2] flex min-h-[360px] flex-col justify-center p-8">

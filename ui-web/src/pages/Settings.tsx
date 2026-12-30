@@ -53,18 +53,18 @@ function Segmented<T extends string>({
   layoutId: string;
 }) {
   return (
-    <div className="flex items-center gap-px rounded-[var(--r-control)] border border-[var(--border)] bg-[var(--bg-chassis)] p-[2px]">
+    <div className="flex rounded-xl border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.04] p-1">
       {options.map((o) => (
         <button
           key={o.id}
           type="button"
           onClick={() => onChange(o.id)}
-          className={`relative h-[26px] rounded-[3px] px-3 text-[length:var(--fs-caption)] transition-colors duration-150 ${
-            value === o.id ? 'text-[var(--accent-text)]' : 'text-[var(--dim)] hover:text-[var(--text)]'
+          className={`relative h-7 rounded-lg px-3 text-[11px] transition-colors ${
+            value === o.id ? 'text-[var(--text-strong)]' : 'text-[var(--text-dim)] hover:text-[var(--text-2)]'
           }`}
         >
           {value === o.id && (
-            <motion.span layoutId={layoutId} transition={fade} className="absolute inset-0 rounded-[3px] bg-[var(--accent)]" />
+            <motion.span layoutId={layoutId} transition={fade} className="absolute inset-0 rounded-lg bg-[#fff4ea]/[0.08]" />
           )}
           <span className="relative">{o.label}</span>
         </button>
@@ -72,7 +72,6 @@ function Segmented<T extends string>({
     </div>
   );
 }
-
 
 export default function Settings() {
   const { t, settings, set, snapshot } = useApp();

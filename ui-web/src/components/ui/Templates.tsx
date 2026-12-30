@@ -44,10 +44,8 @@ export function Kpi({
         <div className="min-w-0">
           <p className={`text-[10.5px] uppercase tracking-[0.14em] ${hot ? 'text-[color-mix(in_srgb,var(--accent-ink)_80%,transparent)]' : 'text-[var(--text-dim)]'}`}>{label}</p>
           <div className="mt-1.5 flex items-baseline gap-1.5">
-            <span dir="ltr" className="flex items-baseline gap-1">
-              <span className={`num text-[26px] font-semibold leading-none ${hot ? 'text-[var(--accent-ink-strong)]' : 'text-[var(--text-strong)]'}`}>{value}</span>
-              {unit && <span className={`text-[10.5px] ${hot ? 'text-[color-mix(in_srgb,var(--accent-ink)_80%,transparent)]' : 'text-[var(--text-dim)]'}`}>{unit}</span>}
-            </span>
+            <span className={`num text-[26px] font-semibold leading-none ${hot ? 'text-[var(--accent-ink-strong)]' : 'text-[var(--text-strong)]'}`}>{value}</span>
+            {unit && <span className={`text-[10.5px] ${hot ? 'text-[color-mix(in_srgb,var(--accent-ink)_80%,transparent)]' : 'text-[var(--text-dim)]'}`}>{unit}</span>}
           </div>
           {footer && <p className={`mt-1.5 truncate text-[10.5px] ${hot ? 'text-[color-mix(in_srgb,var(--accent-ink)_70%,transparent)]' : 'text-[var(--text-dim)]'}`}>{footer}</p>}
         </div>
@@ -117,10 +115,8 @@ export function Hero({
           <h2 className="mt-1 truncate text-[19px] font-semibold tracking-tight text-[var(--accent-ink-strong)]">{title}</h2>
           {value !== undefined && (
             <div className="mt-3 flex items-baseline gap-2">
-              <span dir="ltr" className="flex items-baseline gap-2">
-                <span className="num text-[38px] font-semibold leading-none text-[var(--accent-ink-strong)]">{value}</span>
-                {unit && <span className="text-[11px] text-[color-mix(in_srgb,var(--accent-ink)_85%,transparent)]">{unit}</span>}
-              </span>
+              <span className="num text-[38px] font-semibold leading-none text-[var(--accent-ink-strong)]">{value}</span>
+              {unit && <span className="text-[11px] text-[color-mix(in_srgb,var(--accent-ink)_85%,transparent)]">{unit}</span>}
             </div>
           )}
           {buttons && (
@@ -251,7 +247,7 @@ export function ClientCard({
   name: string;
   primary: ReactNode;
   secondary: string;
-  note?: ReactNode;
+  note?: string;
   stack?: boolean;
   // A program's own icon is drawn on the card's surface with nothing behind it.
   // The tile stays for the drawn glyphs the other screens use.
