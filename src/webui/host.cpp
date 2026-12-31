@@ -20,9 +20,19 @@
 #include <mutex>
 #include <string>
 
+#include <atomic>
+#include <cstdlib>
+#include <thread>
+
+#include <shellapi.h>
+
 #include "backend.h"
+#include "core/doctor.h"
+#include "core/relays.h"
 #include "core/snapshotjson.h"
+#include "core/vpn.h"
 #include "core/websocket.h"
+#include "ui/voicefix.h"
 #include "webui/appicon_png.h"
 
 using Microsoft::WRL::Callback;
@@ -37,6 +47,12 @@ ComPtr<ICoreWebView2Controller> g_controller;
 std::function<bool(std::string&)> g_startEngine;
 HWND g_hwnd = nullptr;
 bool g_closed = false;
+// The frame pump and the engine handle, set once by StartWebUi. The window's
+// own timer asks for a frame and the app's message loop delivers the WM_TIMER,
+// so the page is fed while the tray, the OSD and the hotkeys run.
+Backend* g_backend = nullptr;
+std::function<void()> g_tick;
+bool g_webStarted = false;
 
 // ---- the log -------------------------------------------------------------
 //
@@ -196,8 +212,17 @@ void PumpSnapshots(Backend* backend) {
         const std::string url = AppIconDataUrl(path->get<std::string>(), 32);
         if (!url.empty()) app["icon"] = url;
       }
-      json = doc.dump();
     }
+    // The pages that are not about the engine's counters. Every field here is
+    // the module's own answer, read on the window thread once a second, and the
+    // country list keeps its own 30-minute refresh while the window is open.
+    relays::Tick();
+    doc["speedTest"] = SpeedTestFrame(*backend);
+    doc["vpn"] = VpnFrame();
+    doc["vpnList"] = VpnListFrame();
+    doc["doctor"] = DoctorFrame();
+    doc["voice"] = VoiceFrame();
+    json = doc.dump();
   } catch (...) {
     // A frame that will not parse is not worth a crash or a blank screen: the
     // page gets the frame the engine produced, without icons.
@@ -226,12 +251,140 @@ std::deque<CommandJob> g_cmds;
 bool g_cmdStop = false;
 std::thread g_cmdThread;
 
+// ---- the pages that are not about the engine's counters -------------------
+//
+// Connection Doctor, the VPN and Voice Fix live in this process, not in the
+// engine: they are the same modules the built-in window drives, so the page
+// asks for them here and reads their own state back in the frame. Nothing is
+// duplicated and nothing is faked.
+Doctor g_doctor;
+
+// The Voice Fix download, exactly as the built-in window runs it: fetch the
+// official release, download it, check it against the hash GitHub publishes,
+// and only then offer to run it. The states are the same six.
+enum class VfDl { Idle = 0, Fetching = 3, Downloading = 4, Verifying = 5, Ready = 6, Failed = 7 };
+std::atomic<VfDl> g_vfState{VfDl::Idle};
+std::atomic<uint64_t> g_vfGot{0}, g_vfTotal{0};
+std::thread g_vfThread;
+std::mutex g_vfMtx;
+std::string g_vfErr, g_vfTag;
+std::wstring g_vfFile;
+
+// The five frames the page reads that are not built from the engine: the line
+// test's own state, the tunnel, the country list, the Doctor and Voice Fix.
+// Declared here because the frame is assembled above them in this file.
+nlohmann::json SpeedTestFrame(Backend& b);
+nlohmann::json VpnFrame();
+nlohmann::json VpnListFrame();
+nlohmann::json DoctorFrame();
+nlohmann::json VoiceFrame();
+
 std::string WideToUtf8(const std::wstring& w) {
   if (w.empty()) return std::string();
   const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
   std::string out((size_t)n, '\0');
   WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), out.data(), n, nullptr, nullptr);
   return out;
+}
+
+// ---- the five frames -----------------------------------------------------
+
+nlohmann::json SpeedTestFrame(Backend& b) {
+  const LineTestInfo lt = b.lineTest();
+  return nlohmann::json{{"phase", lt.phase},
+                        {"running", b.measuringLine()},
+                        {"downMbps", lt.downBps * 8.0 / 1e6},
+                        {"upMbps", lt.upBps * 8.0 / 1e6},
+                        {"at", (int64_t)(lt.atUnix * 1000.0)},
+                        {"fail", lt.failCode}};
+}
+
+nlohmann::json VpnFrame() {
+  const char* errKey = vpn::ErrorKey();
+  const char* probKey = vpn::ProblemKey();
+  return nlohmann::json{{"state", (int)vpn::GetState()},
+                        {"stage", (int)vpn::GetStage()},
+                        {"stageRelay", vpn::StageRelay()},
+                        {"transport", vpn::StageTransport()},
+                        {"lastTransport", vpn::LastTransport()},
+                        {"mode", vpn::Mode()},
+                        {"configured", vpn::Configured()},
+                        {"relay", vpn::RelayHost()},
+                        {"detail", vpn::Detail()},
+                        {"error", errKey ? errKey : ""},
+                        {"problem", probKey ? probKey : ""},
+                        {"ovpn", vpn::OvpnAvailable()}};
+}
+
+nlohmann::json VpnListFrame() {
+  const relays::Snapshot rs = relays::Current();
+  nlohmann::json countries = nlohmann::json::array();
+  for (const auto& c : rs.countries) {
+    countries.push_back(nlohmann::json{{"code", c.code}, {"name", c.name}, {"relays", c.relays}});
+  }
+  return nlohmann::json{{"have", rs.have},
+                        {"stale", rs.stale},
+                        {"relays", rs.relays},
+                        {"selected", relays::SelectedCode()},
+                        {"fetchedAt", (int64_t)(rs.fetchedAt * 1000)},
+                        {"error", relays::LastError()},
+                        {"host", relays::LastHost()},
+                        {"countries", countries}};
+}
+
+nlohmann::json DoctorFrame() {
+  const DoctorSnapshot s = g_doctor.snapshot();
+  nlohmann::json targets = nlohmann::json::array();
+  const DoctorTarget* rows[3] = {&s.in.gw, &s.in.net[0], &s.in.net[1]};
+  for (const DoctorTarget* t : rows) {
+    if (!t || t->addr.empty()) continue;
+    targets.push_back(nlohmann::json{{"label", t->label},
+                                     {"addr", t->addr},
+                                     {"sent", t->sent},
+                                     {"lost", t->lost},
+                                     {"avg", t->avg},
+                                     {"jitter", t->jitter},
+                                     {"max", t->maxMs},
+                                     {"lossPct", t->lossPct()}});
+  }
+  const char* key = VerdictKey(s.verdict);
+  return nlohmann::json{{"running", s.running},
+                        {"done", s.done},
+                        {"progress", s.progress},
+                        {"verdict", (int)s.verdict},
+                        {"verdictKey", key ? key : ""},
+                        {"adapter", s.adapter},
+                        {"wifi", s.in.wifi},
+                        {"haveGateway", s.in.haveGateway},
+                        {"targets", targets}};
+}
+
+nlohmann::json VoiceFrame() {
+  // The install check reads the registry and the disk, so it is done once every
+  // five seconds rather than once a frame.
+  static TalkUInfo info;
+  static double lastScan = -1000.0;
+  const double now = (double)GetTickCount64() / 1000.0;
+  if (now - lastScan > 5.0) {
+    info = DetectTalkU();
+    lastScan = now;
+  }
+  std::string err, tag, file;
+  {
+    std::lock_guard<std::mutex> lk(g_vfMtx);
+    err = g_vfErr;
+    tag = g_vfTag;
+    file = WideToUtf8(g_vfFile);
+  }
+  return nlohmann::json{{"installed", info.installed},
+                        {"version", WideToUtf8(info.version)},
+                        {"path", WideToUtf8(info.exe)},
+                        {"state", (int)g_vfState.load()},
+                        {"got", (int64_t)g_vfGot.load()},
+                        {"total", (int64_t)g_vfTotal.load()},
+                        {"tag", tag},
+                        {"error", err},
+                        {"file", file}};
 }
 
 // One line per command in %APPDATA%\FlowLock\webui.log: what the page asked,
@@ -255,11 +408,21 @@ std::string RunCommand(Backend& b, const CommandJob& job) {
     out["state"] = nlohmann::json{{"started", started}, {"engine", b.running()}};
     if (!started) out["error"] = err.empty() ? "the engine did not start" : err;
   } else if (job.cmd == "gameMode.on") {
-    b.engage(b.detectedGame(), false);
-    const bool on = b.engaged();
-    out["ok"] = on;
-    out["state"] = nlohmann::json{{"gameMode", on}};
-    if (!on) out["error"] = "the engine did not take it";
+    // Never without a game. Engine::engage falls back to whatever the detector
+    // has, and with nothing detected that means engaging with an empty game and
+    // holding the line back for no reason. The built-in window refuses this
+    // case, and so does this one.
+    const std::string game = b.detectedGame();
+    if (game.empty()) {
+      out["state"] = nlohmann::json{{"gameMode", b.engaged()}};
+      out["error"] = "no game is detected";
+    } else {
+      b.engage(game, false);
+      const bool on = b.engaged();
+      out["ok"] = on;
+      out["state"] = nlohmann::json{{"gameMode", on}};
+      if (!on) out["error"] = "the engine did not take it";
+    }
   } else if (job.cmd == "gameMode.off") {
     // The page's Exit is the same order the engine's own UI sends: disengage,
     // then report what the engine says it is now doing.
@@ -286,14 +449,219 @@ std::string RunCommand(Backend& b, const CommandJob& job) {
     out["ok"] = chose;
     out["state"] = nlohmann::json{{"path", chose ? WideToUtf8(file) : std::string()}};
     if (!chose) out["error"] = "nothing was chosen";
+  } else if (job.cmd == "app.builtin") {
+    // The built-in window, on request: some things will always live there, and
+    // he must not be locked out of his own app. The host does not create it -
+    // it asks the app's own message loop to, so the window is built on the
+    // thread that owns it. The message number is WM_APP + 5 in main.cpp.
+    HWND tray = FindWindowW(L"FlowLockTrayWnd", L"FlowLock");
+    const bool posted = tray && PostMessageW(tray, WM_APP + 5, 0, 0);
+    out["ok"] = posted;
+    out["state"] = nlohmann::json{{"window", "builtin"}};
+    if (!posted) out["error"] = "the app window could not be asked to open";
   } else if (job.cmd == "app.rule") {
     // Block or unblock one program. The flag is the same one the app's own
     // switch writes, and the page does not flip anything itself: the next frame
     // carries the program's blocked state, so a rule that did not save shows as
     // not saved.
-    b.setAppRule(job.arg, job.on);
-    out["ok"] = true;
+    // The answer is whether the rule is really set now, read back through the
+    // same config the engine enforces, not an assumption that the call worked.
+    const bool took = b.setAppRule(job.arg, job.on);
+    out["ok"] = took;
     out["state"] = nlohmann::json{{"exe", job.arg}, {"blocked", job.on}};
+    if (!took) {
+      out["error"] = job.arg.empty() ? std::string("no program was named")
+                                     : std::string("the rule did not save");
+    }
+  } else if (job.cmd == "speedtest.run") {
+    // The same measurement the app's own Measure button starts, from the same
+    // engine. A run already in flight is answered as such, not queued twice.
+    const bool accepted = b.measureLineNow();
+    out["ok"] = accepted;
+    out["state"] = nlohmann::json{{"running", b.measuringLine()}};
+    if (!accepted) out["error"] = "a line test is already running";
+  } else if (job.cmd == "vpn.connect") {
+    // The country the page picked, then the same Start the built-in window
+    // calls. Start returns as soon as the worker is running, so this answer
+    // means "a connect began", and the frame says what it is doing.
+    if (!job.arg.empty()) relays::Select(job.arg);
+    const std::string id = vpn::LocationId();
+    if (id.empty()) {
+      out["error"] = "no country is chosen";
+    } else {
+      const bool started = vpn::Start(id);
+      out["ok"] = started;
+      out["state"] = nlohmann::json{{"vpn", (int)vpn::GetState()}, {"country", id}};
+      if (!started) {
+        const char* why = vpn::ProblemKey();
+        out["error"] = (why && why[0]) ? std::string(why) : std::string("the tunnel did not start");
+      }
+    }
+  } else if (job.cmd == "vpn.disconnect") {
+    vpn::Stop();
+    const int state = (int)vpn::GetState();
+    out["ok"] = state != (int)vpn::State::Connected;
+    out["state"] = nlohmann::json{{"vpn", state}};
+    if (!out["ok"].get<bool>()) out["error"] = "the tunnel is still up";
+  } else if (job.cmd == "vpn.refresh") {
+    // The country list's own refresh, in the background: the page reads the
+    // result from the frame, never from this answer.
+    relays::RefreshAsync();
+    out["ok"] = true;
+    out["state"] = nlohmann::json{{"refreshing", true}};
+  } else if (job.cmd == "vpn.mode") {
+    if (job.arg == "l2tp" || job.arg == "ovpn") vpn::SetMode(job.arg);
+    const std::string now = vpn::Mode();
+    out["ok"] = now == job.arg;
+    out["state"] = nlohmann::json{{"mode", now}};
+    if (!out["ok"].get<bool>()) out["error"] = "the transport did not change";
+  } else if (job.cmd == "doctor.run") {
+    int secs = job.arg.empty() ? 12 : std::atoi(job.arg.c_str());
+    if (secs < 5) secs = 5;
+    if (secs > 60) secs = 60;
+    g_doctor.start(secs);
+    out["ok"] = true;
+    out["state"] = nlohmann::json{{"doctor", "running"}, {"seconds", secs}};
+  } else if (job.cmd == "doctor.cancel") {
+    g_doctor.cancel();
+    out["ok"] = true;
+  } else if (job.cmd == "history.apps") {
+    nlohmann::json apps = nlohmann::json::array();
+    for (const auto& a : b.historyApps()) apps.push_back(a);
+    out["ok"] = true;
+    out["state"] = nlohmann::json{{"apps", apps}};
+  } else if (job.cmd == "history.app") {
+    nlohmann::json days = nlohmann::json::array();
+    for (const auto& d : b.appHistory(job.arg)) {
+      days.push_back(nlohmann::json{{"day", d.day}, {"down", d.down}, {"up", d.up}});
+    }
+    out["ok"] = true;
+    out["state"] = nlohmann::json{{"app", job.arg}, {"days", days}};
+  } else if (job.cmd == "history.connections") {
+    nlohmann::json conns = nlohmann::json::array();
+    for (const auto& e : b.recentConnections(200)) {
+      conns.push_back(nlohmann::json{{"ts", e.ts},
+                                     {"app", e.app},
+                                     {"remote", e.remote},
+                                     {"port", e.remotePort},
+                                     {"verdict", (int)e.verdict},
+                                     {"rule", e.rule}});
+    }
+    out["ok"] = true;
+    out["state"] = nlohmann::json{{"connections", conns}};
+  } else if (job.cmd == "history.export") {
+    // Both CSVs into the user's Downloads folder, which is where he would look
+    // for them. The engine writes them when the service owns the data.
+    PWSTR downloads = nullptr;
+    std::wstring dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &downloads))) {
+      dir = downloads;
+      CoTaskMemFree(downloads);
+    }
+    std::string err;
+    const bool wrote = !dir.empty() && b.exportTo(WideToUtf8(dir), err);
+    out["ok"] = wrote;
+    out["state"] = nlohmann::json{{"dir", WideToUtf8(dir)}};
+    if (!wrote) out["error"] = err.empty() ? std::string("the files could not be written") : err;
+  } else if (job.cmd == "voice.download") {
+    const VfDl now = g_vfState.load();
+    if (now == VfDl::Fetching || now == VfDl::Downloading || now == VfDl::Verifying) {
+      out["error"] = "a download is already running";
+    } else {
+      {
+        std::lock_guard<std::mutex> lk(g_vfMtx);
+        g_vfErr.clear();
+        g_vfTag.clear();
+      }
+      g_vfGot = 0;
+      g_vfTotal = 0;
+      g_vfState = VfDl::Fetching;
+      if (g_vfThread.joinable()) g_vfThread.join();
+      g_vfThread = std::thread([] {
+        TalkURelease rel;
+        std::string err;
+        if (!FetchTalkURelease(rel, err)) {
+          {
+            std::lock_guard<std::mutex> lk(g_vfMtx);
+            g_vfErr = err;
+          }
+          g_vfState = VfDl::Failed;
+          return;
+        }
+        {
+          std::lock_guard<std::mutex> lk(g_vfMtx);
+          g_vfTag = rel.tag;
+        }
+        g_vfState = VfDl::Downloading;
+        const std::wstring outFile = TalkUDownloadPath();
+        if (!DownloadTalkU(rel, outFile, &g_vfGot, &g_vfTotal, err)) {
+          {
+            std::lock_guard<std::mutex> lk(g_vfMtx);
+            g_vfErr = err;
+          }
+          g_vfState = VfDl::Failed;
+          return;
+        }
+        g_vfState = VfDl::Verifying;
+        std::string hex;
+        if (!Sha256FileHex(outFile, hex, err) || hex != rel.sha256) {
+          DeleteFileW(outFile.c_str());
+          {
+            std::lock_guard<std::mutex> lk(g_vfMtx);
+            g_vfErr = hex.empty()
+                          ? err
+                          : "the downloaded file does not match the hash GitHub publishes - deleted it, "
+                            "nothing was installed";
+          }
+          g_vfState = VfDl::Failed;
+          return;
+        }
+        {
+          std::lock_guard<std::mutex> lk(g_vfMtx);
+          g_vfFile = outFile;
+        }
+        g_vfState = VfDl::Ready;
+      });
+      out["ok"] = true;
+      out["state"] = nlohmann::json{{"voice", (int)g_vfState.load()}};
+    }
+  } else if (job.cmd == "voice.run") {
+    // The verified file only, and only once its hash matched. This is the same
+    // ShellExecute the built-in window does: TalkU's own installer, visibly.
+    // With nothing downloaded but TalkU already on the machine, the same press
+    // opens TalkU itself, which is the only thing left to do there.
+    std::wstring file;
+    {
+      std::lock_guard<std::mutex> lk(g_vfMtx);
+      file = g_vfFile;
+    }
+    if (!file.empty() && g_vfState.load() == VfDl::Ready) {
+      const HINSTANCE ran = ShellExecuteW(g_hwnd, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      out["ok"] = ((INT_PTR)ran > 32);
+      out["state"] = nlohmann::json{{"ran", "installer"}};
+      if (!out["ok"].get<bool>()) out["error"] = "Windows did not start the installer";
+    } else {
+      const TalkUInfo found = DetectTalkU();
+      if (found.installed && !found.exe.empty()) {
+        const HINSTANCE ran = ShellExecuteW(g_hwnd, L"open", found.exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        out["ok"] = ((INT_PTR)ran > 32);
+        out["state"] = nlohmann::json{{"ran", "talku"}};
+        if (!out["ok"].get<bool>()) out["error"] = "Windows did not start TalkU";
+      } else {
+        out["error"] = "nothing verified to run";
+      }
+    }
+  } else if (job.cmd == "voice.discard") {
+    std::wstring file;
+    {
+      std::lock_guard<std::mutex> lk(g_vfMtx);
+      file = g_vfFile;
+      g_vfFile.clear();
+      g_vfErr.clear();
+    }
+    if (!file.empty()) DeleteFileW(file.c_str());
+    g_vfState = VfDl::Idle;
+    out["ok"] = true;
   } else {
     out["error"] = "unknown command";
   }
@@ -377,17 +745,23 @@ void CloseWebView() {
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   switch (msg) {
+    case WM_GETMINMAXINFO: {
+      // The page is laid out for a window, not a postcard: below this the cards
+      // overlap and the numbers wrap mid-figure. A 1366x768 laptop at 150%
+      // scaling gives about 910x512 of usable width, so the floor is what that
+      // screen can actually give.
+      auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
+      const UINT dpi = GetDpiForWindow(hwnd);
+      mm->ptMinTrackSize.x = MulDiv(880, (int)dpi, 96);
+      mm->ptMinTrackSize.y = MulDiv(600, (int)dpi, 96);
+      return 0;
+    }
     case WM_SIZE:
-      // Minimised is the same thing as hidden for our purposes: the window is
-      // not on screen, so the browser behind it should not be running.
+      // Minimised puts the window away the same way closing it does: the page
+      // and the browser go, the app and the engine stay. The tray brings it
+      // back, exactly as it does for the built-in window.
       if (wp == SIZE_MINIMIZED) {
-        // As if it is not running at all: the page goes, the browser goes, and
-        // so does this process. What keeps shaping is the engine's service,
-        // which was never in this process to begin with. Opening FlowLock again
-        // starts the window back up and it comes back on the tab it left.
-        StopWebView("window minimised");
-        LogLine("window minimised: the window process is exiting; the engine service keeps running");
-        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        HideWebUi();
       } else if (g_controller) {
         Resize();
       }
@@ -403,7 +777,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     case WM_TIMER:
-      if (wp == kSnapTimer) return 0;  // handled by the owner's timer callback
+      // The frame the page reads. Delivered by the app's own message loop, so
+      // the page keeps being fed while the tray, the timers, the hotkeys and
+      // the OSD run underneath it.
+      if (wp == kSnapTimer) {
+        if (g_tick) g_tick();
+        return 0;
+      }
       break;
     case kReplyMessage: {
       // Handed to the page from the window thread, which is where WebView2
@@ -418,9 +798,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_CLOSE:
-      KillTimer(hwnd, kSnapTimer);
-      CloseWebView();
-      DestroyWindow(hwnd);
+      // Closing the window puts it away; it does not end the app. The tray's
+      // Quit is the way out, in both builds.
+      HideWebUi();
       return 0;
     case WM_DESTROY:
       PostQuitMessage(0);
@@ -433,9 +813,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 }  // namespace
 
-int RunWebUiWindow(HINSTANCE instance, Backend& backend, const std::wstring& distDir,
-                   std::function<bool(std::string&)> startEngine, std::string* err) {
+bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDir,
+                std::function<bool(std::string&)> startEngine, std::string* err) {
   g_startEngine = std::move(startEngine);
+  // The window reads one frame a second from this engine, and the frame is
+  // pumped by this window's own timer, which the app's message loop delivers.
+  g_backend = &backend;
+  g_tick = [&backend] { PumpSnapshots(&backend); };
   OpenLog();
   LogLine("--- FlowLock web UI ---");
   LogLine("build: " + std::string(FLOWLOCK_VERSION));
@@ -460,7 +844,7 @@ int RunWebUiWindow(HINSTANCE instance, Backend& backend, const std::wstring& dis
       &feedErr);
   if (!started) {
     if (err) *err = "feed: " + feedErr;
-    return 1;
+    return false;
   }
 
   WNDCLASSEXW wc{};
@@ -493,7 +877,7 @@ int RunWebUiWindow(HINSTANCE instance, Backend& backend, const std::wstring& dis
   if (!g_hwnd) {
     if (err) *err = "window creation failed";
     g_feed.stop();
-    return 1;
+    return false;
   }
 
   PumpSnapshots(&backend);
@@ -519,14 +903,8 @@ int RunWebUiWindow(HINSTANCE instance, Backend& backend, const std::wstring& dis
                 L"FlowLock needs the WebView2 runtime", MB_ICONWARNING | MB_OK);
     if (err) *err = "WebView2 runtime not found";
     g_feed.stop();
-    return 1;
+    return false;
   }
-  // The timer above is pumped by the message loop below; WM_TIMER is consumed
-  // here so the snapshot thread never blocks on the window thread.
-  struct TimerPump {
-    static void Tick(HWND hwnd, Backend* b) { PumpSnapshots(b); }
-  };
-
   g_cmdThread = std::thread(CommandLoop, &backend);
 
   ShowWindow(g_hwnd, SW_SHOW);
@@ -554,7 +932,7 @@ int RunWebUiWindow(HINSTANCE instance, Backend& backend, const std::wstring& dis
                 L"FlowLock could not start its browser", MB_ICONWARNING | MB_OK);
     if (err) *err = "WebView2 data folder could not be created";
     g_feed.stop();
-    return 1;
+    return false;
   }
   const std::wstring bundled = BundledRuntime();
   LogLine(std::string("bundled runtime: ") +
@@ -647,8 +1025,21 @@ int RunWebUiWindow(HINSTANCE instance, Backend& backend, const std::wstring& dis
                               [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
                                 LPWSTR uri = nullptr;
                                 if (SUCCEEDED(a->get_Uri(&uri)) && uri) {
-                                  LogLine("nav starting: " + WideToUtf8(uri));
+                                  const std::wstring u(uri);
                                   CoTaskMemFree(uri);
+                                  LogLine("nav starting: " + WideToUtf8(u));
+                                  // The window is the app. Anything that is not
+                                  // its own page is opened in his browser
+                                  // instead of replacing the interface, so a
+                                  // link in the page can never turn the app
+                                  // into a browser with our chrome around it.
+                                  const bool ours = u.rfind(L"https://flowlock.local/", 0) == 0 ||
+                                                    u.rfind(L"file:///", 0) == 0;
+                                  if (!ours) {
+                                    a->put_Cancel(TRUE);
+                                    ShellExecuteW(g_hwnd, L"open", u.c_str(), nullptr, nullptr,
+                                                  SW_SHOWNORMAL);
+                                  }
                                 }
                                 return S_OK;
                               })
@@ -702,20 +1093,38 @@ int RunWebUiWindow(HINSTANCE instance, Backend& backend, const std::wstring& dis
   }
   };
   g_startWebView();
+  g_webStarted = true;
+  return true;
+}
 
-  MSG msg{};
-  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    if (msg.hwnd == g_hwnd && msg.message == WM_TIMER && msg.wParam == kSnapTimer) {
-      TimerPump::Tick(g_hwnd, &backend);
-      continue;
-    }
-    TranslateMessage(&msg);
-    DispatchMessageW(&msg);
-  }
+bool WebUiStarted() { return g_webStarted; }
 
+void ShowWebUi() {
+  if (!g_hwnd) return;
+  // Showing the window is what restarts the page: the WndProc's WM_SHOWWINDOW
+  // builds the browser again when it is gone, so one path does both.
+  ShowWindow(g_hwnd, SW_SHOW);
+  SetForegroundWindow(g_hwnd);
+  SetTimer(g_hwnd, kSnapTimer, kSnapEveryMs, nullptr);
+}
+
+void HideWebUi() {
+  if (!g_hwnd) return;
+  // The page and the browser go, the app and the engine stay. The tray is what
+  // brings it back, which is the same behaviour the built-in window has.
+  StopWebView("window put away");
+  ShowWindow(g_hwnd, SW_HIDE);
+}
+
+void StopWebUi() {
+  if (!g_webStarted) return;
+  g_webStarted = false;
   // Order matters: the page stops first, then the command thread, then the
-  // feed, then the job closes with the process and takes any WebView2 process
-  // with it.
+  // feed, then the window. The job handle is deliberately NOT closed here: the
+  // process belongs to the job, and closing the last handle to a job with
+  // KILL_ON_JOB_CLOSE terminates every process in it, including this one.
+  // Windows closes it when the process ends, which is when the WebView2 tree
+  // should go.
   CloseWebView();
   {
     std::lock_guard<std::mutex> lk(g_cmdMu);
@@ -724,12 +1133,10 @@ int RunWebUiWindow(HINSTANCE instance, Backend& backend, const std::wstring& dis
   g_cmdCv.notify_all();
   if (g_cmdThread.joinable()) g_cmdThread.join();
   g_feed.stop();
-  // The job handle is deliberately NOT closed here. The process belongs to the
-  // job, and closing the last handle to a job with KILL_ON_JOB_CLOSE terminates
-  // every process in it - including this one. Closing it here killed the app the
-  // moment this function returned, so a page that failed to start took the whole
-  // program down instead of falling back to the built-in window. Windows closes
-  // the handle when the process ends, which is when the WebView2 tree should go.
-  (void)job;
-  return 0;
+  g_tick = nullptr;
+  g_backend = nullptr;
+  if (g_hwnd) {
+    DestroyWindow(g_hwnd);
+    g_hwnd = nullptr;
+  }
 }
