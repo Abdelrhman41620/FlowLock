@@ -41,3 +41,7 @@ before anything is downloaded. One section per version, `## <version>`.
 - The line beside an app is its own heartbeat now: it rises with that app's traffic, and goes flat and quiet when the app is idle.
 - The title bar is the same glass as the rest of the window, in dark and light.
 - Settings shows the update card: the version on this PC, the check, and what a newer version changes.
+
+## Open items (internal, not part of the release)
+
+- The v2.0.4 release tag points at main's head rather than at the commit it was built from (35097c7), so the tag does not reproduce the installer that is attached to it. Correcting it needs a push route and the four junk files cleaned up first. Found 2026-12-31.
