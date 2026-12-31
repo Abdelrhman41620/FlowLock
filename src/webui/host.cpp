@@ -189,6 +189,15 @@ std::wstring FileUrl(const std::wstring& path) {
   return url;
 }
 
+// The five frames the page reads that are not built from the engine: the line
+// test's own state, the tunnel, the country list, the Doctor and Voice Fix.
+// Declared here because the frame is assembled above them in this file.
+nlohmann::json SpeedTestFrame(Backend& b);
+nlohmann::json VpnFrame();
+nlohmann::json VpnListFrame();
+nlohmann::json DoctorFrame();
+nlohmann::json VoiceFrame();
+
 void PumpSnapshots(Backend* backend) {
   // One frame per tick, built on the window thread and handed to the feed as a
   // finished string: the engine is never read from the socket thread. Step one
@@ -270,14 +279,6 @@ std::mutex g_vfMtx;
 std::string g_vfErr, g_vfTag;
 std::wstring g_vfFile;
 
-// The five frames the page reads that are not built from the engine: the line
-// test's own state, the tunnel, the country list, the Doctor and Voice Fix.
-// Declared here because the frame is assembled above them in this file.
-nlohmann::json SpeedTestFrame(Backend& b);
-nlohmann::json VpnFrame();
-nlohmann::json VpnListFrame();
-nlohmann::json DoctorFrame();
-nlohmann::json VoiceFrame();
 
 std::string WideToUtf8(const std::wstring& w) {
   if (w.empty()) return std::string();
