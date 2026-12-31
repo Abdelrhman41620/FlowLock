@@ -3042,11 +3042,12 @@ void Engine::engage(const std::string& game, bool autoMode) {
   engaged_ = true;
 }
 
-void Engine::setAppRule(const std::string& exe, bool block) {
-  if (exe.empty()) return;
+bool Engine::setAppRule(const std::string& exe, bool block) {
+  if (exe.empty()) return false;
   std::lock_guard<std::mutex> lk(cfg_.m);
   cfg_.rules[exe].block = block;
   cfg_.dirty = true;
+  return true;
 }
 
 void Engine::disengage() {
