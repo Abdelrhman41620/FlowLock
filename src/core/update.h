@@ -26,6 +26,10 @@ struct Info {
   bool unpublished = false;
   std::string version;  // what the feed offers
   std::string url;      // absolute download URL of the installer
+  // The same installer on the project's own site, when the feed names one. It is
+  // tried only when the primary fails, and it is checked against the same hash
+  // and signature, so a mirror can never hand us a different file.
+  std::string mirror;
   std::string sha256;   // lowercase hex
   std::string sig;      // lowercase hex, raw r||s
   long long size = 0;
