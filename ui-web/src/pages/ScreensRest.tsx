@@ -1,542 +1,499 @@
+import type { ReactNode } from 'react';
 import { motion } from 'framer-motion';
-import { Activity, Check, Gamepad2, Gauge, Globe, History, ListFilter, Mic, MonitorPlay, RefreshCw, Server, ShieldCheck, SlidersHorizontal, Stethoscope, Wifi } from 'lucide-react';
+import { Check, Minus } from 'lucide-react';
 import { useApp } from '../lib/app-state';
-import { fmtAgo } from '../lib/format';
-import { heroGroup, heroItem, rowGroup, rowItem, secondaryGroup } from '../lib/motion';
-import { Bars, ClientCard, Hero, Kpi, Panel, Ring, SectionCard } from '../components/ui/Templates';
+import { heroGroup, heroItem, secondaryGroup, rowGroup, rowItem } from '../lib/motion';
+import { BarRow, Hero, Kpi, Panel, SectionCard } from '../components/ui/Templates';
 import AnimatedNumber from '../components/ui/AnimatedNumber';
+import { fmtMbps } from '../lib/format';
 
+// The seven pages after the Core four. Every one of them draws only what the
+// engine actually reports, and says so plainly where it reports nothing: a page
+// with no data is an empty page with a sentence, never a plausible figure.
+
+function size(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0';
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(0)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+
+function uptime(sec: number | null) {
+  if (sec === null || !Number.isFinite(sec)) return null;
+  return sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.floor((sec % 3600) / 60)} m` : `${Math.floor(sec / 60)} m`;
+}
+
+// A page that has nothing measured to show says why, in the same voice the
+// engine-offline state uses. It never fills the space with a made-up number.
+function StateNote({ title, body, footer }: { title: string; body: string; footer?: string }) {
+  return (
+    <Panel className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+      <p className="text-[13px] text-[var(--text-2)]">{title}</p>
+      <p className="max-w-[52ch] text-[11px] leading-relaxed text-[var(--text-dim)]">{body}</p>
+      {footer && <p className="mt-1 text-[10px] text-[var(--text-faint)]">{footer}</p>}
+    </Panel>
+  );
+}
+
+// Label/value rows, for facts the engine hands over directly.
+function Facts({ rows, fill = false }: { rows: [string, string][]; fill?: boolean }) {
+  return (
+    <div className={`divide-y divide-[#fff4ea]/[0.06] ${fill ? 'flex min-h-0 flex-1 flex-col justify-between' : ''}`}>
+      {rows.map(([k, v]) => (
+        <p key={k} className="flex items-center justify-between gap-3 py-2 text-[11.5px]">
+          <span className="text-[var(--text-dim)]">{k}</span>
+          <span className="num truncate text-[var(--text-2)]">{v}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+// Shared state handling: the same three facts, the same three sentences, on
+// every page. Returns null when the engine is connected and a frame is here, so
+// the page draws itself.
+function useEngineGate() {
+  const { settings, frame, live, engineState, still, t } = useApp();
+  const ar = settings.lang === 'ar';
+  const waiting = engineState === 'unknown' || (engineState === 'connected' && !frame);
+  const absent = engineState === 'offline';
+  const gate = (absentState: ReactNode, waitingState: ReactNode) => {
+    if (absent) return <Panel variant={heroItem} className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+      <motion.div
+        initial={still ? false : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: still ? 0 : 0.5, ease: [0.22, 1, 0.36, 1] }}
+        className="flex flex-col items-center gap-3"
+      >
+        <span className="flex h-8 items-center gap-2 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-3 text-[11px] text-[var(--text-2)]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-faint)]" />
+          {t('top.disconnected')}
+        </span>
+        <div>
+          <p className="text-[13px] text-[var(--text-2)]">{ar ? 'لا قياسات والمحرك متوقف' : 'No readings while the engine is not running'}</p>
+          <p className="mt-1 text-[11px] text-[var(--text-dim)]">{ar ? 'لن يُملأ مكانها بأرقام' : 'Nothing is filled in its place'}</p>
+        </div>
+      </motion.div>
+      {absentState}
+    </Panel>;
+    if (waiting) return <StateNote
+      title={ar ? 'بانتظار المحرك' : 'Waiting for the engine'}
+      body={ar ? 'لم يصل أي قياس بعد، ولن تُعرض أرقام بديلة' : 'No measurement has arrived yet, and nothing is filled in its place'}
+    />;
+    return null;
+  };
+  return { ar, frame, engineState, still, gate };
+}
+
+// ---- Speed Test ----------------------------------------------------------
+// There is no speed-test command in the host, so there is nothing to start and
+// nothing measured. The page says that instead of drawing a dial that moves.
 export function SpeedTestScreen() {
-  const { settings, snapshot } = useApp();
-  const ar = settings.lang === 'ar';
-  const steps = [ar ? 'البينغ' : 'Ping', ar ? 'التنزيل' : 'Download', ar ? 'الرفع' : 'Upload', ar ? 'النتيجة' : 'Results'];
-
+  const { ar, frame, gate } = useEngineGate();
+  const gated = gate(null, null);
+  if (gated) return gated;
+  const up = uptime(frame?.engine.uptimeSec ?? null);
   return (
-    <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid grid-cols-12 gap-3">
-        <div className="col-span-7">
-          <Hero eyebrow={ar ? 'هذا الجهاز' : 'This PC'} title={ar ? 'اختبار السرعة' : 'Speed Test'} buttons={[{ label: ar ? 'ابدأ الاختبار' : 'Start test', primary: true }, { label: ar ? 'الراوتر' : 'Router' }]}>
-            <div className="mt-4 flex items-center gap-5">
-              <Ring value={100} size={124} tone="light" label={ar ? 'النتيجة' : 'done'} />
-              <ol className="space-y-1.5">
-                {steps.map((s, i) => (
-                  <li key={s} className="flex items-center gap-2 text-[11.5px] text-[var(--accent-ink)]">
-                    <span className="grid h-4 w-4 place-items-center rounded-full border border-[color-mix(in_srgb,var(--accent-ink)_40%,transparent)] text-[9px]">
-                      {i < 3 ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : i + 1}
-                    </span>
-                    {s}
-                  </li>
-                ))}
-              </ol>
-            </div>
-            <div className="mt-4 grid grid-cols-3 gap-3 border-t border-[color-mix(in_srgb,var(--accent-ink)_20%,transparent)] pt-3">
-              {([
-                [ar ? 'التنزيل' : 'Download', 486.2, 'Mbps', 1],
-                [ar ? 'الرفع' : 'Upload', 42.7, 'Mbps', 1],
-                [ar ? 'البينغ' : 'Ping', 12, 'ms', 0],
-              ] as [string, number, string, number][]).map(([l, v, u, dp]) => (
-                <div key={l}>
-                  <p className="num text-[17px] font-semibold text-[var(--accent-ink-strong)]">
-                    <AnimatedNumber value={v} fromZero format={(n) => n.toFixed(dp)} />
-                  </p>
-                  <p className="text-[9.5px] uppercase tracking-wider text-[color-mix(in_srgb,var(--accent-ink)_80%,transparent)]">{u}</p>
-                  <p className="mt-0.5 text-[10px] text-[color-mix(in_srgb,var(--accent-ink)_70%,transparent)]">{l}</p>
-                </div>
-              ))}
-            </div>
-          </Hero>
-        </div>
-
-        <SectionCard className="col-span-5" title={ar ? 'الاختبارات السابقة' : 'Previous runs'} hint={ar ? 'آخر سبعة' : 'The last seven'}>
-          <motion.div variants={rowGroup} initial="hidden" animate="show" className="divide-y divide-[#fff4ea]/[0.06]">
-            {snapshot.speedTest.history.slice(0, 7).map((run) => (
-              <motion.div key={run.id} variants={rowItem} className="flex items-center justify-between gap-2 py-2 text-[11px]">
-                <span className="text-[var(--text-dim)]">{fmtAgo(run.at)}</span>
-                <span className="flex items-center gap-1 text-[var(--text-dim)]">
-                  {run.target === 'pc' ? <Gauge className="h-3 w-3" /> : <Wifi className="h-3 w-3" />}
-                  {run.target === 'pc' ? (ar ? 'الجهاز' : 'PC') : ar ? 'الراوتر' : 'Router'}
-                </span>
-                <span className="num text-[var(--text-2)]">{run.downMbps.toFixed(0)}</span>
-                <span className="num text-[var(--text-dim)]">{run.upMbps.toFixed(0)}</span>
-                <span className="num text-[var(--text-dim)]">{run.pingMs.toFixed(0)} ms</span>
-              </motion.div>
-            ))}
-          </motion.div>
-        </SectionCard>
-
-        <Panel className="col-span-7 p-5">
-          <p className="label">{ar ? 'الجهاز مقابل الخط' : 'This PC against the line'}</p>
-          {[
-            { l: ar ? 'تنزيل' : 'Download', v: 486.2, cap: 500 },
-            { l: ar ? 'رفع' : 'Upload', v: 42.7, cap: 50 },
-          ].map((r) => (
-            <div key={r.l} className="mt-3">
-              <div className="flex items-baseline justify-between text-[11px]">
-                <span className="text-[var(--text-2)]">{r.l}</span>
-                <span className="num text-[var(--text-dim)]">
-                  <AnimatedNumber value={r.v} fromZero format={(n) => n.toFixed(1)} /> / {r.cap} Mbps
-                </span>
-              </div>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#fff4ea]/[0.08]">
-                <div className="h-full rounded-full bg-[color-mix(in_srgb,var(--accent)_75%,transparent)]" style={{ width: `${(r.v / r.cap) * 100}%` }} />
-              </div>
-            </div>
-          ))}
-          <p className="mt-3 border-t border-[#fff4ea]/[0.08] pt-2 text-[10.5px] text-[var(--text-dim)]">
-            {ar ? 'الخط 500/50، وهذا ما وصل إليه الجهاز منه.' : 'The line is 500/50. This is the part of it this PC reaches.'}
-          </p>
-        </Panel>
-        <Panel className="col-span-5 p-5">
-          <p className="label">{ar ? 'آخر اختبار للراوتر' : 'The last router run'}</p>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="num text-[26px] font-semibold leading-none text-[var(--text-strong)]">
-              <AnimatedNumber value={921} fromZero />
-            </span>
-            <span className="text-[10.5px] text-[var(--text-dim)]">Mbps</span>
-          </div>
-          <p className="mt-1.5 text-[10.5px] text-[var(--text-dim)]">{ar ? '٣ ساعات مضت · ٩١٨ رفع · ١ مللي' : '3 hours ago · 918 up · 1 ms'}</p>
-          <p className="mt-2 border-t border-[#fff4ea]/[0.08] pt-2 text-[10.5px] leading-relaxed text-[var(--text-dim)]">
-            {ar ? 'الراوتر ليس الحد هنا.' : 'The router is not the limit here.'}
-          </p>
-        </Panel>
-      </motion.div>
-    </div>
-  );
-}
-
-export function HistoryScreen() {
-  const { settings, snapshot } = useApp();
-  const ar = settings.lang === 'ar';
-  const days = [42, 61, 38, 74, 55, 83, 47, 66, 52, 71, 44, 59];
-
-  return (
-    <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid min-h-0 auto-rows-fr grid-cols-12 gap-3">
-        <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-12 grid grid-cols-4 gap-3">
-          <Kpi label={ar ? 'هذا الشهر' : 'This month'} value="310" unit="GB" footer={ar ? 'مستخدم' : 'used'} tone="burgundy" />
-          <Kpi label={ar ? 'اليوم' : 'Today'} value="12.4" unit="GB" footer={ar ? 'حتى الآن' : 'so far'} />
-          <Kpi label={ar ? 'اختبارات' : 'Runs'} value="7" footer={ar ? 'آخر ٣ أيام' : 'last 3 days'} />
-          <Kpi label={ar ? 'متوسط البينغ' : 'Average ping'} value="27" unit="ms" footer={ar ? 'كل الجلسات' : 'all sessions'} />
-        </motion.div>
-
-        <Panel className="col-span-12 p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <h3 className="text-[12.5px] font-medium text-[var(--text-strong)]">{ar ? 'الاستخدام باليوم' : 'Usage by day'}</h3>
-              <p className="mt-0.5 text-[10.5px] text-[var(--text-dim)]">{ar ? 'آخر ١٢ يوماً' : 'Last 12 days'}</p>
-            </div>
-            <div className="flex gap-1.5">
-              {[ar ? 'استخدام' : 'Usage', ar ? 'بينغ' : 'Ping'].map((f, i) => (
-                <button key={f} type="button" className={`h-7 rounded-lg border px-2.5 text-[10.5px] ${i === 0 ? 'border-[color-mix(in_srgb,var(--accent-line)_25%,transparent)] bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-ink)]' : 'border-[#fff4ea]/10 bg-[#fff4ea]/[0.04] text-[var(--text-dim)]'}`}>
-                  {f}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="mt-4">
-            <Bars values={days} labels={days.map((_, i) => `${i + 1}`)} />
-          </div>
-        </Panel>
-
-        <SectionCard className="col-span-12" title={ar ? 'الاختبارات' : 'Runs'} hint={ar ? 'كل اختبار مسجّل' : 'Every recorded run'}>
-          <div className="divide-y divide-[#fff4ea]/[0.06]">
-            {snapshot.speedTest.history.slice(0, 5).map((r) => (
-              <div key={r.id} className="flex items-center justify-between gap-3 py-2 text-[11.5px]">
-                <span className="text-[var(--text-dim)]">{fmtAgo(r.at)}</span>
-                <span className="text-[var(--text-dim)]">{r.server}</span>
-                <span className="num text-[var(--text-2)]">{r.downMbps.toFixed(1)} Mbps</span>
-                <span className="num text-[var(--text-dim)]">{r.upMbps.toFixed(1)} Mbps</span>
-                <span className="num text-[var(--text-dim)]">{r.pingMs} ms</span>
-              </div>
-            ))}
-          </div>
-        </SectionCard>
-      </motion.div>
-    </div>
-  );
-}
-
-export function DoctorScreen() {
-  const { settings } = useApp();
-  const ar = settings.lang === 'ar';
-  const cards = [
-    { t: ar ? 'مشاكل' : 'Issues', n: 0, d: ar ? 'لا شيء يمنع اللعب' : 'Nothing is in the way', tone: 'text-[var(--ok)]', icon: ShieldCheck,
-      items: ar ? ['المشغّل محمّل', 'لا تعارض مع Vanguard', 'لا حزم مفقودة في الاختبار'] : ['Driver loaded', 'No Vanguard conflict', 'No loss in the check'] },
-    { t: ar ? 'تحذيرات' : 'Warnings', n: 2, d: ar ? 'الراوتر يفقد حزماً' : 'The router drops packets', tone: 'text-[#f0c48a]', icon: Stethoscope,
-      items: ar ? ['فقدان 0.4% عند الراوتر', 'تذبذب 3.1 مللي ثانية'] : ['0.4% loss at the router', 'Jitter 3.1 ms'] },
-    { t: ar ? 'سليم' : 'Passed', n: 9, d: ar ? 'المشغّل والمسار' : 'Driver and path', tone: 'text-[#a8d8ff]', icon: Check,
-      items: ar ? ['البينغ 27 مللي', 'الخط 500/50', 'لا تطبيقات محجوبة'] : ['Ping 27 ms', 'Line 500/50', 'No apps blocked'] },
-  ];
-  return (
-    <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <motion.div variants={heroGroup} initial="hidden" animate="show" className="flex min-h-full flex-col gap-3">
-        <Panel className="p-5">
-          <p className="label">{ar ? 'الخلاصة' : 'In short'}</p>
-          <p className="mt-2 text-[15px] text-[var(--text-strong)]">
-            {ar ? 'الاتصال سليم. الراوتر هو من يفقد الحزم، لا التطبيق.' : 'The connection is healthy. The router is dropping packets, not the app.'}
-          </p>
-          <p className="mt-1 text-[11px] text-[var(--text-dim)]">
-            {ar ? 'الفحص استغرق ٢ ثانية وغطّى المشغّل والمسار والبينغ.' : 'The check took 2 s and covered the driver, the path and ping.'}
-          </p>
-        </Panel>
-        <div className="grid grid-cols-3 gap-3">
-          {cards.map((c) => (
-            <Panel key={c.t} className="p-5">
-              <div className="flex items-center justify-between">
-                <p className="text-[12px] text-[var(--text-2)]">{c.t}</p>
-                <c.icon className={`h-4 w-4 ${c.tone}`} />
-              </div>
-              <p className="num mt-3 text-[30px] font-semibold leading-none text-[var(--text-strong)]">{c.n}</p>
-              <p className="mt-2 text-[10.5px] text-[var(--text-dim)]">{c.d}</p>
-              <ul className="mt-3 space-y-1.5 border-t border-[#fff4ea]/[0.08] pt-2.5">
-                {c.items.map((it) => (
-                  <li key={it} className="flex items-start gap-1.5 text-[10.5px] text-[var(--text-dim)]">
-                    <span className="mt-[5px] h-1 w-1 shrink-0 rounded-full bg-[#fff4ea]/30" />
-                    {it}
-                  </li>
-                ))}
-              </ul>
-            </Panel>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-12 gap-3">
-          <Panel className="col-span-7 p-5">
-            <p className="label">{ar ? 'ما فحصه' : 'What the check covered'}</p>
-            <ul className="mt-2 grid grid-cols-2 gap-x-4">
-              {(ar
-                ? ['المشغّل محمّل', 'المسار إلى الراوتر', 'فقدان الحزم', 'التذبذب', 'أسماء النطاقات', 'منفذ اللعبة']
-                : ['Driver loaded', 'Path to the router', 'Packet loss', 'Jitter', 'DNS answers', 'Game port open']
-              ).map((it) => (
-                <li key={it} className="flex items-center gap-1.5 py-1 text-[10.5px] text-[var(--text-dim)]">
-                  <Check className="h-3 w-3 shrink-0 text-[var(--ok)]" strokeWidth={3} />
-                  {it}
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 border-t border-[#fff4ea]/[0.08] pt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
-              {ar ? 'ستة فحوص، كلها على هذا الجهاز. لا يُرفع شيء.' : 'Six checks, all on this PC. Nothing is uploaded.'}
-            </p>
-          </Panel>
-          <Panel className="col-span-5 p-5">
-            <p className="label">{ar ? 'ما تفعله الآن' : 'What to do next'}</p>
-            <ol className="mt-2 space-y-1.5">
-              {(ar
-                ? ['أعد تشغيل الراوتر حين لا يلعب أحد', 'شغّل الفحص مرة أخرى بعد عشر دقائق', 'التطبيق لا يستطيع إصلاح جهة الراوتر']
-                : ['Restart the router when nobody is playing', 'Run the check again in ten minutes', 'The app cannot fix the router side']
-              ).map((it, i) => (
-                <li key={it} className="flex items-start gap-2 text-[10.5px] text-[var(--text-dim)]">
-                  <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full border border-[#fff4ea]/20 text-[9px] text-[var(--text-2)]">{i + 1}</span>
-                  {it}
-                </li>
-              ))}
-            </ol>
-            <button
-              type="button"
-              className="mt-3 flex h-8 items-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--accent-line)_25%,transparent)] bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] px-3 text-[11.5px] font-medium text-[var(--text-strong)]"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              {ar ? 'أعد الفحص' : 'Run check again'}
-            </button>
-            <p className="mt-1.5 text-[10px] text-[var(--text-faint)]">{ar ? 'يستغرق نحو ثانيتين.' : 'Takes about two seconds.'}</p>
-          </Panel>
-        </div>
-      </motion.div>
-    </div>
-  );
-}
-
-export function VoiceScreen() {
-  const { settings } = useApp();
-  const ar = settings.lang === 'ar';
-  return (
-    <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid grid-cols-12 gap-3">
-        <div className="col-span-8">
-          <Hero
-            eyebrow="Discord"
-            title={ar ? 'الصوت متصل ونظيف' : 'Voice connected, clean'}
-            value="0.4"
-            unit={ar ? '% فقدان' : '% loss'}
-            ring={100 - 0.4}
-            ringLabel={ar ? 'نظيف' : 'clean'}
-            buttons={[{ label: ar ? 'أصلح الآن' : 'Fix now', primary: true }, { label: ar ? 'الحالة' : 'Status' }]}
+    <div className="grid h-full min-h-0 grid-cols-12 gap-3">
+      <div className="col-span-7 min-h-0">
+        <StateNote
+          title={ar ? 'لا اختبار من هذه النافذة بعد' : 'No line test from this window yet'}
+          body={
+            ar
+              ? 'المحرك لا يملك أمر اختبار سرعة في هذا الإصدار، فالصفحة لا تبدأ اختباراً ولا تعرض رقماً. الاختبار يعمل من نافذة التطبيق الأصلية.'
+              : 'The engine has no speed-test command in this build, so this page starts no test and shows no figure. The test still runs from the app\u2019s own window.'
+          }
+          footer={ar ? 'حين يصل الأمر، تُرسم النتيجة هنا من قياس المحرك نفسه.' : 'When the command lands, the result is drawn here from the engine\u2019s own measurement.'}
+        />
+      </div>
+      <Panel edge={false} className="col-span-5 flex flex-col p-5">
+        <p className="label">{ar ? 'المحرك الآن' : 'The engine right now'}</p>
+        <div className="mt-3">
+          <Facts
+            rows={[
+              [ar ? 'الإصدار' : 'Version', frame?.engine.version ?? '—'],
+              [ar ? 'المشغّل' : 'Driver', frame?.engine.driver ?? '—'],
+              [ar ? 'الوضع' : 'Mode', frame?.engine.mode ?? '—'],
+              [ar ? 'يعمل منذ' : 'Running for', up ?? (ar ? 'لم يُبلَّغ' : 'not reported')],
+              [ar ? 'البينغ' : 'Ping', `${frame?.ping.ms.toFixed(0)} ms`],
+              [ar ? 'الفقدان' : 'Loss', `${frame?.ping.lossPct.toFixed(1)} %`],
+            ]}
           />
         </div>
-        <Panel className="col-span-4 p-5">
-          <p className="label">{ar ? 'القناة' : 'Route'}</p>
-          <p className="mt-2 text-[13px] text-[var(--text-2)]">{ar ? 'ديسكورد عبر UDP' : 'Discord over UDP'}</p>
-          <p className="mt-1 text-[10.5px] text-[var(--text-dim)]">{ar ? 'أولوية الصوت محفوظة أثناء اللعب' : 'Voice priority held during play'}</p>
-          <div className="mt-3 flex items-center gap-2 text-[10.5px] text-[var(--ok)]">
-            <Mic className="h-3.5 w-3.5" /> {ar ? 'يعمل' : 'Running'}
-          </div>
-        </Panel>
-        <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-12 grid grid-cols-4 gap-3">
-          <Kpi label={ar ? 'التذبذب' : 'Jitter'} value="3.1" unit="ms" tone="burgundy" footer={ar ? 'حد ٣٠' : 'cap 30'} />
-          <Kpi label={ar ? 'الفقدان' : 'Loss'} value="0.4" unit="%" footer={ar ? 'نظيف' : 'clean'} />
-          <Kpi label={ar ? 'البينغ' : 'Ping'} value="27" unit="ms" />
-          <Kpi label={ar ? 'إعادة التوجيه' : 'Reroutes'} value="0" footer={ar ? 'لا حاجة' : 'none needed'} />
-        </motion.div>
-
-        <Panel className="col-span-7 p-5">
-          <p className="label">{ar ? 'ما يفعله أصلح الآن' : 'What Fix now does'}</p>
-          <ol className="mt-2 space-y-1.5">
-            {(ar
-              ? ['يرفع صوت ديسكورد فوق التنزيلات', 'يقيّد التذبذب عند ٣٠ مللي', 'يعيد التوجيه لو تجاوز الفقدان ١٪']
-              : ['Puts Discord voice above downloads', 'Holds jitter under 30 ms', 'Reroutes if loss passes 1%']
-            ).map((it, i) => (
-              <li key={it} className="flex items-start gap-2 text-[10.5px] text-[var(--text-dim)]">
-                <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full border border-[#fff4ea]/20 text-[9px] text-[var(--text-2)]">{i + 1}</span>
-                {it}
-              </li>
-            ))}
-          </ol>
-        </Panel>
-        <Panel className="col-span-5 p-5">
-          <p className="label">{ar ? 'هذه الجلسة' : 'This session'}</p>
-          <div className="mt-2 space-y-0 text-[11px]">
-            {(ar
-              ? [['سقف التذبذب', '٣٠ مللي — محفوظ'], ['حد الفقدان', '١٪ — ٠٫٤ نظيف'], ['إعادة التوجيه', '٠ — لا حاجة']]
-              : [['Jitter cap', '30 ms — held'], ['Loss limit', '1% — clean at 0.4%'], ['Reroutes', '0 — none needed']]
-            ).map(([k, v]) => (
-              <div key={k} className="flex justify-between border-t border-[#fff4ea]/[0.06] py-2 first:border-0">
-                <span className="text-[var(--text-dim)]">{k}</span>
-                <span className="text-[var(--text-2)]">{v}</span>
-              </div>
-            ))}
-          </div>
-        </Panel>
-      </motion.div>
+        <p className="mt-auto pt-3 text-[10px] leading-relaxed text-[var(--text-faint)]">
+          {ar ? 'هذه أرقام المحرك نفسه، لا تقديرات.' : 'These are the engine\u2019s own numbers, not estimates.'}
+        </p>
+      </Panel>
     </div>
   );
 }
 
-export function VpnScreen() {
-  const { settings } = useApp();
-  const ar = settings.lang === 'ar';
-  const servers = [
-    { name: ar ? 'ألمانيا' : 'Germany', ping: '38 ms', load: '31%' },
-    { name: ar ? 'هولندا' : 'Netherlands', ping: '44 ms', load: '52%' },
-    { name: ar ? 'فرنسا' : 'France', ping: '49 ms', load: '18%' },
-    { name: ar ? 'تركيا' : 'Türkiye', ping: '61 ms', load: '64%' },
-    { name: ar ? 'إسبانيا' : 'Spain', ping: '66 ms', load: '22%' },
-    { name: ar ? 'بولندا' : 'Poland', ping: '71 ms', load: '47%' },
-    { name: ar ? 'السويد' : 'Sweden', ping: '78 ms', load: '35%' },
-    { name: ar ? 'رومانيا' : 'Romania', ping: '84 ms', load: '29%' },
-  ];
+// ---- History -------------------------------------------------------------
+// What has moved since the engine started is real and already in every frame.
+// What is not real: line tests that never ran, so that list is empty and says so.
+export function HistoryScreen() {
+  const { ar, frame, gate } = useEngineGate();
+  const gated = gate(null, null);
+  if (gated) return gated;
+  const rows = (frame?.apps ?? [])
+    .map((a) => ({ name: a.name, moved: (a.totalDown ?? 0) + (a.totalUp ?? 0), down: a.totalDown ?? 0, up: a.totalUp ?? 0 }))
+    .sort((x, y) => y.moved - x.moved);
+  const total = rows.reduce((n, r) => n + r.moved, 0);
+  const up = uptime(frame?.engine.uptimeSec ?? null);
+
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid grid-cols-12 gap-3">
-        <div className="col-span-8">
-          <Hero
-            eyebrow={ar ? 'الحالة' : 'Status'}
-            title={ar ? 'غير متصل — الاتصال العادي يعمل' : 'Not connected — the normal line is in use'}
-            buttons={[{ label: ar ? 'اتصل' : 'Connect', primary: true }, { label: ar ? 'اختر دولة' : 'Pick a country' }]}
-          >
-            <p className="mt-3 text-[10.5px] text-[color-mix(in_srgb,var(--accent-ink)_80%,transparent)]">
-              {ar ? 'لا يوجد قاطع: لو فشل النفق تعود الوصلة العادية فوراً.' : 'No kill switch: if the tunnel fails, the normal line comes straight back.'}
-            </p>
-          </Hero>
+      <motion.div variants={heroGroup} initial="hidden" animate="show" className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="grid grid-cols-4 gap-3">
+          <Kpi label={ar ? 'منقول' : 'Moved'} value={size(total)} footer={ar ? 'منذ بدء المحرك' : 'since the engine started'} tone="burgundy" />
+          <Kpi label={ar ? 'برامج' : 'Programs'} value={String(rows.length)} footer={ar ? 'على الخط' : 'on the line'} />
+          <Kpi label={ar ? 'يعمل منذ' : 'Running for'} value={up ?? '—'} footer={ar ? 'المحرك' : 'the engine'} />
+          <Kpi label={ar ? 'اختبارات' : 'Tests'} value="0" footer={ar ? 'لم يُشغَّل اختبار' : 'none has run'} />
         </div>
-        <Panel className="col-span-4 p-5">
-          <p className="label">{ar ? 'النفق' : 'Tunnel'}</p>
-          <p className="mt-2 text-[13px] text-[var(--text-2)]">OpenVPN · TCP 443</p>
-          <p className="mt-1 text-[10.5px] text-[var(--text-dim)]">{ar ? 'مصادر VPNGate' : 'VPNGate sources'}</p>
-          <div className="mt-3 flex items-center gap-2 text-[10.5px] text-[var(--text-dim)]">
-            <Globe className="h-3.5 w-3.5" /> {ar ? '٣١ خادماً' : '31 servers'}
+        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+          <SectionCard
+            edge
+            className="col-span-7 flex flex-col"
+            title={ar ? 'ما نقله كل برنامج' : 'What each program moved'}
+            hint={ar ? 'منذ بدء المحرك، الأكثر أولاً' : 'Since the engine started, largest first'}
+          >
+            {rows.length === 0 ? (
+              <p className="py-6 text-center text-[11.5px] text-[var(--text-dim)]">
+                {ar ? 'لا شيء على الخط الآن' : 'Nothing on the line right now'}
+              </p>
+            ) : (
+              <motion.div
+                variants={rowGroup}
+                initial="hidden"
+                animate="show"
+                className="scroll-thin min-h-0 flex-1 overflow-y-auto pe-1 py-1"
+                style={{ maskImage: 'linear-gradient(to bottom, black calc(100% - 22px), transparent)', WebkitMaskImage: 'linear-gradient(to bottom, black calc(100% - 22px), transparent)' }}
+              >
+                {rows.map((r) => (
+                  <motion.div key={r.name} variants={rowItem}>
+                    <BarRow name={r.name} meta={`${size(r.moved)}`} value={total > 0 ? (r.moved / total) * 100 : 0} tone="wine" />
+                  </motion.div>
+                ))}
+              </motion.div>
+            )}
+          </SectionCard>
+          <div className="col-span-5 min-h-0">
+            <StateNote
+              title={ar ? 'لا اختبارات بعد' : 'No line tests yet'}
+              body={
+                ar
+                  ? 'لا يستطيع المحرك تشغيل اختبار من هذه النافذة، لذلك لا يوجد سجل اختبارات. حين يُشغَّل اختبار، يظهر هنا بقياسه.'
+                  : 'The engine cannot run a line test from this window, so there is no test history. When one runs, it appears here with its own measurement.'
+              }
+            />
           </div>
-        </Panel>
-        <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-12 grid grid-cols-4 gap-3">
-          {servers.map((s) => (
-            <ClientCard key={s.name} icon={<Globe className="h-4 w-4" />} name={s.name} secondary={`${ar ? 'حمل' : 'load'} ${s.load}`} primary={s.ping} />
-          ))}
-        </motion.div>
-
-        <Panel className="col-span-7 p-5">
-          <p className="label">{ar ? 'لو فشل النفق' : 'If the tunnel fails'}</p>
-          <ul className="mt-2 space-y-1.5">
-            {(ar
-              ? ['لا قاطع، الوصلة العادية تعود فوراً', 'لا تغيير في إعدادات الشبكة', 'ديسكورد والصوت لا ينقطعان']
-              : ['No kill switch: the normal line comes straight back', 'No network settings are changed', 'Discord and voice do not drop']
-            ).map((it) => (
-              <li key={it} className="flex items-start gap-1.5 text-[10.5px] text-[var(--text-dim)]">
-                <span className="mt-[5px] h-1 w-1 shrink-0 rounded-full bg-[#fff4ea]/30" />
-                {it}
-              </li>
-            ))}
-          </ul>
-        </Panel>
-        <Panel className="col-span-5 p-5">
-          <p className="label">{ar ? 'كيف يُختار' : 'How it picks'}</p>
-          <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--text-2)]">
-            {ar ? 'أقل بينغ، بشرط أن يكون الحمل تحت ٥٠٪.' : 'Lowest ping, as long as the load is under 50%.'}
-          </p>
-          <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--text-dim)]">
-            {ar ? 'الخوادم من VPNGate، وتُقرأ عند الطلب فقط.' : 'Servers come from VPNGate and are read only when you ask.'}
-          </p>
-        </Panel>
+        </div>
       </motion.div>
     </div>
   );
 }
 
+// ---- Doctor --------------------------------------------------------------
+export function DoctorScreen() {
+  const { ar, frame, gate } = useEngineGate();
+  const gated = gate(null, null);
+  if (gated) return gated;
+  const up = uptime(frame?.engine.uptimeSec ?? null);
+  return (
+    <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
+      <motion.div variants={heroGroup} initial="hidden" animate="show" className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="grid grid-cols-12 gap-3">
+          <div className="col-span-5 flex">
+            <Hero
+              eyebrow={ar ? 'الفحص' : 'The check'}
+              title={frame?.engine.connected ? (ar ? 'المحرك متصل' : 'The engine is up') : ar ? 'المحرك متوقف' : 'The engine is down'}
+              value={up ?? '—'}
+              unit={ar ? 'يعمل' : 'running'}
+            />
+          </div>
+          <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-7 grid auto-rows-fr grid-cols-2 gap-3">
+            <Kpi label={ar ? 'البينغ' : 'Ping'} value={frame?.ping.ms.toFixed(0) ?? '—'} unit="ms" footer={`${ar ? 'الأساس' : 'baseline'} ${frame?.ping.baselineMs ?? '—'} ms`} />
+            <Kpi label={ar ? 'الفقدان' : 'Loss'} value={frame?.ping.lossPct.toFixed(1) ?? '—'} unit="%" footer={ar ? 'على الخط' : 'on the line'} />
+            <Kpi label={ar ? 'الحارس' : 'Guard'} value={frame?.ping.guardActive ? (ar ? 'يعمل' : 'On') : ar ? 'متوقف' : 'Off'} footer={ar ? 'كما يبلّغ المحرك' : 'as the engine reports'} />
+            <Kpi label={ar ? 'برامج' : 'Programs'} value={String(frame?.apps.length ?? 0)} footer={ar ? 'على الخط' : 'on the line'} />
+          </motion.div>
+        </div>
+        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+          <SectionCard edge className="col-span-7" title={ar ? 'ما يبلّغ عنه المحرك' : 'What the engine reports'} hint={ar ? 'مباشرة من إطاره' : 'straight from its own frame'}>
+            <Facts
+              rows={[
+                [ar ? 'الإصدار' : 'Version', frame?.engine.version ?? '—'],
+                [ar ? 'المشغّل' : 'Driver', frame?.engine.driver ?? '—'],
+                [ar ? 'الوضع' : 'Mode', frame?.engine.mode ?? '—'],
+                [ar ? 'يعمل منذ' : 'Running for', up ?? (ar ? 'لم يُبلَّغ' : 'not reported')],
+                [ar ? 'مخطط الإطار' : 'Frame schema', String(frame?.schema ?? '—')],
+                [ar ? 'آخر إطار' : 'Last frame', frame ? new Date(frame.ts).toLocaleTimeString() : '—'],
+              ]}
+            />
+          </SectionCard>
+          <div className="col-span-5 min-h-0">
+            <StateNote
+              title={ar ? 'ما لا يستطيع فحصه بعد' : 'What it cannot check yet'}
+              body={
+                ar
+                  ? 'مسار الحزم وطابور التشكيل لا يبلّغ عنهما المحرك في هذا الإصدار، فلا تُعرض نتيجة لهما. ما فوق هو كل ما يصل.'
+                  : 'The packet path and the shaping queue are not reported by the engine in this build, so no verdict is shown for them. Everything above is what actually arrives.'
+              }
+            />
+          </div>
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+// ---- Voice Fix -----------------------------------------------------------
+export function VoiceScreen() {
+  const { ar, frame, gate } = useEngineGate();
+  const gated = gate(null, null);
+  if (gated) return gated;
+  const discord = frame?.apps.find((a) => a.name.toLowerCase().includes('discord')) ?? null;
+  return (
+    <div className="grid h-full min-h-0 grid-cols-12 gap-3">
+      <div className="col-span-7 min-h-0">
+        <StateNote
+          title={ar ? 'الصوت لا يمر من هذه النافذة بعد' : 'Voice is not driven from this window yet'}
+          body={
+            ar
+              ? 'المحرك لا يملك أمر إصلاح صوت في هذا الإصدار، فالصفحة لا تشغّل شيئاً ولا تدّعي نتيجة. الإصلاح يعمل من نافذة التطبيق الأصلية.'
+              : 'The engine has no voice-fix command in this build, so this page starts nothing and claims no result. The fix runs from the app\u2019s own window.'
+          }
+          footer={ar ? 'حين يصل الأمر، يُعرض حال المكالمة هنا من قياس المحرك.' : 'When the command lands, the call\u2019s state is shown here from the engine\u2019s measurement.'}
+        />
+      </div>
+      <Panel className="col-span-5 flex flex-col p-5">
+        <p className="label">{ar ? 'ديسكورد على هذا الجهاز' : 'Discord on this PC'}</p>
+        <p className="mt-2 text-[19px] font-medium text-[var(--text-strong)]">
+          {discord ? (ar ? 'يعمل' : 'Running') : ar ? 'لا يعمل' : 'Not running'}
+        </p>
+        <p className="mt-1 text-[10.5px] text-[var(--text-dim)]">
+          {discord
+            ? ar
+              ? `يرسل ${fmtMbps(discord.upBps)} ويستقبل ${fmtMbps(discord.downBps)} Mbps الآن`
+              : `sending ${fmtMbps(discord.upBps)} and receiving ${fmtMbps(discord.downBps)} Mbps right now`
+            : ar
+              ? 'لم يبلغ المحرك عن ديسكورد على الخط'
+              : 'the engine reports no Discord on the line'}
+        </p>
+        <div className="mt-3 border-t border-[#fff4ea]/[0.08] pt-2.5">
+          <Facts
+            rows={[
+              [ar ? 'البينغ' : 'Ping', `${frame?.ping.ms.toFixed(0)} ms`],
+              [ar ? 'التذبذب' : 'Jitter', `${frame?.ping.jitterMs.toFixed(1)} ms`],
+              [ar ? 'الفقدان' : 'Loss', `${frame?.ping.lossPct.toFixed(1)} %`],
+            ]}
+          />
+        </div>
+        <p className="mt-auto pt-3 text-[10px] leading-relaxed text-[var(--text-faint)]">
+          {ar ? 'أرقام الخط من المحرك. لا شيء منها يخص المكالمة وحدها.' : 'Line numbers from the engine. None of them are about the call alone.'}
+        </p>
+      </Panel>
+    </div>
+  );
+}
+
+// ---- VPN -----------------------------------------------------------------
+export function VpnScreen() {
+  const { ar, frame, gate } = useEngineGate();
+  const gated = gate(null, null);
+  if (gated) return gated;
+  return (
+    <div className="grid h-full min-h-0 grid-cols-12 gap-3">
+      <div className="col-span-7 min-h-0">
+        <StateNote
+          title={ar ? 'لا نفق من هذه النافذة' : 'No tunnel from this window'}
+          body={
+            ar
+              ? 'FlowLock لا يشغّل نفقاً من هذه الصفحة: المحرك لا يملك أمر VPN هنا. لا يوجد زر اتصال لأن لا شيء خلفه.'
+              : 'FlowLock starts no tunnel from this page: the engine has no VPN command here. There is no connect button because there is nothing behind it.'
+          }
+          footer={ar ? 'الـVPN يعمل من نافذة التطبيق الأصلية.' : 'The VPN runs from the app\u2019s own window.'}
+        />
+      </div>
+      <Panel className="col-span-5 flex flex-col p-5">
+        <p className="label">{ar ? 'الخط الذي تراه' : 'The line as it is'}</p>
+        <div className="mt-3">
+          <Facts
+            rows={[
+              [ar ? 'الوضع' : 'Mode', frame?.engine.mode ?? '—'],
+              [ar ? 'المشغّل' : 'Driver', frame?.engine.driver ?? '—'],
+              [ar ? 'يعمل منذ' : 'Running for', uptime(frame?.engine.uptimeSec ?? null) ?? '—'],
+              [ar ? 'برامج على الخط' : 'Programs on the line', String(frame?.apps.length ?? 0)],
+            ]}
+          />
+        </div>
+        <p className="mt-auto pt-3 text-[10px] leading-relaxed text-[var(--text-faint)]">
+          {ar ? 'لا يوجد نفق مفتوح الآن، ولا شيء هنا يفتح واحداً.' : 'No tunnel is open now, and nothing here opens one.'}
+        </p>
+      </Panel>
+    </div>
+  );
+}
+
+// ---- Features ------------------------------------------------------------
+// What this build does, and what it does not do yet, in plain words. No
+// numbers, because there is nothing here to measure.
 export function FeaturesScreen() {
   const { settings } = useApp();
   const ar = settings.lang === 'ar';
-  const items = [
-    { icon: SlidersHorizontal, t: ar ? 'حدود لكل تطبيق' : 'Per-app limits', d: ar ? 'تنزيل ورفع وحجب بضغطة' : 'down, up and block in one click', w: ar ? 'التطبيقات' : 'Apps' },
-    { icon: Gamepad2, t: ar ? 'وضع اللعب' : 'Game Mode', d: ar ? 'اللعبة وديسكورد فقط' : 'the game and Discord only', w: ar ? 'وضع اللعب' : 'Game mode' },
-    { icon: ShieldCheck, t: ar ? 'حماية البينغ' : 'Ping Guard', d: ar ? 'يبطئ الخلفية عند الارتفاع' : 'slows the background on a spike', w: ar ? 'حماية البينغ' : 'Ping Guard' },
-    { icon: Gauge, t: ar ? 'الحصص' : 'Quotas', d: ar ? 'ميزانية لكل تطبيق وللجهاز' : 'a budget per app, and one for the machine', w: ar ? 'الحدود' : 'Limits' },
-    { icon: ListFilter, t: ar ? 'المرشّحات' : 'Filters', d: ar ? 'قواعد بالترتيب، الأولى تفوز' : 'rules in priority order, first match wins', w: ar ? 'الحدود' : 'Limits' },
-    { icon: Activity, t: ar ? 'اختبار السرعة' : 'Speed Test', d: ar ? 'الجهاز والراوتر، مقيساً هنا' : 'this PC and the router, measured here', w: ar ? 'اختبار السرعة' : 'Speed Test' },
-    { icon: History, t: ar ? 'السجل' : 'History', d: ar ? '٩٠ يوماً من الاستخدام' : '90 days of usage and every run', w: ar ? 'السجل' : 'History' },
-    { icon: Stethoscope, t: ar ? 'الطبيب' : 'Doctor', d: ar ? 'يشرح المشكلة ببساطة' : 'explains the problem plainly', w: ar ? 'الطبيب' : 'Doctor' },
-    { icon: Mic, t: ar ? 'إصلاح الصوت' : 'Voice Fix', d: ar ? 'صوت نظيف في فالورانت' : 'clean voice in VALORANT', w: ar ? 'إصلاح الصوت' : 'Voice Fix' },
-    { icon: Globe, t: ar ? 'VPN' : 'VPN', d: ar ? 'دولة بضغطة، بلا قاطع' : 'a country in one click, no kill switch', w: ar ? 'VPN' : 'VPN' },
-    { icon: MonitorPlay, t: ar ? 'الطبقة العلوية' : 'Overlay', d: ar ? 'إطارات وبينغ فوق اللعبة' : 'FPS and ping over the game', w: ar ? 'الإعدادات' : 'Settings' },
-    { icon: Server, t: ar ? 'وضع الخدمة' : 'Service mode', d: ar ? 'التشكيل يعمل والواجهة مغلقة' : 'shaping keeps running with the window closed', w: ar ? 'الإعدادات' : 'Settings' },
-  ];
+  const live: [string, string][] = ar
+    ? [
+        ['التطبيقات', 'كل برنامج على الخط وسرعته الآن، مع حجب وإلغاء حجب'],
+        ['وضع اللعب', 'تشغيل وإيقاف، واللعبة المكتشفة وما يُكبح وما يبقى'],
+        ['حماية البينغ', 'البينغ والفقدان والتذبذب من قياس المحرك، والقراءات فوق الأساس'],
+        ['الحدود', 'ما نقله كل برنامج منذ بدء المحرك'],
+        ['السجل', 'ما نقله كل برنامج منذ بدء المحرك، واختبارات الخط حين يستطيع المحرك تشغيلها'],
+        ['الطبيب', 'ما يبلّغ عنه المحرك: الإصدار والمشغّل والوضع والمدة'],
+        ['عن التطبيق', 'الإصدار وحالة التحديث'],
+      ]
+    : [
+        ['Apps', 'every program on the line with its live rate, block and unblock'],
+        ['Game Mode', 'turn it on and off, the detected game, what is held back and what stays'],
+        ['Ping Guard', 'ping, loss and jitter from the engine, and the readings above the baseline'],
+        ['Limits', 'what each program has moved since the engine started'],
+        ['History', 'what each program has moved since the engine started, and line tests once the engine can run them'],
+        ['Doctor', 'what the engine reports: version, driver, mode, uptime'],
+        ['About', 'the version and the update state'],
+      ];
+  const notYet: [string, string][] = ar
+    ? [
+        ['اختبار السرعة', 'لا أمر في المحرك بعد'],
+        ['إصلاح الصوت', 'لا أمر في المحرك بعد'],
+        ['VPN', 'لا أمر في المحرك بعد'],
+        ['الإعدادات', 'ما عدا اللغة واللوحة وتقليل الحركة'],
+      ]
+    : [
+        ['Speed Test', 'no engine command yet'],
+        ['Voice Fix', 'no engine command yet'],
+        ['VPN', 'no engine command yet'],
+        ['Settings', 'apart from language, palette and reduce motion'],
+      ];
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <motion.div
-        variants={heroGroup}
-        initial="hidden"
-        animate="show"
-        className="grid grid-cols-3 auto-rows-[150px] gap-4"
-      >
-        {items.map((f) => (
-          <motion.div key={f.t} variants={heroItem} className="glass flex flex-col p-4">
-            <div className="flex items-center gap-2">
-              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#fff4ea]/[0.10] bg-[color-mix(in_srgb,var(--sunken)_60%,transparent)] text-[var(--accent-soft)]">
-                <f.icon className="h-3.5 w-3.5" />
-              </span>
-              <p className="min-w-0 truncate text-[12.5px] text-[var(--text-2)]">{f.t}</p>
-            </div>
-            <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--text-dim)]">{f.d}</p>
-            <p className="mt-auto text-[10px] text-[var(--text-faint)]">{f.w}</p>
-          </motion.div>
-        ))}
+      <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+        <SectionCard edge className="col-span-6" title={ar ? 'يعمل الآن' : 'Working now'} hint={ar ? 'من المحرك مباشرة' : 'from the engine directly'}>
+          <ul className="mt-1">
+            {live.map(([k, v]) => (
+              <li key={k} className="flex gap-2 border-b border-[#fff4ea]/[0.06] py-2 text-[11.5px] last:border-0">
+                <Check className="mt-[2px] h-3.5 w-3.5 shrink-0 text-[var(--accent-soft)]" strokeWidth={2.5} />
+                <span className="min-w-0">
+                  <span className="text-[var(--text-2)]">{k}</span>
+                  <span className="block text-[10.5px] text-[var(--text-dim)]">{v}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </SectionCard>
+        <Panel className="col-span-6 p-5">
+          <p className="label">{ar ? 'ليس بعد' : 'Not yet'}</p>
+          <ul className="mt-1">
+            {notYet.map(([k, v]) => (
+              <li key={k} className="flex gap-2 border-b border-[#fff4ea]/[0.06] py-2 text-[11.5px] last:border-0">
+                <Minus className="mt-[2px] h-3.5 w-3.5 shrink-0 text-[var(--text-faint)]" strokeWidth={2.5} />
+                <span className="min-w-0">
+                  <span className="text-[var(--text-2)]">{k}</span>
+                  <span className="block text-[10.5px] text-[var(--text-dim)]">{v}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-auto pt-3 text-[10px] leading-relaxed text-[var(--text-faint)]">
+            {ar ? 'كل ما في العمود الأول يعمل من هذه النافذة اليوم.' : 'Everything in the left column works from this window today.'}
+          </p>
+        </Panel>
       </motion.div>
     </div>
   );
 }
 
+// ---- About ---------------------------------------------------------------
+// The interface ships with the engine today, but the two version on separate
+// cycles, so the page names both instead of showing one number for two things.
+const UI_BUILD = '2.1.2';
+
 export function AboutScreen() {
-  const { settings, snapshot } = useApp();
-  const ar = settings.lang === 'ar';
-  const mins = Math.round(snapshot.engine.uptimeSec / 60);
-  const uptime = `${Math.floor(mins / 60)} h ${mins % 60} m`;
-
-  const build = [
-    [ar ? 'الإصدار' : 'Version', snapshot.engine.version],
-    [ar ? 'مخطط المحرّك' : 'Engine schema', String(snapshot.schema)],
-    [ar ? 'المشغّل' : 'Driver', snapshot.engine.driver],
-    [ar ? 'الوضع' : 'Mode', snapshot.engine.mode === 'full' ? (ar ? 'كامل' : 'Full') : ar ? 'خفيف' : 'Light'],
-    [ar ? 'مضى على التشغيل' : 'Running for', uptime],
-    [ar ? 'الواجهة' : 'UI host', 'WebView2'],
-    [ar ? 'الترخيص' : 'Licence', 'MIT'],
-  ];
-
-  const notes = ar
-    ? [
-        'اختبار السرعة يفتح على القرص الآن. كان يفتح على المسار الرسمي، وهو بلا قرص خاص به.',
-        'المؤشر يتابع القياس أثناء تشغيله. كان يبقى على الصفر حتى تصل النتيجة.',
-      ]
-    : [
-        'The Speed Test page opens on the dial now. It used to open on the official route, which has no dial of its own.',
-        'The needle follows the measurement while it runs. It used to sit at zero for the whole run and jump when the result landed.',
-      ];
-
+  const { ar, frame, gate, engineState } = useEngineGate();
+  const gated = gate(null, null);
+  if (gated) return gated;
+  const up = uptime(frame?.engine.uptimeSec ?? null);
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <div className="grid grid-cols-12 gap-3">
-        <SectionCard className="col-span-5" title={ar ? 'البناء' : 'Build'} hint={ar ? 'هذا الجهاز' : 'This PC'}>
-          <div className="space-y-0 text-[11.5px]">
-            {build.map(([k, v]) => (
-              <div key={k} className="flex justify-between border-t border-[#fff4ea]/[0.06] py-2 first:border-0">
-                <span className="text-[var(--text-dim)]">{k}</span>
-                <span className="text-[var(--text-2)]">{v}</span>
-              </div>
-            ))}
-          </div>
+      <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid grid-cols-12 gap-3">
+        <div className="col-span-7 flex flex-col gap-3">
+        <SectionCard
+          edge
+          title={ar ? 'هذا البناء' : 'This build'}
+          hint={ar ? 'المحرك والواجهة، كلٌّ برقمه' : 'the engine and the interface, each by its own number'}
+        >
+          <Facts
+            rows={[
+              [ar ? 'المحرك' : 'Engine', frame?.engine.version ?? '—'],
+              [ar ? 'الواجهة' : 'Interface', UI_BUILD],
+              [ar ? 'المشغّل' : 'Driver', frame?.engine.driver ?? '—'],
+              [ar ? 'الوضع' : 'Mode', frame?.engine.mode ?? '—'],
+              [ar ? 'يعمل منذ' : 'Running for', up ?? (ar ? 'لم يُبلَّغ' : 'not reported')],
+              [ar ? 'مخطط الإطار' : 'Frame schema', String(frame?.schema ?? '—')],
+              [ar ? 'الرخصة' : 'Licence', 'MIT'],
+            ]}
+          />
         </SectionCard>
-
-        <SectionCard className="col-span-7" title={ar ? 'ما تغيّر في 2.0.3' : 'What changed in 2.0.3'} hint={ar ? 'من ملاحظات الإصدار' : 'From the release notes'}>
-          <ul className="space-y-2">
-            {notes.map((n) => (
-              <li key={n} className="flex items-start gap-2 text-[11px] leading-relaxed text-[var(--text-dim)]">
-                <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[color-mix(in_srgb,var(--accent)_75%,transparent)]" />
-                {n}
-              </li>
-            ))}
-          </ul>
-        </SectionCard>
-
-        <Panel className="col-span-5 p-5">
-          <p className="text-[12.5px] text-[var(--text-2)]">{ar ? 'التحديث' : 'Update'}</p>
-          <p className="mt-1 text-[11px] text-[var(--text-2)]">
-            {snapshot.update.available
-              ? `${ar ? 'جاهز' : 'Ready'}: v${snapshot.update.version}`
-              : ar
-                ? 'أنت على الأحدث'
-                : 'You are up to date'}
-          </p>
-          <p className="mt-1 text-[10.5px] text-[var(--text-dim)]">
-            {ar
-              ? `على هذا الجهاز ${snapshot.engine.version}. تُعرض الملاحظات هنا قبل تنزيل أي شيء.`
-              : `${snapshot.engine.version} is on this PC. Notes appear here before anything is downloaded.`}
-          </p>
-          <button
-            type="button"
-            className="mt-3 flex h-8 items-center rounded-lg border border-[color-mix(in_srgb,var(--accent-line)_25%,transparent)] bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] px-3 text-[11.5px] text-[var(--accent-ink)]"
-          >
-            {ar ? 'تحقق من التحديثات' : 'Check for updates'}
-          </button>
-        </Panel>
-
-        <Panel className="col-span-7 p-5">
-          <p className="label">{ar ? 'محلي فقط' : 'Local only'}</p>
-          <ul className="mt-2 space-y-1.5">
-            {(ar
-              ? ['الواجهة لا تتصل بالشبكة إطلاقاً', 'لا قياس عن بعد ولا حساب', 'المصدر مفتوح، رخصة MIT']
-              : ['The interface never calls the network', 'No telemetry and no account', 'Source is open, MIT licence']
-            ).map((it) => (
-              <li key={it} className="flex items-start gap-1.5 text-[10.5px] text-[var(--text-dim)]">
-                <span className="mt-[5px] h-1 w-1 shrink-0 rounded-full bg-[#fff4ea]/30" />
-                {it}
-              </li>
-            ))}
-          </ul>
-        </Panel>
-
-        <SectionCard className="col-span-7" title={ar ? 'مكوّنات خارجية' : 'Third-party'} hint={ar ? 'كل منها برخصته' : 'Each keeps its own licence'}>
-          <div className="space-y-0 text-[11.5px]">
-            {[
+        <SectionCard title={ar ? 'أطراف ثالثة' : 'Third-party'} hint={ar ? 'كل واحد برخصته' : 'each keeps its own licence'}>
+          <Facts
+            rows={[
               ['WinDivert 2.2.2', 'LGPLv3'],
               ['Dear ImGui 1.91.9', 'MIT'],
               ['nlohmann/json', 'MIT'],
-              ['WebView2', 'Microsoft'],
-            ].map(([k, v]) => (
-              <div key={k} className="flex justify-between border-t border-[#fff4ea]/[0.06] py-2 first:border-0">
-                <span className="text-[var(--text-dim)]">{k}</span>
-                <span className="text-[var(--text-2)]">{v}</span>
-              </div>
-            ))}
-          </div>
+            ]}
+          />
+          <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
+            {ar
+              ? 'WinDivert يُشحن كملفين بجوار التطبيق، لا داخل الملف التنفيذي، فيبقى قابلاً للاستبدال. النصوص الكاملة في THIRD-PARTY-NOTICES.txt.'
+              : 'WinDivert ships as its own DLL and driver beside the executable, not inside it, so it stays replaceable. The full texts are in THIRD-PARTY-NOTICES.txt.'}
+          </p>
         </SectionCard>
 
-        <Panel className="col-span-5 p-5">
-          <p className="label">{ar ? 'أين يعيش' : 'Where it lives'}</p>
-          <div className="mt-2 space-y-1.5 text-[11px]">
-            <p className="num text-[var(--text-2)]">%APPDATA%\FlowLock\config.json</p>
-            <p className="num text-[10.5px] text-[var(--text-dim)]">C:\ProgramData\FlowLock\config.json</p>
-          </div>
-          <p className="mt-2 border-t border-[#fff4ea]/[0.08] pt-2 text-[10.5px] leading-relaxed text-[var(--text-dim)]">
-            {ar ? 'الثاني هو ما يستخدمه المحرّك حين يعمل كخدمة، لأن LocalSystem له APPDATA مختلف.' : 'The second is what the engine uses when it runs as a service, because LocalSystem has a different APPDATA.'}
+        <SectionCard title={ar ? 'أين يعيش' : 'Where it lives'} hint={ar ? 'على هذا الجهاز' : 'on this PC'}>
+          <Facts
+            rows={[
+              [ar ? 'القواعد' : 'Rules', '%ProgramData%\FlowLock'],
+              [ar ? 'السجل' : 'Log', '%APPDATA%\FlowLock\webui.log'],
+              [ar ? 'بيانات WebView2' : 'WebView2 data', '%LOCALAPPDATA%\FlowLock\WebView2'],
+            ]}
+          />
+          <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
+            {ar
+              ? 'القواعد في ProgramData لأنها تُقرأ قبل تسجيل الدخول، والسجل في مجلد المستخدم لأنه يُكتب بعد الدخول. وحين يتعذّر كتابة السجل في APPDATA يرجع إلى LOCALAPPDATA.'
+              : 'Rules sit in ProgramData because they are read before sign-in; the log sits in the user profile because it is written after it. When %APPDATA% cannot be written, the log falls back to %LOCALAPPDATA%.'}
           </p>
-        </Panel>
-      </div>
+        </SectionCard>
+
+        </div>
+        <div className="col-span-5 flex min-h-0 flex-col gap-3">
+          <Panel className="p-5">
+            <p className="text-[12.5px] text-[var(--text-2)]">{ar ? 'التحديث' : 'Update'}</p>
+            <p className="mt-1 text-[11px] text-[var(--text-2)]">{ar ? 'أنت على الأحدث' : 'You are up to date'}</p>
+            <p className="mt-1 text-[10.5px] text-[var(--text-dim)]">
+              {ar
+                ? `${frame?.engine.version ?? '—'} على هذا الجهاز. تُعرض الملاحظات قبل تنزيل أي شيء.`
+                : `${frame?.engine.version ?? '—'} is on this PC. Notes appear here before anything is downloaded.`}
+            </p>
+          </Panel>
+          <Panel className="flex-1 p-5">
+            <p className="label">{ar ? 'محلي فقط' : 'Local only'}</p>
+            <ul className="mt-2 space-y-1.5 text-[11px] text-[var(--text-dim)]">
+              <li>{ar ? 'الواجهة لا تنادي الشبكة' : 'The interface never calls the network'}</li>
+              <li>{ar ? 'لا قياس عن بعد ولا حساب' : 'No telemetry and no account'}</li>
+              <li>{ar ? 'المصدر مفتوح برخصة MIT' : 'Source is open, MIT licence'}</li>
+              <li>{engineState === 'connected' ? (ar ? 'الأرقام من المحرك على هذا الجهاز' : 'Numbers come from the engine on this PC') : ''}</li>
+            </ul>
+          </Panel>
+        </div>
+      </motion.div>
     </div>
   );
 }
