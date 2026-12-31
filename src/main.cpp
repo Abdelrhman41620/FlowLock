@@ -2480,7 +2480,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_state.engineOk = localEngine->startLight(g_state.engineErr);
   } else {
     g_state.engineOk = localEngine->start(g_state.engineErr);
-
+  }
 
   // CI aid: a measurement that starts with the window, so a recording of the
   // Speed Test page catches the needle over live numbers instead of a page
