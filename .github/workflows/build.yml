@@ -601,10 +601,28 @@ jobs:
           Say "hidden traffic pid=$($pa.Id) name=zz-choke-a.exe"
           Start-Sleep -Seconds 3
 
+          # The single-instance guard is the one thing that makes a launch
+          # return 0 immediately with no window and no status.json, and the steps
+          # before this one start FlowLock too. So the record says whether one was
+          # still alive here, and the launch below is made a first launch instead
+          # of hoping it is one.
+          $pre = @(Get-Process FlowLock -ErrorAction SilentlyContinue)
+          $preIds = if ($pre.Count) { ($pre | ForEach-Object { $_.Id }) -join ',' } else { 'none' }
+          Say "before launch, FlowLock processes: $preIds"
+          Add-Content "dist/choke/choke-read.txt" ("before launch flowlock=" + $preIds)
+          if ($pre.Count) {
+            $pre | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            Say "stopped $($pre.Count) earlier instance(s) so the launch below is a first launch"
+          }
           # Choke on, from the start, on the Save Mode page.
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--saver-on --saver-mode=1 --tab=9 --limits=3 --no-firstrun" -PassThru
           Say "FlowLock pid=$($p.Id)"
           Start-Sleep -Seconds 12
+          $post = @(Get-Process FlowLock -ErrorAction SilentlyContinue)
+          $postIds = if ($post.Count) { ($post | ForEach-Object { $_.Id }) -join ',' } else { 'none' }
+          Say "after 12s, FlowLock processes: $postIds, exited=$($p.HasExited)"
+          Add-Content "dist/choke/choke-read.txt" ("after 12s flowlock=" + $postIds + " exited=" + $p.HasExited)
           # The app's own log, printed here so the step's output carries it: the
           # artifact upload is not reliable enough to be the only copy, and a
           # failure with no reason is a failure that cannot be fixed.
@@ -621,7 +639,14 @@ jobs:
           } else {
             Say "status.json is not there"
           }
-          if ($p.HasExited) { Say ("FlowLock exited, exit code " + $p.ExitCode); throw "FlowLock exited during the choke run" }
+          if ($p.HasExited) {
+            # Exit code 0 is the guard's own answer as well as a clean exit, so
+            # the code alone does not say which; the process list above does.
+            $rec = "launch exited code=" + $p.ExitCode + " flowlock=" + $postIds
+            Say $rec
+            Add-Content "dist/choke/choke-read.txt" $rec
+            throw "FlowLock exited during the choke run (exit code $($p.ExitCode), FlowLock processes now $postIds)"
+          }
           $st = Get-Content $status -Raw | ConvertFrom-Json
           # What the app actually wrote at the moment the test read it: the key,
           # the value, every key the file has, and when the file was written.
