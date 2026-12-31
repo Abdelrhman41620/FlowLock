@@ -344,6 +344,7 @@ export function SectionCard({
   action,
   children,
   className = '',
+  bodyClassName = '',
   edge = false,
 }: {
   title: string;
@@ -351,6 +352,7 @@ export function SectionCard({
   action?: ReactNode;
   children: ReactNode;
   className?: string;
+  bodyClassName?: string;
   edge?: boolean;
 }) {
   return (
@@ -362,7 +364,7 @@ export function SectionCard({
         </div>
         {action}
       </div>
-      <div className="mt-3">{children}</div>
+      <div className={`mt-3 ${bodyClassName}`}>{children}</div>
     </Panel>
   );
 }
