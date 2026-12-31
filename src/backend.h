@@ -85,7 +85,9 @@ class Backend {
   void disengage();
   // The page's Block/Unblock: one program's block flag, set where the app's own
   // switch sets it. The frame is the read-back, not this call.
-  void setAppRule(const std::string& exe, bool block);
+  // True only when the flag is really set: the service's answer is read back
+  // rather than assumed, so a block that did not save never shows as saved.
+  bool setAppRule(const std::string& exe, bool block);
   bool pingGuardActive() const;
   double pingMs() const;
   // The match server the game is on: its address, the wire to it, and what the
