@@ -62,6 +62,8 @@ namespace {
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_SHOWUI = WM_APP + 2;
 constexpr UINT WM_UPDATE_QUIT = WM_APP + 4;
+// Brings the built-in window up while the web window is the surface.
+constexpr UINT WM_SHOWBUILTIN = WM_APP + 5;
 constexpr UINT_PTR TIMER_TICK = 1;
 // The overlay has its own, faster timer: every number it shows is refreshed from
 // the service several times a second, so a redraw at the same pace is what makes
@@ -134,6 +136,19 @@ void AddTrayIcon() {
 void ShowUi() {
   // The client asks for the app list and the History tables again, and keeps
   // asking for status exactly as before: the tray and the OSD read that.
+  if (g_back) g_back->ShowUi();
+#ifdef FLOWLOCK_WEB_UI
+  // When the web window is the surface, the tray, the hotkey and a second
+  // launch all bring back the thing the person was looking at.
+  if (WebUiStarted()) { ShowWebUi(); return; }
+#endif
+  if (g_ui.alive()) { g_ui.focus(); return; }
+  g_ui.create(g_inst, &g_state);
+}
+
+// The built-in window, on request, while the web window is the surface. Some
+// things will always live there, and he must not be locked out of his own app.
+void ShowBuiltinUi() {
   if (g_back) g_back->ShowUi();
   if (g_ui.alive()) { g_ui.focus(); return; }
   g_ui.create(g_inst, &g_state);
@@ -550,6 +565,7 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       else if (l == WM_RBUTTONUP) TrayMenu();
       return 0;
     case WM_SHOWUI: ShowUi(); return 0;
+    case WM_SHOWBUILTIN: ShowBuiltinUi(); return 0;
     case WM_HOTKEY:
       if (w == HOTKEY_PANIC) TogglePanic();
       else if (w == HOTKEY_GAME) ToggleGameMode();
@@ -2465,52 +2481,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   } else {
     g_state.engineOk = localEngine->start(g_state.engineErr);
 
-#ifdef FLOWLOCK_WEB_UI
-  // Opt-in: the window is WebView2 showing ui-web, fed by the engine over a
-  // loopback WebSocket. Only reached when the build asked for it AND the setting
-  // is on, so the shipped ImGui build never takes this path.
-  if (g_cfg.webUi) {
-    wchar_t exePath[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    std::wstring dist(exePath);
-    dist = dist.substr(0, dist.find_last_of(L"\\")) + L"\\ui-web";
-    std::string webErr;
-    // The page's one lifecycle action: start the engine the way this launch
-    // would have. Local: the engine object this process owns. Remote: the
-    // service that owns it. It answers with what actually happened.
-    auto startEngine = [&](std::string& err) -> bool {
-      if (remoteMode) return svc::Start(err);
-      return localEngine ? localEngine->start(err) : false;
-    };
-    const int code = RunWebUiWindow(inst, back, dist, startEngine, &webErr);
-    if (code == 0) return 0;
-    // The new window did not open: the WebView2 runtime is missing, the
-    // environment could not be created, or the page did not load. A build that
-    // cannot open is worse than one without the redesign, so the app falls back
-    // to its built-in window with the same engine, rules and settings, and says
-    // what happened instead of leaving a blank window or a dead process.
-    const std::string why = webErr.empty() ? std::string("the window closed before it opened") : webErr;
-    // The reason is always written down; the dialog is said once per install and
-    // never in an automated run. A modal box in a headless run holds the app open
-    // with nobody to close it, and a person should not have to dismiss the same
-    // warning every launch.
-    OutputDebugStringA(("web ui: " + why + "\n").c_str());
-    const wchar_t* appData = _wgetenv(L"APPDATA");
-    const std::filesystem::path marker =
-        std::filesystem::path(appData ? appData : L".") / L"FlowLock" / L"webui-fallback.txt";
-    const bool automation = std::wstring(cmdLine ? cmdLine : L"").find(L"--no-firstrun") != std::wstring::npos;
-    std::error_code warnEc;
-    const bool warned = std::filesystem::exists(marker, warnEc);
-    if (!automation && !warned) {
-      std::filesystem::create_directories(marker.parent_path(), warnEc);
-      std::ofstream(marker) << why << "\n";
-      MessageBoxA(nullptr,
-                  ("The new window could not start, so FlowLock opened with its built-in window.\n\n" + why).c_str(),
-                  "FlowLock", MB_ICONWARNING);
-    }
-  }
-#endif
-  }
+
   // CI aid: a measurement that starts with the window, so a recording of the
   // Speed Test page catches the needle over live numbers instead of a page
   // waiting for a press. It is the same run a press would start.
@@ -2554,8 +2525,52 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
   }
 
-  if (!startInTray || !g_state.engineOk) ShowUi();
-  else EmptyWorkingSet(GetCurrentProcess());
+  // The web window is a surface on this runtime, not a replacement for it: it
+  // starts here, after the tray, the timers, the hotkeys and the update settle
+  // are all in place, and it returns so the loop below keeps running them. A
+  // window that cannot open falls back to the built-in one.
+  bool webSurface = false;
+#ifdef FLOWLOCK_WEB_UI
+  if (g_cfg.webUi) {
+    wchar_t exePath[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    std::wstring dist(exePath);
+    dist = dist.substr(0, dist.find_last_of(L"\\")) + L"\\ui-web";
+    std::string webErr;
+    auto startEngine = [&](std::string& err) -> bool {
+      if (remoteMode) return svc::Start(err);
+      return localEngine ? localEngine->start(err) : false;
+    };
+    webSurface = StartWebUi(inst, back, dist, startEngine, &webErr);
+    if (!webSurface) {
+      const std::string why = webErr.empty() ? std::string("the window closed before it opened") : webErr;
+      OutputDebugStringA(("web ui: " + why + "\n").c_str());
+      const wchar_t* appData = _wgetenv(L"APPDATA");
+      const std::filesystem::path marker =
+          std::filesystem::path(appData ? appData : L".") / L"FlowLock" / "webui-fallback.txt";
+      const bool automation = std::wstring(cmdLine ? cmdLine : L"").find(L"--no-firstrun") != std::wstring::npos;
+      std::error_code warnEc;
+      const bool warned = std::filesystem::exists(marker, warnEc);
+      if (!automation && !warned) {
+        std::filesystem::create_directories(marker.parent_path(), warnEc);
+        std::ofstream(marker) << why << "\n";
+        MessageBoxA(nullptr,
+                    ("The new window could not start, so FlowLock opened with its built-in window.\n\n" + why).c_str(),
+                    "FlowLock", MB_ICONWARNING);
+      }
+    }
+  }
+#endif
+
+  if (webSurface) {
+    // Started at sign-in: the window is there when he opens it, and the tray is
+    // what he sees until then, exactly as in the built-in build.
+    if (startInTray) HideWebUi();
+  } else if (!startInTray || !g_state.engineOk) {
+    ShowUi();
+  } else {
+    EmptyWorkingSet(GetCurrentProcess());
+  }
 
   bool quit = false;
   while (!quit) {
@@ -2574,6 +2589,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
   }
 
+#ifdef FLOWLOCK_WEB_UI
+  StopWebUi();
+#endif
   g_ui.destroy();
   OsdShutdown();
   OverlayShutdown();
