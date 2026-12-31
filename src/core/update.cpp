@@ -417,6 +417,11 @@ Info Check(const std::string& currentVersion) {
     return Narrow(BaseUrl()) + f;
   };
   info.url = resolve(file);
+  // The feed may name the same file on the project's own site. A release asset
+  // can disappear - it happened, and the download button went to a 404 - so the
+  // second address is carried here and tried only if the first one fails.
+  const std::string mirrorFile = j.value("mirror", std::string());
+  if (!mirrorFile.empty()) info.mirror = resolve(mirrorFile);
   // The small update, when the release has one: the app's own files, no
   // installer and no runtime. Written as an "app" object or as flat app_*
   // fields; either way it needs its own hash and signature, because it is code
@@ -470,17 +475,28 @@ Result Fetch(const Info& info) {
   const std::wstring finalPath = dir + L"\\FlowLock-" + Widen(PathSafe(info.version)) + L"-setup.exe";
   const std::wstring partPath = finalPath + L".part";
   long long got = 0;
-  if (!HttpGet(Widen(info.url), nullptr, partPath, &got, r.error)) {
-    DeleteFileW(partPath.c_str());
-    return r;
-  }
-  if (info.size > 0 && got != info.size) {
-    r.error = "size mismatch (" + std::to_string(got) + " of " + std::to_string(info.size) + ")";
-    DeleteFileW(partPath.c_str());
-    return r;
-  }
-  if (!VerifyFile(partPath, info.sha256, info.sig, r.error)) {
-    DeleteFileW(partPath.c_str());
+  // One address, tried the same way whichever one it is: the size, the hash and
+  // the signature decide, not the host. A primary that fails falls through to
+  // the mirror the feed names.
+  auto tryOne = [&](const std::string& address) -> bool {
+    if (address.empty()) return false;
+    got = 0;
+    if (!HttpGet(Widen(address), nullptr, partPath, &got, r.error)) {
+      DeleteFileW(partPath.c_str());
+      return false;
+    }
+    if (info.size > 0 && got != info.size) {
+      r.error = "size mismatch (" + std::to_string(got) + " of " + std::to_string(info.size) + ")";
+      DeleteFileW(partPath.c_str());
+      return false;
+    }
+    if (!VerifyFile(partPath, info.sha256, info.sig, r.error)) {
+      DeleteFileW(partPath.c_str());
+      return false;
+    }
+    return true;
+  };
+  if (!tryOne(info.url) && (info.mirror.empty() || info.mirror == info.url || !tryOne(info.mirror))) {
     return r;
   }
   DeleteFileW(finalPath.c_str());
