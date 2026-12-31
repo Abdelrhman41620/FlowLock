@@ -7,6 +7,7 @@ import { fmtMbps } from '../lib/format';
 import { heroGroup, heroItem, secondaryGroup, rowGroup, rowItem } from '../lib/motion';
 import { BarRow, Bars, ClientCard, Donut, Hero, Kpi, Panel, SectionCard } from '../components/ui/Templates';
 import AnimatedNumber from '../components/ui/AnimatedNumber';
+import LatencyChart, { type PingSample } from '../components/charts/LatencyChart';
 
 // The four Core tabs. Every one is one of the reference's three templates.
 
@@ -562,68 +563,152 @@ export function GameScreen() {
 }
 
 export function GuardScreen() {
-  const { snapshot, settings } = useApp();
+  const { settings, frame, live, engineState, still, t } = useApp();
   const ar = settings.lang === 'ar';
-  const series = snapshot.ping.history.filter((_, i) => i % 2 === 0).map((p) => p.ms);
+  // Readings the engine actually sent while this page was open. Nothing is
+  // seeded, so an empty buffer is an empty chart rather than a drawn one.
+  const [samples, setSamples] = useState<PingSample[]>([]);
+  const lastTs = useRef<number | null>(null);
+  useEffect(() => {
+    if (!frame) return;
+    if (lastTs.current === frame.ts) return;
+    lastTs.current = frame.ts;
+    const one = { t: frame.ts, ms: frame.ping.ms };
+    setSamples((prev) => [...prev, one].slice(-60));
+  }, [frame]);
+
+  const waiting = engineState === 'unknown' || (engineState === 'connected' && !frame);
+  const absent = engineState === 'offline';
+
+  if (absent) {
+    return (
+      <Panel variant={heroItem} className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <motion.div
+          initial={still ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: still ? 0 : 0.5, ease: [0.22, 1, 0.36, 1] }}
+          className="flex flex-col items-center gap-3"
+        >
+          <span className="flex h-8 items-center gap-2 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-3 text-[11px] text-[var(--text-2)]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-faint)]" />
+            {t('top.disconnected')}
+          </span>
+          <div>
+            <p className="text-[13px] text-[var(--text-2)]">
+              {ar ? 'لا قياسات والمحرك متوقف' : 'No readings while the engine is not running'}
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--text-dim)]">
+              {ar ? 'لن يُملأ مكانها بأرقام' : 'Nothing is filled in its place'}
+            </p>
+          </div>
+        </motion.div>
+      </Panel>
+    );
+  }
+
+  if (waiting) {
+    return (
+      <Panel className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+        <p className="text-[13px] text-[var(--text-2)]">{ar ? 'بانتظار المحرك' : 'Waiting for the engine'}</p>
+        <p className="text-[11px] text-[var(--text-dim)]">
+          {ar ? 'لم يصل أي قياس بعد، ولن تُعرض أرقام بديلة' : 'No measurement has arrived yet, and nothing is filled in its place'}
+        </p>
+      </Panel>
+    );
+  }
+
+  const ping = frame ? frame.ping : null;
+  if (!ping) return null;
+
+  const above = samples.filter((s) => s.ms > ping.baselineMs);
+  const worst = samples.length ? Math.max(...samples.map((s) => s.ms)) : null;
+  const average = samples.length ? samples.reduce((n, s) => n + s.ms, 0) / samples.length : null;
 
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
-      <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid grid-cols-12 gap-3">
-        <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-12 grid grid-cols-4 gap-3">
-          <Kpi label={ar ? 'البينغ الآن' : 'Ping now'} value={snapshot.ping.ms.toFixed(0)} unit="ms" footer={`${ar ? 'الأساس' : 'baseline'} ${snapshot.ping.baselineMs} ms`} tone="burgundy" />
-          <Kpi label={ar ? 'الارتفاعات' : 'Spikes'} value="7" footer={ar ? 'آخر ساعة' : 'last hour'} />
-          <Kpi label={ar ? 'التدخلات' : 'Interventions'} value="3" footer={ar ? 'تطبيقات أُبطئت' : 'apps slowed'} />
-          <Kpi label={ar ? 'الوقت المحمي' : 'Protected'} value="42" unit="min" footer={ar ? 'من اللعب' : 'of play'} />
-        </motion.div>
+      <motion.div variants={heroGroup} initial="hidden" animate="show" className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className={`grid grid-cols-4 gap-3 ${still ? '' : 'depth depth-near'}`}>
+          <Kpi label={ar ? 'البينغ الآن' : 'Ping now'} value={ping.ms.toFixed(0)} unit="ms" footer={`${ar ? 'الأساس' : 'baseline'} ${ping.baselineMs} ms`} tone="burgundy" />
+          <Kpi label={ar ? 'الفقدان' : 'Loss'} value={ping.lossPct.toFixed(1)} unit="%" footer={ar ? 'على الخط' : 'on the line'} />
+          <Kpi label={ar ? 'التذبذب' : 'Jitter'} value={ping.jitterMs.toFixed(1)} unit="ms" footer={ar ? 'آخر قياس' : 'last reading'} />
+          <Kpi
+            label={ar ? 'الحارس' : 'Guard'}
+            value={ping.guardActive ? (ar ? 'يعمل' : 'On') : ar ? 'متوقف' : 'Off'}
+            footer={ar ? 'كما يبلّغ المحرك' : 'as the engine reports'}
+          />
+        </div>
 
-        <Panel className="col-span-12 p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <h3 className="text-[12.5px] font-medium text-[var(--text-strong)]">{ar ? 'البينغ والتدخلات' : 'Ping and interventions'}</h3>
-              <p className="mt-0.5 text-[10.5px] text-[var(--text-dim)]">{ar ? 'آخر ٦٠ ثانية' : 'Last 60 seconds'}</p>
-            </div>
-            <div className="flex gap-1.5">
-              {[ar ? 'اليوم' : 'Today', ar ? '٧ أيام' : '7 days'].map((f, i) => (
-                <button
-                  key={f}
-                  type="button"
-                  className={`h-7 rounded-lg border px-2.5 text-[10.5px] ${
-                    i === 0 ? 'border-[color-mix(in_srgb,var(--accent-line)_25%,transparent)] bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-ink)]' : 'border-[#fff4ea]/10 bg-[#fff4ea]/[0.04] text-[var(--text-dim)]'
-                  }`}
-                >
-                  {f}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="mt-4">
-            <Bars values={series} labels={series.map((_, i) => `${i * 2}s`)} />
-          </div>
-        </Panel>
+        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+          <SectionCard
+            edge={!still}
+            className="col-span-9 flex flex-col"
+            bodyClassName="flex min-h-0 flex-1 flex-col"
+            title={ar ? 'البينغ، ثانية بثانية' : 'Ping, second by second'}
+            hint={
+              samples.length
+                ? ar
+                  ? `${samples.length} قراءة منذ فتح هذه الصفحة`
+                  : `${samples.length} readings since this page opened`
+                : ar
+                  ? 'لا قراءة بعد'
+                  : 'no reading yet'
+            }
+          >
+            {samples.length < 2 ? (
+              <p className="py-8 text-center text-[11.5px] text-[var(--text-dim)]">
+                {ar ? 'سيُرسم الخط من أول قراءتين يرسلهما المحرك' : 'The line starts at the second reading the engine sends'}
+              </p>
+            ) : (
+              <>
+              <div className="relative mt-2 min-h-[240px] flex-1">
+                <div className="absolute inset-0">
+                  <LatencyChart data={samples} baseline={ping.baselineMs} height="100%" />
+                </div>
+              </div>
+              <p className="pt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
+                {ar
+                  ? 'قراءات فقط: الصفحة تعرض ما فعله الخط. أما هل تدخّل الحارس عند ارتفاع، فالمحرك لا يبلّغ عنه بعد.'
+                  : 'Readings only: this page shows what the line did. Whether the guard acted on a rise is not reported by the engine yet.'}
+              </p>
+              </>
+            )}
+          </SectionCard>
 
-        <Panel className="col-span-7 p-5">
-          <p className="label">{ar ? 'ما فعله' : 'What it did'}</p>
-          <ul className="mt-1 divide-y divide-[#fff4ea]/[0.06]">
-            {(ar
-              ? [['ديسكورد', 'الصوت محفوظ، التنزيلات أُبطئت'], ['ستيم', 'التنزيل أُوقف مؤقتاً'], ['تحديث ويندوز', 'أُوقف مؤقتاً']]
-              : [['Discord', 'voice kept, downloads slowed'], ['Steam', 'download paused'], ['Windows Update', 'paused']]
-            ).map(([n, d]) => (
-              <li key={n} className="flex items-center justify-between gap-3 py-2 text-[11.5px]">
-                <span className="text-[var(--text-2)]">{n}</span>
-                <span className="text-[var(--text-dim)]">{d}</span>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-        <Panel className="col-span-5 p-5">
-          <p className="label">{ar ? 'القاعدة' : 'The rule'}</p>
-          <p className="mt-2 text-[12px] leading-relaxed text-[var(--text-2)]">
-            {ar ? 'ارتفاع فوق الأساس لمدة ثانيتين يبطئ الخلفية. حين يستقر البينغ، يعود كل شيء.' : 'A spike above the baseline for 2 s slows the background. When ping settles, everything comes back.'}
-          </p>
-          <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--text-dim)]">
-            {ar ? 'لا شيء يبقى مبطئاً بعد الجلسة.' : 'Nothing stays slowed after the session.'}
-          </p>
-        </Panel>
+          <Panel edge={!still} className="col-span-3 flex flex-col p-5">
+            <p className="label">{ar ? 'فوق الأساس' : 'Above the baseline'}</p>
+            <p className="num mt-2 text-[30px] font-semibold leading-none text-[var(--text-strong)]">
+              {samples.length ? above.length : '—'}
+            </p>
+            <p className="mt-1 text-[10.5px] text-[var(--text-dim)]">
+              {samples.length
+                ? ar
+                  ? `من ${samples.length} قراءة فوق ${ping.baselineMs} ms`
+                  : `of ${samples.length} readings above ${ping.baselineMs} ms`
+                : ar
+                  ? 'لا قراءات بعد'
+                  : 'no readings yet'}
+            </p>
+            <div className="mt-3 space-y-1.5 border-t border-[#fff4ea]/[0.08] pt-2.5 text-[10.5px] text-[var(--text-dim)]">
+              <p className="flex justify-between">
+                <span>{ar ? 'أعلى قراءة' : 'Highest'}</span>
+                <span className="num text-[var(--text-2)]">{worst === null ? '—' : `${worst.toFixed(0)} ms`}</span>
+              </p>
+              <p className="flex justify-between">
+                <span>{ar ? 'المتوسط' : 'Average'}</span>
+                <span className="num text-[var(--text-2)]">{average === null ? '—' : `${average.toFixed(1)} ms`}</span>
+              </p>
+              <p className="flex justify-between">
+                <span>{ar ? 'الأساس' : 'Baseline'}</span>
+                <span className="num text-[var(--text-2)]">{ping.baselineMs} ms</span>
+              </p>
+            </div>
+            <p className="mt-auto pt-3 text-[10px] leading-relaxed text-[var(--text-faint)]">
+              {ar
+                ? 'ما يفعله الحارس بالبرامج لا يبلّغ عنه المحرك بعد، فلا يُعرض هنا.'
+                : 'What the guard slows down is not reported by the engine yet, so it is not shown here.'}
+            </p>
+          </Panel>
+        </div>
       </motion.div>
     </div>
   );
@@ -643,7 +728,8 @@ export function LimitsScreen() {
     if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(0)} MB`;
     return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
   };
-  const rows = (frame ? frame.apps : snapshot.apps)
+  // No frame, no rows: a waiting page must not borrow the sample set to look busy.
+  const rows: { name: string; moved: number }[] = (frame ? frame.apps : [])
     .map((a) => ({ name: a.name, moved: (a.totalDown ?? 0) + (a.totalUp ?? 0) }))
     .sort((x, y) => y.moved - x.moved);
   const totalMoved = rows.reduce((n, r) => n + r.moved, 0);
@@ -663,14 +749,20 @@ export function LimitsScreen() {
         <Panel className="lim-4 flex flex-col p-5">
           <h3 className="text-[12.5px] font-medium text-[var(--text-strong)]">{ar ? 'الاستخدام' : 'Usage'}</h3>
           <p className="mt-0.5 text-[10.5px] text-[var(--text-dim)]">
-            {waiting ? (ar ? 'لا إطار بعد' : 'no frame yet') : `${size(totalMoved)} ${since}`}
+            {waiting ? (ar ? 'لا إطار بعد' : 'no frame yet') : `${size(totalMoved)} moved ${since}`}
           </p>
           <div className="mt-3 flex justify-center">
-            <Donut value={topShare} caption={ar ? 'من الجلسة' : 'of the session'} />
+            {waiting || !frame ? (
+              <p className="py-10 text-center text-[11px] text-[var(--text-dim)]">
+                {ar ? 'بانتظار المحرك' : 'Waiting for the engine'}
+              </p>
+            ) : (
+              <Donut value={topShare} caption={ar ? 'من حركة الخط' : 'of the line'} />
+            )}
           </div>
           <div className="mt-3 space-y-0 text-[11px]">
             {[
-              [ar ? 'المنقول' : 'Moved', waiting ? dash : size(totalMoved)],
+              [ar ? 'المنقول' : 'Moved', waiting ? dash : `${size(totalMoved)} in ${since}`],
               [ar ? 'الأعلى' : 'Top app', waiting || !top ? dash : `${top.name} · ${size(top.moved)}`],
               [ar ? 'منذ' : 'Since', waiting ? dash : since],
             ].map(([k, v]) => (
@@ -719,11 +811,9 @@ export function LimitsScreen() {
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[10px] text-[var(--text-dim)]">
                     <span>
-                      {ar ? 'من الجلسة' : 'of the session'} · {pct}%
+                      {pct}% {ar ? 'من كل المنقول' : 'of what moved'}
                     </span>
-                    <span>
-                      {ar ? 'لا حصة' : 'no cap'}
-                    </span>
+                    <span>{ar ? 'بلا حد' : 'no cap set'}</span>
                   </div>
                 </motion.div>
               );
@@ -732,14 +822,14 @@ export function LimitsScreen() {
         </SectionCard>
 
         <Panel className="lim-4 p-5">
-          <p className="label">{ar ? 'لو ضبطت حصة' : 'Once you set a cap'}</p>
+          <p className="label">{ar ? 'الحدود' : 'Caps'}</p>
           <ul className="mt-2 space-y-1.5">
             {(ar
-              ? ['التطبيق يُخفَّض إلى السرعة في صفه، أو يُحجب إن كان الصف حجباً', 'اللعبة والصوت لا يُقطعان بحصة', '٧٥ و٩٠ و٩٨٪ درجات لون على الشريط، لا نوافذ منبثقة']
+              ? ['الحد يُضبط من نافذة التطبيق، لا من هنا', 'حين يكون حد سارياً يذكر صف البرنامج أنه محجوب أو مخفَّض', 'لا شيء في هذه الصفحة يحدّ من أي شيء']
               : [
-                  'The app drops to the speed on its row, or is blocked if the row says block',
-                  'The game and voice are never cut by a quota',
-                  '75, 90 and 98% are colour steps on the bar, never popups',
+                  'A cap is set in the app’s own window, not here',
+                  'When the engine has one in force, the app’s row says blocked or throttled',
+                  'Nothing on this page limits anything',
                 ]
             ).map((it) => (
               <li key={it} className="flex items-start gap-1.5 text-[10.5px] leading-relaxed text-[var(--text-dim)]">
