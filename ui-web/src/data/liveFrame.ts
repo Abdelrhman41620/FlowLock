@@ -1,8 +1,10 @@
 // What the engine sends while the page is hosted in FlowLock itself.
 //
-// Step one of the binding: one read-only frame a second, carrying the Apps
-// numbers, ping, loss, jitter and whether the engine is there. Field names match
-// src/core/snapshotjson.cpp, and the host never reads anything back from here.
+// One frame a second, carrying the Apps numbers, ping, loss, jitter, whether the
+// engine is there, and the state of the five pages that drive their own module:
+// the line test, the tunnel and its country list, the Doctor and Voice Fix.
+// Field names match src/webui/host.cpp and src/core/snapshotjson.cpp, and the
+// host never reads anything back from here.
 export type LiveApp = {
   name: string;
   // The exe's own path, and its icon as a PNG data URL the host read from that
@@ -22,6 +24,89 @@ export type LiveApp = {
   isGame: boolean;
 };
 
+// The line test as the engine reports it. `phase`: 0 never run, 1 downloading,
+// 2 uploading, 3 finished, 4 failed. The two numbers stay 0 until the run that
+// produced them finished, and `fail` says why a run produced nothing.
+export type LiveSpeedTest = {
+  phase: number;
+  running: boolean;
+  downMbps: number;
+  upMbps: number;
+  at: number;
+  fail: number;
+};
+
+// The tunnel. `state`: 0 no provider, 1 ready, 2 connecting, 3 connected,
+// 4 error. `stage` names the step of a connect: 0 idle, 1 picking, 2 setting up,
+// 3 dialing, 4 verifying.
+export type LiveVpn = {
+  state: number;
+  stage: number;
+  stageRelay: string;
+  transport: string;
+  lastTransport: string;
+  mode: string;
+  configured: boolean;
+  relay: string;
+  detail: string;
+  error: string;
+  problem: string;
+  ovpn: boolean;
+};
+
+export type LiveVpnCountry = { code: string; name: string; relays: number };
+
+export type LiveVpnList = {
+  have: boolean;
+  stale: boolean;
+  relays: number;
+  selected: string;
+  fetchedAt: number;
+  error: string;
+  host: string;
+  countries: LiveVpnCountry[];
+};
+
+export type LiveDoctorTarget = {
+  label: string;
+  addr: string;
+  sent: number;
+  lost: number;
+  avg: number;
+  jitter: number;
+  max: number;
+  lossPct: number;
+};
+
+// `verdict` is the Doctor's own judgement: 0 none, 1 too short, 2 no replies,
+// 3 local Wi-Fi, 4 local wired, 5 router or provider, 6 one route, 7 spikes,
+// 8 healthy.
+export type LiveDoctor = {
+  running: boolean;
+  done: boolean;
+  progress: number;
+  verdict: number;
+  verdictKey: string;
+  adapter: string;
+  wifi: boolean;
+  haveGateway: boolean;
+  targets: LiveDoctorTarget[];
+};
+
+// Voice Fix. `state`: 0 idle, 3 fetching the release, 4 downloading,
+// 5 verifying the hash, 6 ready to run, 7 failed.
+export type LiveVoice = {
+  installed: boolean;
+  version: string;
+  path: string;
+  state: number;
+  got: number;
+  total: number;
+  tag: string;
+  error: string;
+  file: string;
+};
+
 export type LiveFrame = {
   schema: number;
   ts: number;
@@ -37,4 +122,9 @@ export type LiveFrame = {
     exempt: string[];
   };
   apps: LiveApp[];
+  speedTest?: LiveSpeedTest;
+  vpn?: LiveVpn;
+  vpnList?: LiveVpnList;
+  doctor?: LiveDoctor;
+  voice?: LiveVoice;
 };
