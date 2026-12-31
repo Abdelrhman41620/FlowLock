@@ -7,11 +7,11 @@ before anything is downloaded. One section per version, `## <version>`.
 
 ## 2.1.2
 
-- This release is the window, rebuilt page by page. What it can actually do: start the engine, turn Game Mode on and off, add a program, and set a rule on a program. Everything else it shows is the engine's own report.
-- Five screens read the engine and nothing else: Speed Test, History, Doctor, Voice Fix and VPN. There is no engine command behind them yet, so they show what the engine reports and say plainly that they cannot act from this window. They are not finished features, and this release does not claim they are.
+- This release is the window, rebuilt page by page, and every page in it acts. From the window you can start the engine, turn Game Mode on and off, add a program, block and unblock one, run a line test, run the Connection Doctor, read and export the history, fetch and verify TalkU's official installer, and pick a country and connect the VPN. Everything it shows is the engine's own report.
+- Speed Test runs the engine's own download and upload measurement and shows the two numbers only after a run produced them. Connection Doctor runs the same three-target check the app's own window runs and gives one verdict. History reads the engine's daily record and its connection decisions, and exports both as CSV. Voice Fix fetches TalkU's official installer, checks it against the hash GitHub publishes, deletes it if it does not match, and only then offers to run it. VPN picks a country, connects, and says which step it is on.
 - Every number on every page comes from the engine's own frame. Where the engine has not reported something, the page says which of three states it is in: the engine is not running, the engine is up and nothing has arrived yet, or the engine is up and there is nothing on the line right now. Nothing is filled in with a stand-in figure.
 - Ping Guard no longer shows invented literals. Its readings and its chip are the engine's, and the page says that reading is all it does for now.
-- The rail groups the five screens that only read from the engine under one heading, so what acts and what only reports are not mixed together.
+- The rail groups the five pages that measure or drive their own module under one heading, because they are the measuring half of the app rather than the core four.
 - Settings says which settings belong to the engine. Language, palette and motion really do change this window; the engine's own settings are listed as the engine's and read-only here, rather than as switches that change nothing.
 - About names the engine and the interface as two builds with their own numbers, keeps the third-party licences, and says where the app keeps its files.
 - No control looks live when it cannot act: an action that needs the engine is dimmed while there is no engine, and says why.
