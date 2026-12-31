@@ -5,6 +5,17 @@ ready". The build reads the section for the version it is packaging and writes
 it into `version.json` as `notes`, so the update card can say what is new
 before anything is downloaded. One section per version, `## <version>`.
 
+## 2.1.2
+
+- The window is rebuilt page by page, and every number on every page comes from the engine's own frame. Where the engine has not reported something yet, the page says which of the three states it is in: the engine is not running, the engine is up and nothing has arrived, or the engine is up and there is nothing on the line right now. Nothing is filled in with a stand-in figure.
+- Ping Guard no longer shows invented literals. Its readings, its chart and its chip are the engine's, and the page says plainly that the readings are all it does for now.
+- The rail groups the five screens that only read from the engine - Speed Test, History, Doctor, Voice Fix and VPN - under one heading, so what acts and what only reports are not mixed together.
+- Settings says which settings belong to the engine. Language, palette and motion really do change this window, and the engine's own settings are listed as the engine's and read-only here, rather than as switches that change nothing.
+- About names the engine and the interface as two builds with their own numbers, keeps the third-party licences, and says where the app keeps its files.
+- No control looks live when it cannot act. An action that needs the engine is dimmed while there is no engine, and says why.
+- Arabic mirrors the whole layout, page by page, including the numbers and their units.
+- A page with no engine no longer borrows the preview's sample data to look busy.
+
 ## 2.0.4
 
 - The update control has its own row in the rail, above Settings, with a small green dot that breathes when a newer version is waiting. It used to be the last card on the Settings page, below everything else, where you had to scroll to find it.
