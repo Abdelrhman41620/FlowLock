@@ -213,7 +213,7 @@ export const MOCK_SNAPSHOT: EngineSnapshot = {
     exempt: ['VALORANT', 'Discord'],
     cutCount: 14,
   },
-  update: { available: true, version: '2.0.3' },
+  update: { available: false, version: null },
   speedTest: {
     history: [
       {
