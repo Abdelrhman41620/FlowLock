@@ -719,6 +719,7 @@ static int SelfTestTunnelMask() {
   return fails ? 1 : 0;
 }
 
+#ifdef FLOWLOCK_WEB_UI
 // --webui-feed-selftest: the frame the page reads, checked against the engine
 // that produced it, and the Block/Unblock rule round-tripped through the saved
 // config. No window, no driver, no desktop: it proves the wiring, not pixels.
@@ -794,6 +795,7 @@ static int SelfTestWebUiFeed() {
   printf("%s", report.c_str());
   return fails ? 1 : 0;
 }
+#endif  // FLOWLOCK_WEB_UI
 
 // --sensors-selftest: which thermal zone, if any, is the CPU's temperature.
 // Synthetic zone histories, no WMI and no hardware.
@@ -2298,7 +2300,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       size_t ep = c0.find(L"--export-stats=");
       if (ep != std::wstring::npos) return ExportStats(c0.substr(ep + 15));
     }
+    #ifdef FLOWLOCK_WEB_UI
     if (c0.find(L"--webui-feed-selftest") != std::wstring::npos) return SelfTestWebUiFeed();
+    #endif  // FLOWLOCK_WEB_UI
     if (c0.find(L"--sensors-selftest") != std::wstring::npos) return SelfTestSensors();
     if (c0.find(L"--prio-selftest") != std::wstring::npos) return SelfTestPriority();
     if (c0.find(L"--saver-selftest") != std::wstring::npos) return SelfTestSaver();
