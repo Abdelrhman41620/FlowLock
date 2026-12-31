@@ -22,28 +22,28 @@ const ABOUT: Record<ScreenId, { en: string; ar: string }> = {
     ar: 'ما نقله كل برنامج منذ بدء المحرك. الحصة تضبطها أنت، ولا شيء هنا مفترض.',
   },
   speedtest: {
-    en: 'Line tests run through the engine against a target you pick, and each result is kept in History.',
-    ar: 'اختبارات الخط تعمل عبر المحرك على هدف تختاره، وكل نتيجة تُحفظ في السجل.',
+    en: 'The engine has no line-test command in this window yet. When it lands, the test and its result appear here.',
+    ar: 'لا يملك المحرك أمر اختبار خط في هذه النافذة بعد. حين يصل، يظهر الاختبار ونتيجته هنا.',
   },
   history: {
-    en: 'Past line tests, newest first, with the ping and the rates each one measured.',
-    ar: 'اختبارات الخط السابقة، الأحدث أولاً، مع البينغ والسرعات التي قاسها كل منها.',
+    en: 'What each program has moved since the engine started. Line tests appear here once the engine can run one from this window.',
+    ar: 'ما نقله كل برنامج منذ بدء المحرك. تظهر اختبارات الخط هنا حين يستطيع المحرك تشغيل واحد من هذه النافذة.',
   },
   doctor: {
-    en: 'The engine checking itself: the driver, the capture path, the shaping queue and what it can and cannot see.',
-    ar: 'المحرك يفحص نفسه: المشغّل، ومسار الالتقاط، وطابور التشكيل، وما يستطيع رؤيته وما لا يستطيع.',
+    en: 'What the engine reports about itself - version, driver, mode and uptime - and, in the same place, what it cannot check yet.',
+    ar: 'ما يبلّغ عنه المحرك نفسه: الإصدار والمشغّل والوضع والمدة، وفي المكان نفسه ما لا يستطيع فحصه بعد.',
   },
   voice: {
-    en: 'Voice Fix keeps a call steady while the rest of the machine is busy on the line.',
-    ar: 'إصلاح الصوت يُبقي المكالمة ثابتة بينما بقية الجهاز مشغول على الخط.',
+    en: 'Voice Fix is not driven from this window yet. The line numbers here are the engine’s own, and none of them are about the call alone.',
+    ar: 'إصلاح الصوت لا يُدار من هذه النافذة بعد. أرقام الخط هنا من المحرك نفسه، ولا شيء منها يخص المكالمة وحدها.',
   },
   vpn: {
-    en: 'FlowLock does not run a tunnel of its own; this page is where a VPN would be started and watched.',
-    ar: 'FlowLock لا يشغّل نفقاً خاصاً به، وهذه الصفحة مكان تشغيل الـVPN ومراقبته.',
+    en: 'No tunnel is opened from this window yet, and this page says so instead of offering a button that does nothing.',
+    ar: 'لا يُفتح نفق من هذه النافذة بعد، والصفحة تقول ذلك بدل زر لا يفعل شيئاً.',
   },
   settings: {
-    en: 'How FlowLock behaves on this PC: language, tray, hotkeys, theme and what it does on first run.',
-    ar: 'كيف يتصرف FlowLock على هذا الجهاز: اللغة، وعلبة النظام، والاختصارات، والسمة، وما يفعله عند أول تشغيل.',
+    en: 'What this window really changes - language, palette, motion - and which settings belong to the app itself.',
+    ar: 'ما تغيّره هذه النافذة فعلاً: اللغة واللوحة والحركة، وأي الإعدادات تخص التطبيق نفسه.',
   },
   features: {
     en: 'What this build includes, and what is still being built, stated plainly rather than implied.',
