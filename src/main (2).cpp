@@ -2490,9 +2490,24 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     // to its built-in window with the same engine, rules and settings, and says
     // what happened instead of leaving a blank window or a dead process.
     const std::string why = webErr.empty() ? std::string("the window closed before it opened") : webErr;
-    MessageBoxA(nullptr,
-                ("The new window could not start, so FlowLock opened with its built-in window.\n\n" + why).c_str(),
-                "FlowLock", MB_ICONWARNING);
+    // The reason is always written down; the dialog is said once per install and
+    // never in an automated run. A modal box in a headless run holds the app open
+    // with nobody to close it, and a person should not have to dismiss the same
+    // warning every launch.
+    OutputDebugStringA(("web ui: " + why + "\n").c_str());
+    const wchar_t* appData = _wgetenv(L"APPDATA");
+    const std::filesystem::path marker =
+        std::filesystem::path(appData ? appData : L".") / L"FlowLock" / L"webui-fallback.txt";
+    const bool automation = std::wstring(cmdLine ? cmdLine : L"").find(L"--no-firstrun") != std::wstring::npos;
+    std::error_code warnEc;
+    const bool warned = std::filesystem::exists(marker, warnEc);
+    if (!automation && !warned) {
+      std::filesystem::create_directories(marker.parent_path(), warnEc);
+      std::ofstream(marker) << why << "\n";
+      MessageBoxA(nullptr,
+                  ("The new window could not start, so FlowLock opened with its built-in window.\n\n" + why).c_str(),
+                  "FlowLock", MB_ICONWARNING);
+    }
   }
 #endif
   }
