@@ -265,7 +265,31 @@ std::string Config::saveText() {
 
 void Config::save() {
   const std::string text = saveText();
-  std::ofstream f(ConfigPath(), std::ios::trunc);
-  if (f) f << text;
-  dirty = false;
+  // Written beside the file and swapped in, so a crash or a power cut in the
+  // middle of a write leaves the settings he had instead of a truncated file
+  // that reads back as defaults.
+  const std::filesystem::path target = ConfigPath();
+  const std::filesystem::path tmp = target.wstring() + L".tmp";
+  bool wrote = false;
+  {
+    std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
+    if (f) {
+      f << text;
+      f.flush();
+      wrote = f.good();
+    }
+  }
+  if (wrote && MoveFileExW(tmp.wstring().c_str(), target.wstring().c_str(),
+                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    dirty = false;
+    return;
+  }
+  // The swap could not be made: write in place rather than lose the change, and
+  // leave the temporary behind for nobody.
+  std::ofstream f(target, std::ios::trunc);
+  if (f) {
+    f << text;
+    dirty = false;
+  }
+  DeleteFileW(tmp.wstring().c_str());
 }
