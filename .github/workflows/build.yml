@@ -623,6 +623,11 @@ jobs:
           }
           if ($p.HasExited) { Say ("FlowLock exited, exit code " + $p.ExitCode); throw "FlowLock exited during the choke run" }
           $st = Get-Content $status -Raw | ConvertFrom-Json
+          # What the app actually wrote at the moment the test read it: the key,
+          # the value, every key the file has, and when the file was written.
+          # The step's own log is truncated, so this goes to a file the
+          # diagnosis step prints on the run summary.
+          Add-Content "dist/choke/choke-read.txt" ("at " + ((Get-Date).ToString('s')) + " chokeOn=" + $st.chokeOn + " chokeCut=" + $st.chokeCut + " exempt=" + ($st.chokeExempt -join '|') + " written=" + ((Get-Item $status).LastWriteTimeUtc.ToString('s')) + " keys=" + (($st.PSObject.Properties.Name) -join ','))
           if (-not $st.chokeOn) { throw "choke is not on in the app's own status" }
           Say "chokeOn=$($st.chokeOn) exempt=[$($st.chokeExempt -join ',')] cut=$($st.chokeCut) unattributed=$($st.chokeUnattributed)"
           $cutBefore = ($st.apps | Where-Object { $_.name -eq "zz-choke-a.exe" } | Select-Object -First 1).totalDown
@@ -780,6 +785,11 @@ jobs:
           $lines = New-Object System.Collections.Generic.List[string]
           function Say($m) { $lines.Add($m); Write-Host "DIAG $m" }
           New-Item -ItemType Directory -Force dist/choke | Out-Null
+          if (Test-Path "dist/choke/choke-read.txt") {
+            Get-Content "dist/choke/choke-read.txt" | ForEach-Object { Say ("read " + $_) }
+          } else {
+            Say "the choke step wrote no read record"
+          }
           $alive = @(Get-Process FlowLock -ErrorAction SilentlyContinue)
           Say ("flowlock running: " + [bool]$alive.Count)
           if ($alive.Count -gt 0) { Say ("pids " + (($alive | ForEach-Object { $_.Id }) -join ",")) }
