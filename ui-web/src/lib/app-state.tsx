@@ -90,21 +90,20 @@ const DEFAULTS: Settings = {
 
 const Ctx = createContext<AppState | null>(null);
 
+// The four colourways this build ships, in the order the palette panel shows
+// them. They are the ids index.css defines; anything else falls back to the
+// default, so a stale saved value cannot paint a palette that does not exist.
 export const PALETTES = [
-  { id: 'signal-obsidian', name: 'Signal Obsidian', dots: ['#E59445', '#56B6C2', '#0E1116'] },
-  { id: 'eye-comfort', name: 'Eye Comfort', dots: ['#7FB5A0', '#70A2C9', '#191B1F'] },
-  { id: 'pure-light', name: 'Pure Light', dots: ['#A85414', '#257A85', '#F4F2ED'] },
-  { id: 'pitch-black', name: 'Pitch Black', dots: ['#E08C3E', '#58B0C2', '#060709'] },
-  { id: 'slate-gray', name: 'Slate Gray', dots: ['#83B2D4', '#E0A365', '#23272E'] },
-  { id: 'nebula-rainbow', name: 'Nebula Rainbow', dots: ['#A58BE0', '#E091BC', '#161421'] },
-  { id: 'aqua-mint', name: 'Aqua Mint', dots: ['#5CC4A9', '#66A6D6', '#101D21'] },
-  { id: 'midnight-cyber', name: 'Midnight Cyber', dots: ['#50BDD1', '#E59445', '#0B111C'] },
+  { id: 'burgundy', name: 'Burgundy', dots: ['#b8455f', '#e8a3b1', '#16110f'] },
+  { id: 'teal', name: 'Teal', dots: ['#2f8f7f', '#8fd6c8', '#0d1917'] },
+  { id: 'indigo', name: 'Indigo', dots: ['#5b6ee1', '#a9b3f7', '#0e1120'] },
+  { id: 'cream', name: 'Cream', dots: ['#8e2b40', '#d8a3ae', '#efe7db'] },
 ] as const;
 
 function readPalette(): string {
-  if (typeof window === 'undefined') return 'signal-obsidian';
+  if (typeof window === 'undefined') return 'burgundy';
   const saved = window.localStorage.getItem('flowlock.palette') ?? 'burgundy';
-  return PALETTES.some((p) => p.id === saved) ? saved : 'signal-obsidian';
+  return PALETTES.some((p) => p.id === saved) ? saved : 'burgundy';
 }
 
 function readLang(): Lang {
