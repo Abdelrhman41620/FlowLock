@@ -580,6 +580,17 @@ jobs:
         timeout-minutes: 6
         run: |
           $ErrorActionPreference = "Stop"
+          # Whatever stops this step, its own words go into the record the
+          # diagnosis step prints on the run summary. The step's own log is
+          # truncated by the viewer, so a failure that only speaks there is a
+          # failure nobody can read.
+          trap {
+            $m = "FAILED at " + ((Get-Date).ToString('s')) + ": " + $_.Exception.Message
+            New-Item -ItemType Directory -Force dist/choke | Out-Null
+            Add-Content "dist/choke/choke-read.txt" $m
+            Write-Host "CHOKE $m"
+            exit 1
+          }
           $log = New-Item -ItemType Directory -Force dist/choke | Select-Object -ExpandProperty FullName
           $out = Join-Path $log "choke-live.txt"
           function Say($m) { Write-Host "CHOKE $m"; Add-Content $out "CHOKE $m" }
