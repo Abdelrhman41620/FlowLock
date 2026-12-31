@@ -724,6 +724,12 @@ int RunWebUiWindow(HINSTANCE instance, Backend& backend, const std::wstring& dis
   g_cmdCv.notify_all();
   if (g_cmdThread.joinable()) g_cmdThread.join();
   g_feed.stop();
-  if (job) CloseHandle(job);
+  // The job handle is deliberately NOT closed here. The process belongs to the
+  // job, and closing the last handle to a job with KILL_ON_JOB_CLOSE terminates
+  // every process in it - including this one. Closing it here killed the app the
+  // moment this function returned, so a page that failed to start took the whole
+  // program down instead of falling back to the built-in window. Windows closes
+  // the handle when the process ends, which is when the WebView2 tree should go.
+  (void)job;
   return 0;
 }
