@@ -466,12 +466,9 @@ void Backend::engage(const std::string& game, bool autoMode) {
   r_.engaged = true;
   r_.engagedGame = game;
 }
-void Backend::setAppRule(const std::string& exe, bool block) {
-  if (exe.empty()) return;
-  if (eng_) {
-    eng_->setAppRule(exe, block);
-    return;
-  }
+bool Backend::setAppRule(const std::string& exe, bool block) {
+  if (exe.empty()) return false;
+  if (eng_) return eng_->setAppRule(exe, block);
   // The service owns the config: read it, set the one flag, write it back
   // through the same call the settings page uses.
   Config cfg;
@@ -482,6 +479,13 @@ void Backend::setAppRule(const std::string& exe, bool block) {
     cfg.dirty = true;
   }
   saveConfig(cfg);
+  // The answer is what came back, not what was sent: the service can refuse the
+  // write, and a rule that did not save must not show as saved.
+  Config back;
+  loadConfig(back);
+  std::lock_guard<std::mutex> lk(back.m);
+  const auto it = back.rules.find(exe);
+  return it != back.rules.end() && it->second.block == block;
 }
 
 void Backend::disengage() {
