@@ -24,7 +24,9 @@ import { SCREEN_META, type ScreenId } from '../../screens/meta';
 const GROUP_ORDER = ['core', 'measure', 'system'] as const;
 const GROUP_LABEL: Record<string, { en: string; ar: string }> = {
   core: { en: 'Core', ar: 'الأساس' },
-  measure: { en: 'Measurement', ar: 'القياس' },
+  // These five screens have no engine command yet, so the rail says so once
+  // instead of letting five dead ends carry the same weight as live pages.
+  measure: { en: 'Read-only for now', ar: 'للقراءة فقط الآن' },
   system: { en: 'System', ar: 'النظام' },
 };
 
@@ -71,7 +73,7 @@ export default function Sidebar() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-      className="rail relative z-20 my-2.5 ms-2.5 me-0 flex shrink-0 flex-col rounded-2xl border border-[#fff4ea]/[0.13] bg-[#fff4ea]/[0.055] px-3 pb-3 pt-4 backdrop-blur-2xl shadow-glass"
+      className="rail relative z-20 my-2.5 ms-2.5 me-0 flex min-h-0 shrink-0 flex-col overflow-hidden rounded-2xl border border-[#fff4ea]/[0.13] bg-[#fff4ea]/[0.055] px-3 pb-3 pt-4 backdrop-blur-2xl shadow-glass"
     >
       {/* Its own top edge, so the rail is a panel in the same language as the
           cards on the pages rather than a stripe down the side. */}
@@ -96,7 +98,7 @@ export default function Sidebar() {
       <nav className="scroll-thin mt-4 min-h-0 flex-1 overflow-y-auto">
         {GROUP_ORDER.map((group) => (
           <div key={group} className="mb-3">
-            <p className="px-2 pb-1.5 text-[9.5px] uppercase tracking-[0.16em] text-[var(--text-dim)]">
+            <p className={`px-2 pb-1.5 text-[9.5px] uppercase tracking-[0.16em] ${group === 'measure' ? 'text-[var(--text-faint)]' : 'text-[var(--text-dim)]'}`}>
               {settings.lang === 'ar' ? GROUP_LABEL[group].ar : GROUP_LABEL[group].en}
             </p>
             <div className="flex flex-col gap-0.5">
@@ -112,7 +114,11 @@ export default function Sidebar() {
                     whileTap={{ scale: 0.985 }}
                     transition={springButton}
                     className={`relative flex h-9 items-center gap-2.5 rounded-xl px-2.5 text-[12px] transition-colors duration-200 ${
-                      active ? 'text-[var(--text-strong)]' : 'text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                      active
+                        ? 'text-[var(--text-strong)]'
+                        : group === 'measure'
+                          ? 'text-[var(--text-faint)] hover:text-[var(--text-dim)]'
+                          : 'text-[var(--text-dim)] hover:text-[var(--text-2)]'
                     }`}
                   >
                     {active && (
@@ -122,7 +128,12 @@ export default function Sidebar() {
                         className="absolute inset-0 rounded-xl border border-[color-mix(in_srgb,var(--accent-line)_20%,transparent)] bg-gradient-to-r from-[color-mix(in_srgb,var(--accent)_25%,transparent)] to-[color-mix(in_srgb,var(--accent)_10%,transparent)]"
                       />
                     )}
-                    <Icon className={`relative h-[15px] w-[15px] ${active ? 'text-[#f0b7c4]' : 'text-[var(--text-dim)]'}`} strokeWidth={2} />
+                    <Icon
+                      className={`relative h-[15px] w-[15px] ${
+                        active ? 'text-[#f0b7c4]' : group === 'measure' ? 'text-[var(--text-faint)]' : 'text-[var(--text-dim)]'
+                      }`}
+                      strokeWidth={2}
+                    />
                     <span className="relative font-medium">{settings.lang === 'ar' ? m.ar.label : m.en.label}</span>
                     {m.id === 'game' && snapshot.game.detected && (
                       <span className="relative ms-auto h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
@@ -139,10 +150,11 @@ export default function Sidebar() {
         type="button"
         onClick={addApp}
         disabled={adding || !canCommand}
-        whileHover={{ y: -1 }}
-        whileTap={{ scale: 0.985 }}
+        whileHover={adding || !canCommand ? undefined : { y: -1 }}
+        whileTap={adding || !canCommand ? undefined : { scale: 0.985 }}
         transition={springButton}
-        className="mt-1 flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--accent-line)_25%,transparent)] bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-[11.5px] font-medium text-[var(--text-strong)] hover:bg-[color-mix(in_srgb,var(--accent)_30%,transparent)]"
+        title={canCommand ? undefined : settings.lang === 'ar' ? 'يحتاج المحرك' : 'Needs the engine'}
+        className="mt-1 flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--accent-line)_25%,transparent)] bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] text-[11.5px] font-medium text-[var(--text-strong)] hover:bg-[color-mix(in_srgb,var(--accent)_30%,transparent)] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-[color-mix(in_srgb,var(--accent)_22%,transparent)]"
       >
         <Plus className="h-3.5 w-3.5" strokeWidth={2.4} />
         {adding ? (settings.lang === 'ar' ? 'جارٍ الإضافة…' : 'Adding…') : t('nav.add')}
