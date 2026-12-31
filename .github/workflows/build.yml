@@ -33,9 +33,18 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      # The window is the page now, so the release builds it like the light
+      # workflow does. A release without ui-web is a release without the window.
+      - name: Build the page
+        shell: pwsh
+        run: |
+          cd ui-web
+          npm ci
+          npm run build
+          if (-not (Test-Path dist/index.html)) { throw "the page did not build" }
       - name: Configure
         # github.sha is substituted into the script before it runs: no shell quoting involved.
-        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_BUILD=${{ github.sha }}
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_WEB_UI=ON -DFLOWLOCK_BUILD=${{ github.sha }}
       - name: Version consistency (one version, in all three places)
         shell: pwsh
         run: |
@@ -58,6 +67,15 @@ jobs:
           python scripts/glyph_coverage.py
       - name: Build
         run: cmake --build build
+      - name: The page shipped next to the exe
+        shell: pwsh
+        run: |
+          # A package without the page opens the built-in window and the
+          # redesign is nowhere on the machine. Fail here, not on his PC.
+          if (-not (Test-Path build/ui-web/index.html)) { throw "ui-web/index.html is missing: this package would ship without the window" }
+          $n = (Get-ChildItem build/ui-web -Recurse -File).Count
+          Write-Host "ui-web files beside the exe: $n"
+          if ($n -lt 2) { throw "ui-web looks empty ($n files)" }
       - name: Package
         shell: pwsh
         run: |
@@ -65,9 +83,9 @@ jobs:
           Copy-Item build/FlowLock.exe, build/WinDivert.dll, build/WinDivert64.sys dist/FlowLock/
           Copy-Item build/FlowLock.map dist/ -ErrorAction SilentlyContinue
           Copy-Item LICENSE, README.md, THIRD-PARTY-NOTICES.txt dist/FlowLock/
-          # A build made with FLOWLOCK_WEB_UI also has the page beside the exe;
-          # stage it so the installer carries it. Nothing to copy in the ImGui build.
-          if (Test-Path build/ui-web) { Copy-Item -Recurse build/ui-web dist/FlowLock/ui-web }
+          # The page is the window: it travels with the app, always.
+          if (-not (Test-Path build/ui-web/index.html)) { throw "build/ui-web/index.html is missing" }
+          Copy-Item -Recurse build/ui-web dist/FlowLock/ui-web
           Get-ChildItem dist/FlowLock
       - name: Stage the bundled VPN client
         shell: pwsh
@@ -587,7 +605,23 @@ jobs:
           $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--saver-on --saver-mode=1 --tab=9 --limits=3 --no-firstrun" -PassThru
           Say "FlowLock pid=$($p.Id)"
           Start-Sleep -Seconds 12
-          if ($p.HasExited) { throw "FlowLock exited during the choke run" }
+          # The app's own log, printed here so the step's output carries it: the
+          # artifact upload is not reliable enough to be the only copy, and a
+          # failure with no reason is a failure that cannot be fixed.
+          $wlog = "dist/FlowLock/webui.log"
+          if (Test-Path $wlog) {
+            Say "webui.log follows"
+            Get-Content $wlog -Tail 40 | ForEach-Object { Say "webui $_" }
+          } else {
+            Say "webui.log is not beside the exe"
+          }
+          if (Test-Path $status) {
+            $raw = (Get-Content $status -Raw) -replace "\s+", " "
+            Say ("status.json " + $raw.Substring(0, [Math]::Min(400, $raw.Length)))
+          } else {
+            Say "status.json is not there"
+          }
+          if ($p.HasExited) { Say ("FlowLock exited, exit code " + $p.ExitCode); throw "FlowLock exited during the choke run" }
           $st = Get-Content $status -Raw | ConvertFrom-Json
           if (-not $st.chokeOn) { throw "choke is not on in the app's own status" }
           Say "chokeOn=$($st.chokeOn) exempt=[$($st.chokeExempt -join ',')] cut=$($st.chokeCut) unattributed=$($st.chokeUnattributed)"
@@ -806,6 +840,7 @@ jobs:
           }
       - name: Upload the choke run (log and picture)
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: FlowLock-choke
@@ -3128,8 +3163,12 @@ jobs:
           $feed | ConvertTo-Json -Depth 4 | Set-Content $feedPath -Encoding utf8
           Write-Host "SIGN feed signed, published=true, installer siglen=$($feed.sig.Length)"
 
+      # Diagnostics only. A screenshot or a log that fails to upload is not a
+      # reason to call a build red: the thing being shipped is already made by
+      # the time these run.
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: FlowLock-shots
           path: |
@@ -3137,69 +3176,71 @@ jobs:
             dist/recordings
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: FlowLock-windows-x64
           path: dist/FlowLock
       - uses: actions/upload-artifact@v4
         if: always()
-        with:
-          name: FlowLock-setup
-          path: dist/installer
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: FlowLock-site-flowlock
-          path: dist/release
-      - uses: actions/upload-artifact@v4
-        if: always()
+        continue-on-error: true
         with:
           name: FlowLock-app
           path: dist/FlowLock-App-*.zip
 
-  # A tag publishes the two artifacts a person and an app each want: the
-  # installer for a first install, the app-only zip for an update in place, and
-  # one sums file covering both.
-  release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: windows
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: FlowLock-setup
-          path: setup
-      - uses: actions/download-artifact@v4
-        with:
-          name: FlowLock-app
-          path: app
-      - name: Name the assets and sum them
+      # The release is made by the job that built the files, from the files
+      # themselves. Nothing is handed to another job through the artifact
+      # service, so a flaky upload cannot cost a release that already exists on
+      # this runner.
+      - name: Name the release assets and sum them
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
         run: |
-          set -e
-          V="${GITHUB_REF_NAME#v}"
-          mkdir -p out
-          exe=$(find setup -maxdepth 2 -name 'FlowLock-Setup*.exe' | head -1)
-          if [ -z "$exe" ]; then echo "no installer in the build artifact"; exit 1; fi
-          cp "$exe" "out/FlowLock-$V-setup.exe"
-          # The app artifact carries two zips: the update, and the deliberately
-          # broken fixture the self-update test refuses. Naming the update by its
-          # version is not enough on its own, because find returns directory order,
-          # so the fixture is excluded by name and by size as well. 2.0.0 shipped
-          # with the fixture as its published app asset because of this line.
-          zip=$(find app -maxdepth 2 -name "FlowLock-App-$V.zip" | head -1)
-          if [ -z "$zip" ]; then echo "no app update named for $V in the build artifact"; exit 1; fi
-          case "$zip" in *bad*) echo "picked the broken fixture: $zip"; exit 1;; esac
-          if [ "$(stat -c%s "$zip")" -lt 100000 ]; then echo "app update is only $(stat -c%s "$zip") bytes: $zip"; exit 1; fi
-          cp "$zip" "out/FlowLock-App-$V.zip"
-          cd out
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          $ErrorActionPreference = 'Stop'
+          $v = $env:GITHUB_REF_NAME -replace '^v', ''
+          New-Item -ItemType Directory -Force out | Out-Null
+          $exe = Get-ChildItem dist/installer -Filter 'FlowLock-Setup*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "no installer to release" }
+          Copy-Item $exe.FullName "out/FlowLock-$v-setup.exe" -Force
+          # The update zip and the deliberately broken fixture both match a loose
+          # pattern, so the fixture is excluded by name and by size, as it was when
+          # this step lived in its own job.
+          $zip = Get-ChildItem dist -Filter "FlowLock-App-$v.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $zip) { throw "no app update named for $v" }
+          if ($zip.Name -match 'bad') { throw "picked the broken fixture: $($zip.Name)" }
+          if ($zip.Length -lt 100000) { throw "app update is only $($zip.Length) bytes" }
+          Copy-Item $zip.FullName "out/FlowLock-App-$v.zip" -Force
+          Get-ChildItem out -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content out/SHA256SUMS.txt
+          Get-Content out/SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           files: out/*
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+      # The site's files travel to the deploy job through the site-deploy branch,
+      # which this pipeline already depends on, instead of through an artifact.
+      - name: Put this build's site files on the site-deploy branch
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path dist/release/flowlock/version.json)) { throw "no staged site files" }
+          git config --global user.name 'FlowLock build'
+          git config --global user.email 'build@flowlock.invalid'
+          git fetch origin site-deploy
+          git worktree add ../site-deploy origin/site-deploy
+          Copy-Item -Recurse -Force dist/release/* ../site-deploy/
+          Push-Location ../site-deploy
+          git add -A
+          if (git status --porcelain) {
+            # [skip ci] so this push does not start the workflow again.
+            git commit -m "flowlock: $($env:GITHUB_REF_NAME) from $($env:GITHUB_SHA) [skip ci]"
+            git push origin HEAD:site-deploy
+          } else { Write-Host "site files unchanged" }
+          Pop-Location
 
   # The site the installer points at is one Firebase Hosting site among six in
   # project vyron-85e29: "vyron-gg" is the public one, and `--only hosting`
@@ -3223,14 +3264,10 @@ jobs:
         with:
           ref: site-deploy
           path: site
-      - uses: actions/download-artifact@v4
-        with:
-          name: FlowLock-site-flowlock
-          path: staged
-      - name: Lay this build's page and downloads onto the site
+      - name: The site branch carries this build
         run: |
           set -e
-          cp -a staged/. site/
+          test -f site/flowlock/version.json
           echo "TEST site feed: $(cat site/flowlock/version.json | tr -d '\n' | cut -c1-400)"
           ls site/downloads
       - id: auth
