@@ -2447,6 +2447,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       stale.close();
     }
   }
+  // One update check when the app starts, in every build and every mode, and
+  // before any window opens: it runs on its own thread, so it can never delay or
+  // block the window, and a failure is silent and logged. The request is a plain
+  // GET of this app's own feed on this project's domain with nothing about the
+  // machine, the install or the person in it: no id, no telemetry, and the only
+  // query string is a cache-buster. A person can also ask for the check from the
+  // interface; that is the same request, once per press.
+  updater::StartCheck(false);
+
   if (remoteMode) {
     g_state.engineOk = true;  // the service is the engine; the window only asks
   } else if (g_state.driverOff) {
@@ -2529,13 +2538,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       DeleteFileW(ok.c_str());
     }
   }
-  // One update check when the app starts, in every build. It runs on its own
-  // thread, it cannot delay or block the window, a failure is silent and logged,
-  // and it is a plain GET of this app's own feed on this project's domain with
-  // nothing in it about the machine or the install: no id, no telemetry, and the
-  // only query string is a cache-buster. A person can also ask for the check from
-  // the interface; that is the same request, once per press.
-  updater::StartCheck(false);
 
   if (!startInTray || !g_state.engineOk) ShowUi();
   else EmptyWorkingSet(GetCurrentProcess());
