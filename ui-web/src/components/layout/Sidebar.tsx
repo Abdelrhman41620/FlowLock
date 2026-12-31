@@ -24,9 +24,9 @@ import { SCREEN_META, type ScreenId } from '../../screens/meta';
 const GROUP_ORDER = ['core', 'measure', 'system'] as const;
 const GROUP_LABEL: Record<string, { en: string; ar: string }> = {
   core: { en: 'Core', ar: 'الأساس' },
-  // These five screens have no engine command yet, so the rail says so once
-  // instead of letting five dead ends carry the same weight as live pages.
-  measure: { en: 'Read-only for now', ar: 'للقراءة فقط الآن' },
+  // The five pages that measure or drive their own module: the line test, the
+  // record, the Doctor, Voice Fix and the tunnel. Every one of them acts.
+  measure: { en: 'Measure', ar: 'القياس' },
   system: { en: 'System', ar: 'النظام' },
 };
 
