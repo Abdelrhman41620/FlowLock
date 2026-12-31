@@ -96,7 +96,7 @@ export const MOCK_SNAPSHOT: EngineSnapshot = {
   ts: now,
   engine: {
     connected: true,
-    version: '1.9.4',
+    version: '2.0.4',
     driver: 'WinDivert 2.2.2',
     mode: 'full',
     admin: true,
