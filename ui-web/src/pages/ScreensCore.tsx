@@ -204,10 +204,10 @@ export function AppsScreen() {
             </div>
             <div className="mt-2 flex items-center justify-center gap-2 text-[10.5px]">
               <span className="flex items-center gap-1 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-2.5 py-[3px] text-[var(--text-2)]">
-                <ArrowDown className="h-3 w-3 text-[var(--accent-soft)]" />{fmtMbps(heaviest.downBps)} Mbps
+                <ArrowDown className="h-3 w-3 text-[var(--accent-soft)]" /><span dir="ltr">{fmtMbps(heaviest.downBps)} Mbps</span>
               </span>
               <span className="flex items-center gap-1 rounded-full border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.05] px-2.5 py-[3px] text-[var(--text-dim)]">
-                <ArrowUp className="h-3 w-3 text-[#d9c7a3]/80" />{fmtMbps(heaviest.upBps)} Mbps
+                <ArrowUp className="h-3 w-3 text-[#d9c7a3]/80" /><span dir="ltr">{fmtMbps(heaviest.upBps)} Mbps</span>
               </span>
             </div>
           </Panel>
@@ -224,7 +224,7 @@ export function AppsScreen() {
                   name={a.name}
                   secondary={a.isGame ? (ar ? 'لعبة' : 'game') : ar ? 'تطبيق' : 'app'}
                   note={`${state} · ${ar ? 'أولوية' : 'priority'} ${lvl}`}
-                  primary={<><AnimatedNumber value={a.downBps} format={fmtMbps} fromZero /> Mbps</>}
+                  primary={<span dir="ltr"><AnimatedNumber value={a.downBps} format={fmtMbps} fromZero /> Mbps</span>}
                   stack
                 />
               );
@@ -259,7 +259,7 @@ export function AppsScreen() {
                 <BarRow
                   icon={<AppIcon app={a} px={20} />}
                   name={a.name}
-                  meta={<><AnimatedNumber value={a.downBps} format={fmtMbps} fromZero /> Mbps</>}
+                  meta={<span dir="ltr"><AnimatedNumber value={a.downBps} format={fmtMbps} fromZero /> Mbps</span>}
                   value={(a.downBps / total) * 100}
                   tone={a.isGame ? 'wine' : 'sand'}
                   action={
@@ -541,7 +541,7 @@ export function GameScreen() {
                     <BarRow
                       icon={<AppIcon app={a} px={20} />}
                       name={a.name}
-                      meta={`${fmtMbps(a.downBps)} Mbps`}
+                      meta={<span dir="ltr">{`${fmtMbps(a.downBps)} Mbps`}</span>}
                       value={(a.downBps / total) * 100}
                       tone={a.isGame ? 'wine' : 'sand'}
                       action={stateChip(a.isGame ? (ar ? 'اللعبة' : 'game') : ar ? 'مُبقى' : 'kept', true)}
