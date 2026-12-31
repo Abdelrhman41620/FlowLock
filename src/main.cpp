@@ -2474,9 +2474,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       return localEngine ? localEngine->start(err) : false;
     };
     const int code = RunWebUiWindow(inst, back, dist, startEngine, &webErr);
-    if (code != 0 && !webErr.empty())
-      MessageBoxA(nullptr, webErr.c_str(), "FlowLock web UI", MB_ICONERROR);
-    return code;
+    if (code == 0) return 0;
+    // The new window did not open: the WebView2 runtime is missing, the
+    // environment could not be created, or the page did not load. A build that
+    // cannot open is worse than one without the redesign, so the app falls back
+    // to its built-in window with the same engine, rules and settings, and says
+    // what happened instead of leaving a blank window or a dead process.
+    const std::string why = webErr.empty() ? std::string("the window closed before it opened") : webErr;
+    MessageBoxA(nullptr,
+                ("The new window could not start, so FlowLock opened with its built-in window.\n\n" + why).c_str(),
+                "FlowLock", MB_ICONWARNING);
   }
 #endif
   }
