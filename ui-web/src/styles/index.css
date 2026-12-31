@@ -393,3 +393,15 @@ body {
     flex-wrap: wrap;
   }
 }
+
+/* Short windows: the rail's twelve screens have to fit without the list
+   running under the Add app button. Tighter rows, same reading order. */
+@media (max-height: 820px) {
+  .rail nav button { height: 30px; }
+  .rail nav > div { margin-bottom: 8px; }
+  .rail nav > div > p { padding-bottom: 3px; }
+}
+@media (max-height: 720px) {
+  .rail nav button { height: 27px; }
+  .rail nav > div { margin-bottom: 5px; }
+}
