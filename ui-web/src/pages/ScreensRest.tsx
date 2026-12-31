@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { Check, Minus } from 'lucide-react';
 import { useApp } from '../lib/app-state';
+import { hostAvailable, sendCommand } from '../lib/host-bridge';
 import { heroGroup, heroItem, secondaryGroup, rowGroup, rowItem } from '../lib/motion';
 import { BarRow, Hero, Kpi, Panel, SectionCard } from '../components/ui/Templates';
 import AnimatedNumber from '../components/ui/AnimatedNumber';
@@ -86,42 +87,111 @@ function useEngineGate() {
 }
 
 // ---- Speed Test ----------------------------------------------------------
-// There is no speed-test command in the host, so there is nothing to start and
-// nothing measured. The page says that instead of drawing a dial that moves.
+// The engine's own measurement, started from this page. Nothing is drawn until
+// a run produced it: the numbers come from the frame the engine writes, and a
+// run that produced nothing says why.
 export function SpeedTestScreen() {
-  const { ar, frame, gate } = useEngineGate();
+  const { ar, frame, gate, engineState } = useEngineGate();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const gated = gate(null, null);
   if (gated) return gated;
-  const up = uptime(frame?.engine.uptimeSec ?? null);
+  const st = frame?.speedTest;
+  const can = hostAvailable() && engineState === 'connected';
+  const phase = st?.phase ?? 0;
+  const running = busy || !!st?.running || phase === 1 || phase === 2;
+  const run = async () => {
+    if (busy || !can) return;
+    setBusy(true);
+    setNote(null);
+    const ack = await sendCommand('speedtest.run', 8000);
+    setBusy(false);
+    if (!ack.ok) {
+      setNote(
+        ack.error === 'timeout'
+          ? ar ? 'لا رد من المحرك' : 'No answer from the engine'
+          : ar ? 'المحرك لم يبدأ الاختبار' : 'The engine did not start the test',
+      );
+    }
+  };
+  const phaseWord =
+    phase === 1 ? (ar ? 'يقيس التنزيل' : 'Measuring download')
+    : phase === 2 ? (ar ? 'يقيس الرفع' : 'Measuring upload')
+    : running ? (ar ? 'بدأ الاختبار' : 'Starting the test')
+    : phase === 3 ? (ar ? 'انتهى آخر اختبار' : 'The last run finished')
+    : phase === 4 ? (ar ? 'فشل آخر اختبار' : 'The last run failed')
+    : ar ? 'لم يُشغَّل اختبار بعد' : 'No test has run yet';
+  const measured = phase === 3;
+  const when = st && st.at > 0 ? new Date(st.at).toLocaleTimeString() : null;
+
   return (
     <div className="grid h-full min-h-0 grid-cols-12 gap-3">
-      <div className="col-span-7 min-h-0">
-        <StateNote
-          title={ar ? 'لا اختبار من هذه النافذة بعد' : 'No line test from this window yet'}
-          body={
-            ar
-              ? 'المحرك لا يملك أمر اختبار سرعة في هذا الإصدار، فالصفحة لا تبدأ اختباراً ولا تعرض رقماً. الاختبار يعمل من نافذة التطبيق الأصلية.'
-              : 'The engine has no speed-test command in this build, so this page starts no test and shows no figure. The test still runs from the app\u2019s own window.'
-          }
-          footer={ar ? 'حين يصل الأمر، تُرسم النتيجة هنا من قياس المحرك نفسه.' : 'When the command lands, the result is drawn here from the engine\u2019s own measurement.'}
-        />
+      <div className="col-span-7 flex min-h-0 flex-col gap-3">
+        <Panel className="flex min-h-0 flex-1 flex-col p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="label">{ar ? 'اختبار الخط' : 'The line test'}</p>
+              <p className="mt-1 text-[11.5px] text-[var(--text-dim)]">{phaseWord}</p>
+            </div>
+            <button
+              type="button"
+              onClick={run}
+              disabled={!can || running}
+              className="h-8 rounded-lg border border-[#b8455f]/45 bg-[#b8455f]/[0.18] px-3 text-[11.5px] text-[var(--text-strong)] transition-colors hover:bg-[#b8455f]/[0.26] disabled:opacity-40"
+            >
+              {running ? (ar ? '…' : '…') : measured ? (ar ? 'أعد الاختبار' : 'Run it again') : ar ? 'ابدأ الاختبار' : 'Run the test'}
+            </button>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="rounded-xl border border-[#fff4ea]/[0.08] bg-[#fff4ea]/[0.03] p-4">
+              <p className="label">{ar ? 'التنزيل' : 'Download'}</p>
+              <div className="mt-2 flex items-baseline gap-1.5">
+                <span className="num text-[30px] leading-none text-[var(--text-strong)]">{measured ? st!.downMbps.toFixed(2) : '—'}</span>
+                <span className="text-[12px] text-[var(--text-dim)]" dir="ltr">Mbps</span>
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#fff4ea]/[0.08] bg-[#fff4ea]/[0.03] p-4">
+              <p className="label">{ar ? 'الرفع' : 'Upload'}</p>
+              <div className="mt-2 flex items-baseline gap-1.5">
+                <span className="num text-[30px] leading-none text-[var(--text-strong)]">{measured ? st!.upMbps.toFixed(2) : '—'}</span>
+                <span className="text-[12px] text-[var(--text-dim)]" dir="ltr">Mbps</span>
+              </div>
+            </div>
+          </div>
+          <p className="my-auto max-w-[46ch] text-[11px] leading-relaxed text-[var(--text-dim)]">
+            {ar
+              ? 'يقيس التنزيل ثم الرفع، على نفس النقاط التي يستخدمها التطبيق الأصلي، ويُبقي النتيجة حتى الاختبار التالي.'
+              : 'It measures download, then upload, against the same endpoints the built-in window uses, and keeps the result until the next run.'}
+          </p>
+          <p className="pt-3 text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+            {phase === 4
+              ? ar
+                ? 'فشل الاختبار: لم يعد شيء من الطرف الآخر. لا يُعرض رقم قديم مكانه.'
+                : 'The run failed: nothing came back from the endpoint. An older number is not put in its place.'
+              : ar
+                ? 'هذا قياس المحرك نفسه، بأمر واحد من هذه الصفحة.'
+                : 'This is the engine\u2019s own measurement, started by one press here.'}
+          </p>
+          {note && <p className="pt-1 text-[10.5px] text-[#e0a3b0]">{note}</p>}
+        </Panel>
       </div>
       <Panel edge={false} className="col-span-5 flex flex-col p-5">
-        <p className="label">{ar ? 'المحرك الآن' : 'The engine right now'}</p>
+        <p className="label">{ar ? 'ما يعرفه المحرك' : 'What the engine knows'}</p>
         <div className="mt-3">
           <Facts
             rows={[
-              [ar ? 'الإصدار' : 'Version', frame?.engine.version ?? '—'],
-              [ar ? 'المشغّل' : 'Driver', frame?.engine.driver ?? '—'],
-              [ar ? 'الوضع' : 'Mode', frame?.engine.mode ?? '—'],
-              [ar ? 'يعمل منذ' : 'Running for', up ?? (ar ? 'لم يُبلَّغ' : 'not reported')],
+              [ar ? 'آخر اختبار' : 'Last test', when ?? (ar ? 'لم يُشغَّل' : 'none has run')],
+              [ar ? 'حالة الاختبار' : 'Run state', running ? (ar ? 'يعمل الآن' : 'running now') : phase === 4 ? (ar ? 'فشل' : 'failed') : measured ? (ar ? 'انتهى' : 'finished') : (ar ? 'خامل' : 'idle')],
               [ar ? 'البينغ' : 'Ping', `${frame?.ping.ms.toFixed(0)} ms`],
               [ar ? 'الفقدان' : 'Loss', `${frame?.ping.lossPct.toFixed(1)} %`],
+              [ar ? 'التذبذب' : 'Jitter', `${frame?.ping.jitterMs.toFixed(1)} ms`],
             ]}
           />
         </div>
         <p className="mt-auto pt-3 text-[10px] leading-relaxed text-[var(--text-faint)]">
-          {ar ? 'هذه أرقام المحرك نفسه، لا تقديرات.' : 'These are the engine\u2019s own numbers, not estimates.'}
+          {ar
+            ? 'الاختبار يستخدم نفس نقاط القياس التي يستخدمها التطبيق الأصلي، ولا يرسل شيئاً عنك.'
+            : 'The test uses the same endpoints the app\u2019s own window uses, and sends nothing about you.'}
         </p>
       </Panel>
     </div>
@@ -129,64 +199,155 @@ export function SpeedTestScreen() {
 }
 
 // ---- History -------------------------------------------------------------
-// What has moved since the engine started is real and already in every frame.
-// What is not real: line tests that never ran, so that list is empty and says so.
+// Two real records, both read from the engine on demand: the per-app daily
+// totals it keeps for ninety days, and its connection log with the rule that
+// decided each connection. Nothing here is assembled from the frame.
+type HistDay = { day: number; down: number; up: number };
+type HistConn = { ts: number; app: string; remote: string; port: number; verdict: number; rule: string };
+
+const VERDICT_WORD: Record<number, { en: string; ar: string }> = {
+  0: { en: 'allowed', ar: 'مسموح' },
+  1: { en: 'blocked', ar: 'محجوب' },
+  2: { en: 'limited', ar: 'محدود' },
+  3: { en: 'over quota', ar: 'تجاوز الحصة' },
+  4: { en: 'game mode', ar: 'وضع اللعب' },
+  5: { en: 'panic', ar: 'إسكات' },
+};
+
 export function HistoryScreen() {
-  const { ar, frame, gate } = useEngineGate();
+  const { ar, frame, gate, engineState } = useEngineGate();
+  const [apps, setApps] = useState<string[] | null>(null);
+  const [conns, setConns] = useState<HistConn[] | null>(null);
+  const [openApp, setOpenApp] = useState<string | null>(null);
+  const [days, setDays] = useState<HistDay[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const can = hostAvailable() && engineState === 'connected';
   const gated = gate(null, null);
+
+  useEffect(() => {
+    if (!can) return;
+    let alive = true;
+    (async () => {
+      const a = await sendCommand('history.apps', 8000);
+      if (!alive) return;
+      setApps(Array.isArray(a.state?.apps) ? a.state!.apps! : []);
+      const c = await sendCommand('history.connections', 12000);
+      if (!alive) return;
+      setConns(Array.isArray(c.state?.connections) ? c.state!.connections! : []);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [can]);
+
   if (gated) return gated;
-  const rows = (frame?.apps ?? [])
-    .map((a) => ({ name: a.name, moved: (a.totalDown ?? 0) + (a.totalUp ?? 0), down: a.totalDown ?? 0, up: a.totalUp ?? 0 }))
-    .sort((x, y) => y.moved - x.moved);
-  const total = rows.reduce((n, r) => n + r.moved, 0);
-  const up = uptime(frame?.engine.uptimeSec ?? null);
+
+  const loadApp = async (name: string) => {
+    if (!can) return;
+    setOpenApp(name);
+    setDays(null);
+    const ack = await sendCommand('history.app', 8000, { arg: name });
+    setDays(Array.isArray(ack.state?.days) ? ack.state!.days! : []);
+  };
+
+  const exportCsv = async () => {
+    if (!can || busy) return;
+    setBusy(true);
+    setNote(null);
+    const ack = await sendCommand('history.export', 30000);
+    setBusy(false);
+    if (ack.ok && ack.state?.dir) setNote(ar ? `كُتب الملفان في ${ack.state.dir}` : `Both files are in ${ack.state.dir}`);
+    else setNote(ar ? 'لم تُكتب الملفات' : 'The files could not be written');
+  };
+
+  const moved = (frame?.apps ?? []).reduce((n, a) => n + (a.totalDown ?? 0) + (a.totalUp ?? 0), 0);
 
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
       <motion.div variants={heroGroup} initial="hidden" animate="show" className="flex min-h-0 flex-1 flex-col gap-3">
         <div className="grid grid-cols-4 gap-3">
-          <Kpi label={ar ? 'منقول' : 'Moved'} value={size(total)} footer={ar ? 'منذ بدء المحرك' : 'since the engine started'} tone="burgundy" />
-          <Kpi label={ar ? 'برامج' : 'Programs'} value={String(rows.length)} footer={ar ? 'على الخط' : 'on the line'} />
-          <Kpi label={ar ? 'يعمل منذ' : 'Running for'} value={up ?? '—'} footer={ar ? 'المحرك' : 'the engine'} />
-          <Kpi label={ar ? 'اختبارات' : 'Tests'} value="0" footer={ar ? 'لم يُشغَّل اختبار' : 'none has run'} />
+          <Kpi label={ar ? 'منقول' : 'Moved'} value={size(moved)} footer={ar ? 'منذ بدء المحرك' : 'since the engine started'} tone="burgundy" />
+          <Kpi label={ar ? 'برامج مسجّلة' : 'Apps recorded'} value={apps ? String(apps.length) : '—'} footer={ar ? 'في السجل اليومي' : 'in the daily record'} />
+          <Kpi label={ar ? 'اتصالات' : 'Connections'} value={conns ? String(conns.length) : '—'} footer={ar ? 'آخر ما قرّره المحرك' : 'the engine\u2019s last decisions'} />
+          <Kpi label={ar ? 'المدة' : 'Uptime'} value={uptime(frame?.engine.uptimeSec ?? null) ?? '—'} footer={ar ? 'المحرك' : 'the engine'} />
         </div>
         <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
           <SectionCard
             edge
-            className="col-span-7 flex flex-col"
-            title={ar ? 'ما نقله كل برنامج' : 'What each program moved'}
-            hint={ar ? 'منذ بدء المحرك، الأكثر أولاً' : 'Since the engine started, largest first'}
+            className="col-span-5 flex flex-col"
+            title={ar ? 'لكل برنامج' : 'Per app'}
+            hint={ar ? 'اختر برنامجاً لترى أيامه' : 'pick one to see its days'}
           >
-            {rows.length === 0 ? (
+            {apps === null ? (
+              <p className="py-6 text-center text-[11.5px] text-[var(--text-dim)]">{ar ? 'يُقرأ السجل…' : 'Reading the record…'}</p>
+            ) : apps.length === 0 ? (
               <p className="py-6 text-center text-[11.5px] text-[var(--text-dim)]">
-                {ar ? 'لا شيء على الخط الآن' : 'Nothing on the line right now'}
+                {ar ? 'لم يسجّل المحرك شيئاً بعد' : 'The engine has not recorded anything yet'}
               </p>
             ) : (
-              <motion.div
-                variants={rowGroup}
-                initial="hidden"
-                animate="show"
-                className="scroll-thin min-h-0 flex-1 overflow-y-auto pe-1 py-1"
-                style={{ maskImage: 'linear-gradient(to bottom, black calc(100% - 22px), transparent)', WebkitMaskImage: 'linear-gradient(to bottom, black calc(100% - 22px), transparent)' }}
-              >
-                {rows.map((r) => (
-                  <motion.div key={r.name} variants={rowItem}>
-                    <BarRow name={r.name} meta={`${size(r.moved)}`} value={total > 0 ? (r.moved / total) * 100 : 0} tone="wine" />
-                  </motion.div>
+              <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pe-1">
+                {apps.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => loadApp(name)}
+                    className={`flex w-full items-center justify-between gap-2 border-b border-[#fff4ea]/[0.06] py-1.5 text-start text-[11.5px] last:border-0 ${
+                      openApp === name ? 'text-[var(--text-strong)]' : 'text-[var(--text-2)] hover:text-[var(--text-strong)]'
+                    }`}
+                  >
+                    <span className="truncate">{name}</span>
+                    <span className="text-[10px] text-[var(--text-faint)]">{openApp === name ? (ar ? 'مفتوح' : 'open') : ''}</span>
+                  </button>
                 ))}
-              </motion.div>
+              </div>
+            )}
+            {openApp && (
+              <div className="mt-2 border-t border-[#fff4ea]/[0.08] pt-2">
+                <p className="text-[10.5px] text-[var(--text-dim)]">
+                  {days === null ? (ar ? 'يُقرأ…' : 'reading…') : days.length === 0 ? (ar ? 'لا أيام مسجّلة لهذا البرنامج' : 'no days recorded for this program') : `${openApp}: ${days.length} ${ar ? 'يوم' : 'days'}`}
+                </p>
+                {days && days.length > 0 && (
+                  <p className="num mt-1 text-[10.5px] text-[var(--text-2)]">
+                    {days.slice(-7).map((d) => `${size(d.down + d.up)}`).join(' · ')}
+                  </p>
+                )}
+              </div>
             )}
           </SectionCard>
-          <div className="col-span-5 min-h-0">
-            <StateNote
-              title={ar ? 'لا اختبارات بعد' : 'No line tests yet'}
-              body={
-                ar
-                  ? 'لا يستطيع المحرك تشغيل اختبار من هذه النافذة، لذلك لا يوجد سجل اختبارات. حين يُشغَّل اختبار، يظهر هنا بقياسه.'
-                  : 'The engine cannot run a line test from this window, so there is no test history. When one runs, it appears here with its own measurement.'
-              }
-            />
-          </div>
+          <SectionCard
+            edge
+            className="col-span-7 flex flex-col"
+            title={ar ? 'قرارات الاتصال' : 'Connection decisions'}
+            hint={ar ? 'آخر ما قرّره المحرك، بأحدث أولاً' : 'the engine\u2019s last decisions, newest first'}
+            action={
+              <button
+                type="button"
+                onClick={exportCsv}
+                disabled={!can || busy}
+                className="h-6 rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-2 text-[10px] text-[var(--text-dim)] transition-colors hover:text-[var(--text-2)] disabled:opacity-40"
+              >
+                {busy ? '…' : ar ? 'صدّر CSV' : 'Export CSV'}
+              </button>
+            }
+          >
+            {note && <p className="pb-1 text-[10px] text-[var(--text-dim)]">{note}</p>}
+            {conns === null ? (
+              <p className="py-6 text-center text-[11.5px] text-[var(--text-dim)]">{ar ? 'يُقرأ السجل…' : 'Reading the log…'}</p>
+            ) : conns.length === 0 ? (
+              <p className="py-6 text-center text-[11.5px] text-[var(--text-dim)]">{ar ? 'لا شيء على الخط الآن' : 'Nothing on the line right now'}</p>
+            ) : (
+              <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pe-1">
+                {conns.slice(0, 120).map((c, i) => (
+                  <div key={`${c.ts}-${i}`} className="flex items-center justify-between gap-2 border-b border-[#fff4ea]/[0.06] py-1.5 text-[11px] last:border-0">
+                    <span className="min-w-0 truncate text-[var(--text-2)]">{c.app || (ar ? 'غير معروف' : 'unknown')}</span>
+                    <span className="num shrink-0 text-[10px] text-[var(--text-faint)]">{c.remote ? `${c.remote}:${c.port}` : '—'}</span>
+                    <span className="shrink-0 text-[10px] text-[var(--text-dim)]">{(VERDICT_WORD[c.verdict] ?? VERDICT_WORD[0])[ar ? 'ar' : 'en']}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
         </div>
       </motion.div>
     </div>
@@ -194,98 +355,245 @@ export function HistoryScreen() {
 }
 
 // ---- Doctor --------------------------------------------------------------
+// The same ICMP check the app's own window runs, started here. The verdict is
+// the Doctor's own, and the rows under it are the three targets it measured.
+const DOCTOR_VERDICT: Record<number, { en: string; ar: string }> = {
+  0: { en: 'Not run yet', ar: 'لم يُشغَّل بعد' },
+  1: { en: 'Too short to judge', ar: 'أقصر من أن يُحكم عليه' },
+  2: { en: 'Nothing answers ping here', ar: 'لا شيء يجيب على البينغ هنا' },
+  3: { en: 'The loss is between this PC and the router, over Wi-Fi', ar: 'الفقدان بين هذا الجهاز والراوتر، على الواي فاي' },
+  4: { en: 'The loss is between this PC and the router, on the cable', ar: 'الفقدان بين هذا الجهاز والراوتر، على الكابل' },
+  5: { en: 'The router answers cleanly: the loss is past it', ar: 'الراوتر يجيب بنظافة: الفقدان بعده' },
+  6: { en: 'Only one route loses packets', ar: 'مسار واحد فقط يفقد حزماً' },
+  7: { en: 'No loss, but the ping is not steady', ar: 'لا فقدان، لكن البينغ غير ثابت' },
+  8: { en: 'No loss and a steady ping', ar: 'لا فقدان وبينغ ثابت' },
+};
+
 export function DoctorScreen() {
-  const { ar, frame, gate } = useEngineGate();
+  const { ar, frame, gate, engineState } = useEngineGate();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const gated = gate(null, null);
   if (gated) return gated;
-  const up = uptime(frame?.engine.uptimeSec ?? null);
+  const d = frame?.doctor;
+  const can = hostAvailable() && engineState === 'connected';
+  const running = busy || !!d?.running;
+  const start = async () => {
+    if (busy || !can) return;
+    setBusy(true);
+    setNote(null);
+    const ack = await sendCommand('doctor.run', 8000, { arg: '12' });
+    setBusy(false);
+    if (!ack.ok) setNote(ack.error === 'timeout' ? (ar ? 'لا رد من المحرك' : 'No answer from the engine') : ar ? 'لم يبدأ الفحص' : 'The check did not start');
+  };
+  const stop = async () => {
+    if (!can) return;
+    await sendCommand('doctor.cancel', 8000);
+  };
+  const verdict = d ? DOCTOR_VERDICT[d.verdict] ?? DOCTOR_VERDICT[0] : DOCTOR_VERDICT[0];
+  const pct = Math.max(0, Math.min(100, Math.round((d?.progress ?? 0) * 100)));
+
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
       <motion.div variants={heroGroup} initial="hidden" animate="show" className="flex min-h-0 flex-1 flex-col gap-3">
         <div className="grid grid-cols-12 gap-3">
           <div className="col-span-5 flex">
-            <Hero
-              eyebrow={ar ? 'الفحص' : 'The check'}
-              title={frame?.engine.connected ? (ar ? 'المحرك متصل' : 'The engine is up') : ar ? 'المحرك متوقف' : 'The engine is down'}
-              value={up ?? '—'}
-              unit={ar ? 'يعمل' : 'running'}
-            />
+            <Panel className="flex w-full flex-col p-5">
+              <p className="label">{ar ? 'الفحص' : 'The check'}</p>
+              <p className="mt-2 text-[13px] leading-snug text-[var(--text-strong)]">{verdict[ar ? 'ar' : 'en']}</p>
+              {running && (
+                <div className="mt-3">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#fff4ea]/[0.08]">
+                    <div className="h-full rounded-full bg-[#b8455f]" style={{ width: `${pct}%` }} />
+                  </div>
+                  <p className="mt-1 text-[10px] text-[var(--text-dim)]">{pct}%</p>
+                </div>
+              )}
+              <div className="mt-auto flex gap-2 pt-4">
+                <button
+                  type="button"
+                  onClick={start}
+                  disabled={!can || running}
+                  className="h-8 rounded-lg border border-[#b8455f]/45 bg-[#b8455f]/[0.18] px-3 text-[11.5px] text-[var(--text-strong)] transition-colors hover:bg-[#b8455f]/[0.26] disabled:opacity-40"
+                >
+                  {running ? (ar ? 'يفحص…' : 'Checking…') : d?.done ? (ar ? 'أعد الفحص' : 'Run it again') : ar ? 'افحص الاتصال' : 'Run the check'}
+                </button>
+                {running && (
+                  <button
+                    type="button"
+                    onClick={stop}
+                    className="h-8 rounded-lg border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-3 text-[11.5px] text-[var(--text-dim)] hover:text-[var(--text-2)]"
+                  >
+                    {ar ? 'أوقف' : 'Stop'}
+                  </button>
+                )}
+              </div>
+              {note && <p className="pt-2 text-[10.5px] text-[#e0a3b0]">{note}</p>}
+            </Panel>
           </div>
           <motion.div variants={secondaryGroup} initial="hidden" animate="show" className="col-span-7 grid auto-rows-fr grid-cols-2 gap-3">
-            <Kpi label={ar ? 'البينغ' : 'Ping'} value={frame?.ping.ms.toFixed(0) ?? '—'} unit="ms" footer={`${ar ? 'الأساس' : 'baseline'} ${frame?.ping.baselineMs ?? '—'} ms`} />
+            <Kpi label={ar ? 'المحوّل' : 'Adapter'} value={d?.adapter ? (d.wifi ? (ar ? 'واي فاي' : 'Wi-Fi') : ar ? 'كابل' : 'Cable') : '—'} footer={d?.adapter || (ar ? 'لم يُقرأ' : 'not read')} />
+            <Kpi label={ar ? 'البوابة' : 'Gateway'} value={d?.haveGateway ? (ar ? 'وجدت' : 'found') : '—'} footer={ar ? 'الراوتر' : 'the router'} />
+            <Kpi label={ar ? 'البينغ' : 'Ping'} value={frame?.ping.ms.toFixed(0) ?? '—'} unit="ms" footer={ar ? 'على الخط' : 'on the line'} />
             <Kpi label={ar ? 'الفقدان' : 'Loss'} value={frame?.ping.lossPct.toFixed(1) ?? '—'} unit="%" footer={ar ? 'على الخط' : 'on the line'} />
-            <Kpi label={ar ? 'الحارس' : 'Guard'} value={frame?.ping.guardActive ? (ar ? 'يعمل' : 'On') : ar ? 'متوقف' : 'Off'} footer={ar ? 'كما يبلّغ المحرك' : 'as the engine reports'} />
-            <Kpi label={ar ? 'برامج' : 'Programs'} value={String(frame?.apps.length ?? 0)} footer={ar ? 'على الخط' : 'on the line'} />
           </motion.div>
         </div>
-        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
-          <SectionCard edge className="col-span-7" title={ar ? 'ما يبلّغ عنه المحرك' : 'What the engine reports'} hint={ar ? 'مباشرة من إطاره' : 'straight from its own frame'}>
-            <Facts
-              rows={[
-                [ar ? 'الإصدار' : 'Version', frame?.engine.version ?? '—'],
-                [ar ? 'المشغّل' : 'Driver', frame?.engine.driver ?? '—'],
-                [ar ? 'الوضع' : 'Mode', frame?.engine.mode ?? '—'],
-                [ar ? 'يعمل منذ' : 'Running for', up ?? (ar ? 'لم يُبلَّغ' : 'not reported')],
-                [ar ? 'مخطط الإطار' : 'Frame schema', String(frame?.schema ?? '—')],
-                [ar ? 'آخر إطار' : 'Last frame', frame ? new Date(frame.ts).toLocaleTimeString() : '—'],
-              ]}
-            />
-          </SectionCard>
-          <div className="col-span-5 min-h-0">
-            <StateNote
-              title={ar ? 'ما لا يستطيع فحصه بعد' : 'What it cannot check yet'}
-              body={
-                ar
-                  ? 'مسار الحزم وطابور التشكيل لا يبلّغ عنهما المحرك في هذا الإصدار، فلا تُعرض نتيجة لهما. ما فوق هو كل ما يصل.'
-                  : 'The packet path and the shaping queue are not reported by the engine in this build, so no verdict is shown for them. Everything above is what actually arrives.'
-              }
-            />
-          </div>
-        </div>
+        <SectionCard
+          edge
+          className="col-span-12 flex min-h-0 flex-1 flex-col"
+          title={ar ? 'ما قاسه' : 'What it measured'}
+          hint={ar ? 'ثلاثة أهداف، بنفس ما يقيسه التطبيق الأصلي' : 'three targets, the same ones the built-in window measures'}
+        >
+          {!d || d.targets.length === 0 ? (
+            <p className="py-6 text-center text-[11.5px] text-[var(--text-dim)]">
+              {ar ? 'لم يُقس شيء بعد. ابدأ الفحص.' : 'Nothing has been measured yet. Run the check.'}
+            </p>
+          ) : (
+            <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pe-1">
+              <div className="flex items-center justify-between gap-2 border-b border-[#fff4ea]/[0.10] pb-1.5 text-[10px] text-[var(--text-faint)]">
+                <span className="min-w-0 flex-1">{ar ? 'الهدف' : 'Target'}</span>
+                <span className="w-14 text-end">{ar ? 'أُرسل' : 'Sent'}</span>
+                <span className="w-14 text-end">{ar ? 'فُقد' : 'Lost'}</span>
+                <span className="w-16 text-end">{ar ? 'متوسط' : 'Avg'}</span>
+                <span className="w-16 text-end">{ar ? 'تذبذب' : 'Jitter'}</span>
+              </div>
+              {d.targets.map((t) => (
+                <div key={t.addr} className="flex items-center justify-between gap-2 border-b border-[#fff4ea]/[0.06] py-1.5 text-[11px] last:border-0">
+                  <span className="min-w-0 flex-1 truncate text-[var(--text-2)]">{t.label || t.addr}</span>
+                  <span className="num w-14 text-end text-[var(--text-dim)]">{t.sent}</span>
+                  <span className={`num w-14 text-end ${t.lossPct >= 1.5 ? 'text-[#e0a3b0]' : 'text-[var(--text-dim)]'}`}>{t.lost}</span>
+                  <span className="num w-16 text-end text-[var(--text-2)]">{t.avg.toFixed(1)}</span>
+                  <span className="num w-16 text-end text-[var(--text-2)]">{t.jitter.toFixed(1)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </SectionCard>
       </motion.div>
     </div>
   );
 }
 
 // ---- Voice Fix -----------------------------------------------------------
+// What this actually does, in full: it finds TalkU's OFFICIAL release, downloads
+// it, checks the file against the sha256 GitHub publishes, deletes anything that
+// does not match, and only then offers to run it. FlowLock never bundles or
+// copies a TalkU file. It does not shape the call's packets, and the page says
+// so rather than implying otherwise.
 export function VoiceScreen() {
-  const { ar, frame, gate } = useEngineGate();
+  const { ar, frame, gate, engineState } = useEngineGate();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const gated = gate(null, null);
   if (gated) return gated;
-  const discord = frame?.apps.find((a) => a.name.toLowerCase().includes('discord')) ?? null;
+  const v = frame?.voice;
+  const can = hostAvailable() && engineState === 'connected';
+  const state = v?.state ?? 0;
+  const working = state === 3 || state === 4 || state === 5;
+  const pct = v && v.total > 0 ? Math.min(100, Math.round((v.got / v.total) * 100)) : 0;
+
+  const act = async (cmd: string, ms = 8000) => {
+    if (!can || busy) return;
+    setBusy(true);
+    setNote(null);
+    const ack = await sendCommand(cmd, ms);
+    setBusy(false);
+    if (!ack.ok) setNote(ack.error === 'timeout' ? (ar ? 'لا رد' : 'No answer') : ar ? 'لم ينجح الأمر' : 'The command did not succeed');
+  };
+
+  const stateWord =
+    state === 3 ? (ar ? 'يجلب الإصدار الرسمي' : 'Fetching the official release')
+    : state === 4 ? (ar ? 'ينزّل' : 'Downloading')
+    : state === 5 ? (ar ? 'يتحقق من البصمة' : 'Checking the hash')
+    : state === 6 ? (ar ? 'جاهز للتشغيل' : 'Ready to run')
+    : state === 7 ? (ar ? 'فشل' : 'Failed')
+    : ar ? 'لا شيء قيد التشغيل' : 'Nothing in progress';
+
   return (
     <div className="grid h-full min-h-0 grid-cols-12 gap-3">
-      <div className="col-span-7 min-h-0">
-        <StateNote
-          title={ar ? 'الصوت لا يمر من هذه النافذة بعد' : 'Voice is not driven from this window yet'}
-          body={
-            ar
-              ? 'المحرك لا يملك أمر إصلاح صوت في هذا الإصدار، فالصفحة لا تشغّل شيئاً ولا تدّعي نتيجة. الإصلاح يعمل من نافذة التطبيق الأصلية.'
-              : 'The engine has no voice-fix command in this build, so this page starts nothing and claims no result. The fix runs from the app\u2019s own window.'
-          }
-          footer={ar ? 'حين يصل الأمر، يُعرض حال المكالمة هنا من قياس المحرك.' : 'When the command lands, the call\u2019s state is shown here from the engine\u2019s measurement.'}
-        />
+      <div className="col-span-7 flex min-h-0 flex-col gap-3">
+        <Panel className="flex min-h-0 flex-1 flex-col p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="label">{ar ? 'الصوت' : 'Voice'}</p>
+              <p className="mt-1 text-[11.5px] text-[var(--text-dim)]">{stateWord}</p>
+            </div>
+            {v?.installed ? (
+              <button
+                type="button"
+                onClick={() => act('voice.run')}
+                disabled={!can || busy}
+                className="h-8 rounded-lg border border-[#b8455f]/45 bg-[#b8455f]/[0.18] px-3 text-[11.5px] text-[var(--text-strong)] hover:bg-[#b8455f]/[0.26] disabled:opacity-40"
+              >
+                {ar ? 'افتح TalkU' : 'Open TalkU'}
+              </button>
+            ) : state === 6 ? (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => act('voice.run')}
+                  disabled={!can || busy}
+                  className="h-8 rounded-lg border border-[#b8455f]/45 bg-[#b8455f]/[0.18] px-3 text-[11.5px] text-[var(--text-strong)] hover:bg-[#b8455f]/[0.26] disabled:opacity-40"
+                >
+                  {ar ? 'شغّل المُثبّت' : 'Run the installer'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => act('voice.discard')}
+                  disabled={!can || busy}
+                  className="h-8 rounded-lg border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-3 text-[11.5px] text-[var(--text-dim)] hover:text-[var(--text-2)] disabled:opacity-40"
+                >
+                  {ar ? 'احذف الملف' : 'Delete the file'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => act('voice.download', 15000)}
+                disabled={!can || busy || working}
+                className="h-8 rounded-lg border border-[#b8455f]/45 bg-[#b8455f]/[0.18] px-3 text-[11.5px] text-[var(--text-strong)] hover:bg-[#b8455f]/[0.26] disabled:opacity-40"
+              >
+                {working ? '…' : state === 7 ? (ar ? 'أعد المحاولة' : 'Try again') : ar ? 'نزّل المُثبّت الرسمي' : 'Download the official installer'}
+              </button>
+            )}
+          </div>
+          {working && (
+            <div className="mt-4">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#fff4ea]/[0.08]">
+                <div className="h-full rounded-full bg-[#b8455f]" style={{ width: `${pct}%` }} />
+              </div>
+              <p className="num mt-1 text-[10px] text-[var(--text-dim)]">
+                {v && v.total > 0 ? `${(v.got / 1048576).toFixed(1)} / ${(v.total / 1048576).toFixed(1)} MB` : `${pct}%`}
+              </p>
+            </div>
+          )}
+          <div className="mt-4 border-t border-[#fff4ea]/[0.08] pt-3">
+            <Facts
+              rows={[
+                [ar ? 'TalkU على الجهاز' : 'TalkU on this PC', v?.installed ? (ar ? 'مثبّت' : 'installed') : ar ? 'غير مثبّت' : 'not installed'],
+                [ar ? 'الإصدار' : 'Version', v?.version || '—'],
+                [ar ? 'الملف' : 'File', v?.file ? (ar ? 'منزّل ومُتحقَّق' : 'downloaded and verified') : '—'],
+                [ar ? 'البصمة' : 'Hash check', state === 6 ? (ar ? 'طابقت' : 'matched') : state === 7 ? (ar ? 'فشلت' : 'failed') : '—'],
+              ]}
+            />
+          </div>
+          {(v?.error || note) && <p className="pt-2 text-[10.5px] leading-relaxed text-[#e0a3b0]">{note ?? v?.error}</p>}
+          <p className="mt-auto pt-3 text-[10px] leading-relaxed text-[var(--text-faint)]">
+            {ar
+              ? 'FlowLock لا يشكّل حزم المكالمة. ما يفعله هنا: يجلب مُثبّت TalkU الرسمي ويتحقق من بصمته قبل تشغيله، ويعرض لك أرقام الخط.'
+              : 'FlowLock does not shape the call\u2019s packets. What it does here is fetch TalkU\u2019s official installer, verify it against the published hash, and show you the line\u2019s own numbers.'}
+          </p>
+        </Panel>
       </div>
       <Panel className="col-span-5 flex flex-col p-5">
-        <p className="label">{ar ? 'ديسكورد على هذا الجهاز' : 'Discord on this PC'}</p>
-        <p className="mt-2 text-[19px] font-medium text-[var(--text-strong)]">
-          {discord ? (ar ? 'يعمل' : 'Running') : ar ? 'لا يعمل' : 'Not running'}
-        </p>
-        <p className="mt-1 text-[10.5px] text-[var(--text-dim)]">
-          {discord
-            ? ar
-              ? `يرسل ${fmtMbps(discord.upBps)} ويستقبل ${fmtMbps(discord.downBps)} Mbps الآن`
-              : `sending ${fmtMbps(discord.upBps)} and receiving ${fmtMbps(discord.downBps)} Mbps right now`
-            : ar
-              ? 'لم يبلغ المحرك عن ديسكورد على الخط'
-              : 'the engine reports no Discord on the line'}
-        </p>
-        <div className="mt-3 border-t border-[#fff4ea]/[0.08] pt-2.5">
+        <p className="label">{ar ? 'الخط الآن' : 'The line right now'}</p>
+        <div className="mt-3">
           <Facts
             rows={[
               [ar ? 'البينغ' : 'Ping', `${frame?.ping.ms.toFixed(0)} ms`],
               [ar ? 'التذبذب' : 'Jitter', `${frame?.ping.jitterMs.toFixed(1)} ms`],
               [ar ? 'الفقدان' : 'Loss', `${frame?.ping.lossPct.toFixed(1)} %`],
+              [ar ? 'الحارس' : 'Guard', frame?.ping.guardActive ? (ar ? 'يعمل' : 'On') : ar ? 'متوقف' : 'Off'],
             ]}
           />
         </div>
@@ -298,43 +606,167 @@ export function VoiceScreen() {
 }
 
 // ---- VPN -----------------------------------------------------------------
+// The tunnel the app already has: pick a country, connect, and watch the step it
+// is on. Starting it never commits until the tunnel answers, so a connect that
+// fails leaves the connection exactly as it was; there is no kill switch.
+const VPN_STATE: Record<number, { en: string; ar: string }> = {
+  0: { en: 'No relay list yet', ar: 'لا قائمة بعد' },
+  1: { en: 'Ready', ar: 'جاهز' },
+  2: { en: 'Connecting', ar: 'يتصل' },
+  3: { en: 'Connected', ar: 'متصل' },
+  4: { en: 'Failed', ar: 'فشل' },
+};
+const VPN_STAGE: Record<number, { en: string; ar: string }> = {
+  0: { en: 'idle', ar: 'خامل' },
+  1: { en: 'picking a relay', ar: 'يختار ريلاي' },
+  2: { en: 'setting up', ar: 'يهيّئ' },
+  3: { en: 'dialing', ar: 'يتصل' },
+  4: { en: 'verifying it carries traffic', ar: 'يتحقق من مرور البيانات' },
+};
+
 export function VpnScreen() {
-  const { ar, frame, gate } = useEngineGate();
+  const { ar, frame, gate, engineState } = useEngineGate();
+  const [pick, setPick] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const gated = gate(null, null);
   if (gated) return gated;
+  const v = frame?.vpn;
+  const list = frame?.vpnList;
+  const can = hostAvailable() && engineState === 'connected';
+  const state = v?.state ?? 0;
+  const chosen = pick ?? list?.selected ?? '';
+  const connected = state === 3;
+  const connecting = state === 2;
+  const countries = (list?.countries ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
+
+  const send = async (cmd: string, arg: string | undefined, ms: number) => {
+    if (!can || busy) return;
+    setBusy(true);
+    setNote(null);
+    const ack = await sendCommand(cmd, ms, arg === undefined ? undefined : { arg });
+    setBusy(false);
+    if (!ack.ok) {
+      setNote(
+        ack.error === 'timeout'
+          ? ar ? 'لا رد من المحرك بعد' : 'No answer from the engine yet'
+          : ar ? 'المحرك لم ينفّذ الأمر' : 'The engine did not take it',
+      );
+    }
+  };
+
   return (
     <div className="grid h-full min-h-0 grid-cols-12 gap-3">
-      <div className="col-span-7 min-h-0">
-        <StateNote
-          title={ar ? 'لا نفق من هذه النافذة' : 'No tunnel from this window'}
-          body={
-            ar
-              ? 'FlowLock لا يشغّل نفقاً من هذه الصفحة: المحرك لا يملك أمر VPN هنا. لا يوجد زر اتصال لأن لا شيء خلفه.'
-              : 'FlowLock starts no tunnel from this page: the engine has no VPN command here. There is no connect button because there is nothing behind it.'
-          }
-          footer={ar ? 'الـVPN يعمل من نافذة التطبيق الأصلية.' : 'The VPN runs from the app\u2019s own window.'}
-        />
+      <div className="col-span-7 flex min-h-0 flex-col gap-3">
+        <Panel className="flex min-h-0 flex-1 flex-col p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="label">{ar ? 'النفق' : 'The tunnel'}</p>
+              <p className="mt-1 text-[13px] text-[var(--text-strong)]">{(VPN_STATE[state] ?? VPN_STATE[0])[ar ? 'ar' : 'en']}</p>
+              {connecting && (
+                <p className="mt-0.5 text-[10.5px] text-[var(--text-dim)]">
+                  {(VPN_STAGE[v?.stage ?? 0] ?? VPN_STAGE[0])[ar ? 'ar' : 'en']}
+                  {v?.stageRelay ? ` · ${v.stageRelay}` : ''}
+                </p>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => send(connected || connecting ? 'vpn.disconnect' : 'vpn.connect', connected || connecting ? undefined : chosen, 20000)}
+                disabled={!can || busy || (!connected && !connecting && !chosen)}
+                className={`h-8 rounded-lg border px-3 text-[11.5px] transition-colors disabled:opacity-40 ${
+                  connected
+                    ? 'border-[#fff4ea]/[0.14] bg-[#fff4ea]/[0.05] text-[var(--text-2)] hover:text-[var(--text-strong)]'
+                    : 'border-[#b8455f]/45 bg-[#b8455f]/[0.18] text-[var(--text-strong)] hover:bg-[#b8455f]/[0.26]'
+                }`}
+              >
+                {busy ? '…' : connected ? (ar ? 'اقطع' : 'Disconnect') : connecting ? (ar ? 'أوقف المحاولة' : 'Stop trying') : ar ? 'اتصل' : 'Connect'}
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div>
+              <p className="label">{ar ? 'البلد' : 'Country'}</p>
+              <select
+                value={chosen}
+                onChange={(e) => setPick(e.target.value)}
+                disabled={!can || connected || connecting}
+                className="mt-1.5 h-8 w-full rounded-lg border border-[#fff4ea]/[0.12] bg-[#1a1412] px-2 text-[11.5px] text-[var(--text-2)] disabled:opacity-50"
+              >
+                <option value="">{ar ? 'اختر بلداً' : 'Pick a country'}</option>
+                {countries.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name} ({c.relays})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => send('vpn.refresh', undefined, 8000)}
+                disabled={!can || busy}
+                className="mt-2 h-7 rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-2 text-[10px] text-[var(--text-dim)] hover:text-[var(--text-2)] disabled:opacity-40"
+              >
+                {ar ? 'حدّث القائمة' : 'Refresh the list'}
+              </button>
+            </div>
+            <div>
+              <p className="label">{ar ? 'النقل' : 'Transport'}</p>
+              <div className="mt-1.5 flex gap-2">
+                {['l2tp', 'ovpn'].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => send('vpn.mode', m, 8000)}
+                    disabled={!can || busy || connected || connecting}
+                    className={`h-8 flex-1 rounded-lg border text-[11px] transition-colors disabled:opacity-40 ${
+                      (v?.mode ?? 'l2tp') === m
+                        ? 'border-[#b8455f]/45 bg-[#b8455f]/[0.18] text-[var(--text-strong)]'
+                        : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] text-[var(--text-dim)]'
+                    }`}
+                  >
+                    {m === 'l2tp' ? 'L2TP' : 'OpenVPN'}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
+                {v?.ovpn ? (ar ? 'عميل OpenVPN مرفق وجاهز.' : 'The bundled OpenVPN client is ready.') : ar ? 'عميل OpenVPN غير متاح في هذا البناء.' : 'The bundled OpenVPN client is not available in this build.'}
+              </p>
+            </div>
+          </div>
+          {note && <p className="pt-3 text-[10.5px] text-[#e0a3b0]">{note}</p>}
+          <p className="my-auto max-w-[52ch] text-[11px] leading-relaxed text-[var(--text-dim)]">
+            {ar
+              ? 'القائمة تأتي من VPNGate، ريلايات تطوعية مجانية، وتُحدَّث كل ثلاثين دقيقة ما دامت الصفحة مفتوحة. اختيارك يُحفظ ولا يُغيَّر من تلقاء نفسه.'
+              : 'The list comes from VPNGate, free volunteer relays, and refreshes every thirty minutes while this page is open. Your choice is remembered and never changed silently.'}
+          </p>
+          <p className="pt-3 text-[10px] leading-relaxed text-[var(--text-faint)]">
+            {ar
+              ? 'الاتصال لا يُثبَّت حتى يجيب النفق، والفشل يعيد الشبكة كما كانت. لا يوجد مفتاح إيقاف.'
+              : 'A connect commits nothing until the tunnel answers, and a failure puts the network back as it was. There is no kill switch.'}
+          </p>
+        </Panel>
       </div>
       <Panel className="col-span-5 flex flex-col p-5">
-        <p className="label">{ar ? 'الخط الذي تراه' : 'The line as it is'}</p>
+        <p className="label">{ar ? 'حال النفق' : 'Tunnel state'}</p>
         <div className="mt-3">
           <Facts
             rows={[
-              [ar ? 'الوضع' : 'Mode', frame?.engine.mode ?? '—'],
-              [ar ? 'المشغّل' : 'Driver', frame?.engine.driver ?? '—'],
-              [ar ? 'يعمل منذ' : 'Running for', uptime(frame?.engine.uptimeSec ?? null) ?? '—'],
-              [ar ? 'برامج على الخط' : 'Programs on the line', String(frame?.apps.length ?? 0)],
+              [ar ? 'الحالة' : 'State', (VPN_STATE[state] ?? VPN_STATE[0])[ar ? 'ar' : 'en']],
+              [ar ? 'المرحلة' : 'Stage', (VPN_STAGE[v?.stage ?? 0] ?? VPN_STAGE[0])[ar ? 'ar' : 'en']],
+              [ar ? 'الريلاي' : 'Relay', v?.relay || '—'],
+              [ar ? 'النقل المستخدم' : 'Transport used', v?.lastTransport || '—'],
+              [ar ? 'القائمة' : 'Relay list', list?.have ? `${list.relays} ${ar ? 'ريلاي' : 'relays'}${list.stale ? (ar ? ' (محفوظة)' : ' (cached)') : ''}` : ar ? 'لم تُجلب' : 'not fetched'],
             ]}
           />
         </div>
-        <p className="mt-auto pt-3 text-[10px] leading-relaxed text-[var(--text-faint)]">
-          {ar ? 'لا يوجد نفق مفتوح الآن، ولا شيء هنا يفتح واحداً.' : 'No tunnel is open now, and nothing here opens one.'}
-        </p>
+        {v?.detail && <p className="mt-2 max-h-24 overflow-y-auto text-[10px] leading-relaxed text-[var(--text-faint)]">{v.detail}</p>}
+        {list?.error && <p className="mt-2 text-[10px] text-[#e0a3b0]">{list.error}</p>}
       </Panel>
     </div>
   );
 }
-
 // ---- Features ------------------------------------------------------------
 // What this build does, and what it does not do yet, in plain words. No
 // numbers, because there is nothing here to measure.
@@ -347,8 +779,11 @@ export function FeaturesScreen() {
         ['وضع اللعب', 'تشغيل وإيقاف، واللعبة المكتشفة وما يُكبح وما يبقى'],
         ['حماية البينغ', 'البينغ والفقدان والتذبذب من قياس المحرك، والقراءات فوق الأساس'],
         ['الحدود', 'ما نقله كل برنامج منذ بدء المحرك'],
-        ['السجل', 'ما نقله كل برنامج منذ بدء المحرك، واختبارات الخط حين يستطيع المحرك تشغيلها'],
-        ['الطبيب', 'ما يبلّغ عنه المحرك: الإصدار والمشغّل والوضع والمدة'],
+        ['السجل', 'سجل المحرك اليومي لكل برنامج، وقرارات الاتصال، وتصدير CSV'],
+        ['الطبيب', 'فحص حقيقي بثلاثة أهداف وحكم واحد: أين المشكلة'],
+        ['اختبار السرعة', 'قياس تنزيل ورفع من المحرك، بزر واحد'],
+        ['إصلاح الصوت', 'جلب مُثبّت TalkU الرسمي والتحقق من بصمته قبل تشغيله'],
+        ['VPN', 'اختيار بلد، اتصال وقطع، والنقل L2TP أو OpenVPN'],
         ['عن التطبيق', 'الإصدار وحالة التحديث'],
       ]
     : [
@@ -356,22 +791,21 @@ export function FeaturesScreen() {
         ['Game Mode', 'turn it on and off, the detected game, what is held back and what stays'],
         ['Ping Guard', 'ping, loss and jitter from the engine, and the readings above the baseline'],
         ['Limits', 'what each program has moved since the engine started'],
-        ['History', 'what each program has moved since the engine started, and line tests once the engine can run them'],
-        ['Doctor', 'what the engine reports: version, driver, mode, uptime'],
+        ['History', 'the engine\u2019s daily record per app, its connection decisions, and a CSV export'],
+        ['Doctor', 'a real check against three targets, and one verdict: where the problem is'],
+        ['Speed Test', 'a download and upload measurement from the engine, on one press'],
+        ['Voice Fix', 'fetch TalkU\u2019s official installer and check its hash before running it'],
+        ['VPN', 'pick a country, connect and disconnect, L2TP or OpenVPN'],
         ['About', 'the version and the update state'],
       ];
   const notYet: [string, string][] = ar
     ? [
-        ['اختبار السرعة', 'لا أمر في المحرك بعد'],
-        ['إصلاح الصوت', 'لا أمر في المحرك بعد'],
-        ['VPN', 'لا أمر في المحرك بعد'],
         ['الإعدادات', 'ما عدا اللغة واللوحة وتقليل الحركة'],
+        ['النافذة الأصلية', 'تُفتح من هذه النافذة بضغطة، وليس العكس'],
       ]
     : [
-        ['Speed Test', 'no engine command yet'],
-        ['Voice Fix', 'no engine command yet'],
-        ['VPN', 'no engine command yet'],
         ['Settings', 'apart from language, palette and reduce motion'],
+        ['The built-in window', 'opens from this window on one press, not the other way round'],
       ];
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
