@@ -9,9 +9,32 @@ export type Ack = {
   id: string;
   ok: boolean;
   error?: string;
-  // What the engine reports after the command. `started` is set by the one
-  // lifecycle action, `gameMode` by the one network command.
-  state?: { gameMode?: boolean; started?: boolean; engine?: boolean; exe?: string; blocked?: boolean; path?: string };
+  // What the host reports after the command. `started` is set by the one
+  // lifecycle action, `gameMode` by the network command, and the rest by the
+  // five pages that drive their own module (the line test, the tunnel, the
+  // Doctor, Voice Fix and History).
+  state?: {
+    gameMode?: boolean;
+    started?: boolean;
+    engine?: boolean;
+    exe?: string;
+    blocked?: boolean;
+    path?: string;
+    running?: boolean;
+    vpn?: number;
+    country?: string;
+    mode?: string;
+    refreshing?: boolean;
+    doctor?: string;
+    seconds?: number;
+    apps?: string[];
+    app?: string;
+    days?: { day: number; down: number; up: number }[];
+    connections?: { ts: number; app: string; remote: string; port: number; verdict: number; rule: string }[];
+    dir?: string;
+    voice?: number;
+    ran?: string;
+  };
 };
 
 type Webview = {
