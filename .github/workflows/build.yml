@@ -777,10 +777,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"
+          $lines = New-Object System.Collections.Generic.List[string]
+          function Say($m) { $lines.Add($m); Write-Host "DIAG $m" }
           New-Item -ItemType Directory -Force dist/choke | Out-Null
-          $out = "dist/choke/choke-diagnosis.txt"
-          Set-Content $out "choke diagnosis $((Get-Date).ToString('s'))"
-          function Say($m) { Write-Host "DIAG $m"; Add-Content $out $m }
           $alive = @(Get-Process FlowLock -ErrorAction SilentlyContinue)
           Say ("flowlock running: " + [bool]$alive.Count)
           if ($alive.Count -gt 0) { Say ("pids " + (($alive | ForEach-Object { $_.Id }) -join ",")) }
@@ -797,6 +796,14 @@ jobs:
           } else {
             Say "status.json missing"
           }
+          $lines | Set-Content "dist/choke/choke-diagnosis.txt"
+          # The job log is truncated once the job is long enough, so this text
+          # also goes to the run summary, which is a page of its own and is not
+          # truncated. The file stays for the artifact and for anyone reading
+          # the runner afterwards.
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Choke diagnosis" -Encoding utf8
+          foreach ($l in $lines) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ("- " + $l) -Encoding utf8 }
+          exit 0
       - name: Record every tab in motion (for the design review)
         shell: pwsh
         continue-on-error: true
