@@ -38,9 +38,16 @@ void ServeClient(SOCKET c, const std::string& token, const WebSocketFeed::Provid
                  const std::atomic<bool>& stopping) {
   // Read the request head, bounded: a page that never sends \r\n\r\n is not a
   // page we are waiting for.
+  // Bounded in time as well as size: a local process that connects and then
+  // says nothing must not be able to hold the feed, and this runs on the one
+  // accept thread, so a stall here is a frozen page.
+  DWORD rcvMs = 5000;
+  setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char*)&rcvMs, sizeof(rcvMs));
   std::string head;
   char buf[1024];
+  const ULONGLONG headDeadline = GetTickCount64() + 5000;
   while (head.find("\r\n\r\n") == std::string::npos && head.size() < 8192) {
+    if (GetTickCount64() > headDeadline) return;
     const int n = ::recv(c, buf, sizeof(buf), 0);
     if (n <= 0) return;
     head.append(buf, (size_t)n);
