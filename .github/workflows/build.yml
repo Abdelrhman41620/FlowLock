@@ -766,6 +766,37 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Say "RESULT PASS"
 
+      # The choke step's own output is truncated by the log viewer once it is
+      # long enough, and the line that explains a failure is the first thing
+      # lost. This step prints the same facts on its own, so its output is a
+      # handful of lines in a step of its own and nothing can truncate it, and
+      # it writes the same text into dist/choke so the artifact is a second
+      # copy rather than the only one.
+      - name: Choke diagnosis (the app's own log, its status, and whether it is still running)
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          New-Item -ItemType Directory -Force dist/choke | Out-Null
+          $out = "dist/choke/choke-diagnosis.txt"
+          Set-Content $out "choke diagnosis $((Get-Date).ToString('s'))"
+          function Say($m) { Write-Host "DIAG $m"; Add-Content $out $m }
+          $alive = @(Get-Process FlowLock -ErrorAction SilentlyContinue)
+          Say ("flowlock running: " + [bool]$alive.Count)
+          if ($alive.Count -gt 0) { Say ("pids " + (($alive | ForEach-Object { $_.Id }) -join ",")) }
+          $wlog = "dist/FlowLock/webui.log"
+          if (Test-Path $wlog) {
+            Get-Content $wlog -Tail 60 | ForEach-Object { Say ("webui " + $_) }
+          } else {
+            Say "webui.log missing beside the exe"
+          }
+          $status = Join-Path $env:APPDATA "FlowLock\status.json"
+          if (Test-Path $status) {
+            $raw = (Get-Content $status -Raw) -replace "\s+", " "
+            Say ("status " + $raw.Substring(0, [Math]::Min(600, $raw.Length)))
+          } else {
+            Say "status.json missing"
+          }
       - name: Record every tab in motion (for the design review)
         shell: pwsh
         continue-on-error: true
