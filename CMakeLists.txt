@@ -71,7 +71,8 @@ add_custom_command(TARGET FlowLock POST_BUILD
 # Off by default: the ImGui window is the shipped interface, and a build that
 # does not ask for the web UI is byte-for-byte the build it was before this
 # option existed.
-option(FLOWLOCK_WEB_UI "Build the WebView2 host that shows ui-web" OFF)
+# The window is the page now, so this is on unless a build says otherwise.
+option(FLOWLOCK_WEB_UI "Build the WebView2 host that shows ui-web" ON)
 if(FLOWLOCK_WEB_UI)
   set(WV2_DIR ${CMAKE_SOURCE_DIR}/third_party/WebView2)
   if(NOT EXISTS "${WV2_DIR}/build/native/include/WebView2.h")
@@ -89,10 +90,30 @@ if(FLOWLOCK_WEB_UI)
   target_link_libraries(FlowLock PRIVATE ${WV2_DIR}/build/native/x64/WebView2LoaderStatic.lib
     windowscodecs comdlg32)
 
+  # The page is part of the build, not a step somebody has to remember: if it has
+  # not been built, it is built here, so the release path needs no npm step of its
+  # own and a package can never be made without it.
+  if(NOT EXISTS "${CMAKE_SOURCE_DIR}/ui-web/dist/index.html")
+    find_program(FLOWLOCK_NPM NAMES npm npm.cmd)
+    if(NOT FLOWLOCK_NPM)
+      message(FATAL_ERROR "ui-web/dist is missing and npm was not found; the window cannot be packaged")
+    endif()
+    add_custom_command(TARGET FlowLock PRE_BUILD
+      COMMAND ${FLOWLOCK_NPM} ci
+      COMMAND ${FLOWLOCK_NPM} run build
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/ui-web"
+      COMMENT "Building the page")
+  endif()
+
   # The built page travels next to the exe; the host loads it with relative paths.
+  # The last command checks it landed, so a build whose page is missing fails
+  # here, loudly, instead of shipping a package that opens the built-in window.
   add_custom_command(TARGET FlowLock POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/ui-web/dist" "$<TARGET_FILE_DIR:FlowLock>/ui-web"
+    COMMAND ${CMAKE_COMMAND}
+            -DPAGE=$<TARGET_FILE_DIR:FlowLock>/ui-web/index.html
+            -P "${CMAKE_SOURCE_DIR}/cmake/require_page.cmake"
     COMMENT "Copying the built web UI next to the exe")
 
   # The wire format is pure code, so CI proves it without a window or admin.
