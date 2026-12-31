@@ -17,6 +17,9 @@ before anything is downloaded. One section per version, `## <version>`.
 - No control looks live when it cannot act: an action that needs the engine is dimmed while there is no engine, and says why.
 - Arabic mirrors the whole layout, page by page, including numbers and units.
 - A page with no engine no longer borrows the preview's sample data to look busy.
+- The app checks for a new version when it starts, as it did before this release. The request is a plain
+  GET of this app's own update file on this project's site: nothing about the machine, the install or the
+  person is sent, and nothing is collected. It runs in the background and can never hold up the window.
 
 ## 2.0.4
 
