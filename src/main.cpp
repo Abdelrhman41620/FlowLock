@@ -814,6 +814,151 @@ static int SelfTestWebUiFeed() {
   printf("%s", report.c_str());
   return fails ? 1 : 0;
 }
+
+// --webui-settings-selftest: every switch the page drives, sent through the
+// host's own command path and read back from the settings the engine enforces.
+// A limit, a quota and a removal are the ones that matter: the value has to
+// come back equal to the one set, and a removed quota has to be gone.
+static int SelfTestWebUiSettings() {
+  int fails = 0;
+  std::string report;
+  auto line = [&](bool ok, const std::string& what, const std::string& detail) {
+    report += std::string(ok ? "PASS " : "FAIL ") + what + (detail.empty() ? "" : "  (" + detail + ")") + "\n";
+    if (!ok) fails++;
+  };
+
+  Config cfg;
+  cfg.load();
+  Engine eng(cfg);
+  std::string err;
+  const bool started = eng.startLight(err);
+  line(started, "the engine starts in light mode", started ? "" : err);
+  Backend back(&eng);
+
+  auto send = [&](const std::string& json) {
+    return nlohmann::json::parse(RunCommandJson(back, json), nullptr, false);
+  };
+  auto now = [&]() { return SettingsJson(back); };
+  const std::string exe = "flowlock-selftest.exe";
+
+  // A per-program ceiling: the value has to read back equal to the one set, and
+  // it has to be in the file the engine loads on the next launch.
+  {
+    const auto ack = send(R"({"id":"s1","cmd":"app.limit","exe":"flowlock-selftest.exe","downKB":512,"upKB":128})");
+    line(!ack.is_discarded() && ack.value("ok", false), "app.limit is taken by the host",
+         ack.is_discarded() ? "no answer" : ack.value("error", std::string()));
+    const auto s = now();
+    const auto& r = s["rules"];
+    const bool there = r.contains(exe) && r[exe].value("downKB", -1) == 512 && r[exe].value("upKB", -1) == 128;
+    line(there, "the limit reads back as the value that was set",
+         there ? "" : (r.contains(exe) ? r[exe].dump() : std::string("no rule")));
+    cfg.save();
+    Config reread;
+    reread.load();
+    std::lock_guard<std::mutex> lk(reread.m);
+    const auto it = reread.rules.find(exe);
+    line(it != reread.rules.end() && it->second.downKB == 512 && it->second.upKB == 128,
+         "the limit survives a save and a reload", "");
+  }
+
+  // A priority level, and the master switch that makes levels act.
+  {
+    const auto ack = send(R"({"id":"s2","cmd":"app.priority","exe":"flowlock-selftest.exe","level":3})");
+    const auto s = now();
+    line(!ack.is_discarded() && ack.value("ok", false) && s["prio"]["levels"].value(exe, -1) == 3,
+         "a priority level reads back as set", s["prio"]["levels"].dump());
+    const auto on = send(R"({"id":"s3","cmd":"prio.on"})");
+    line(!on.is_discarded() && on.value("ok", false) && now()["prio"].value("on", false),
+         "priority shaping turns on and reads back on", "");
+  }
+
+  // A quota: added with a limit in bytes, topped up, then removed. The removal
+  // is the one that has to leave nothing behind.
+  std::string qid;
+  {
+    const auto ack = send(R"({"id":"s4","cmd":"quota.add","app":"*","limitMB":100,"action":2,"period":2})");
+    qid = ack.is_discarded() ? std::string() : ack.value("id", std::string());
+    bool found = false;
+    uint64_t limit = 0;
+    for (const auto& q : now()["quotas"]) {
+      if (q.value("id", std::string()) != qid) continue;
+      found = true;
+      limit = q.value("limitBytes", (uint64_t)0);
+    }
+    const uint64_t want = 100ull * 1024ull * 1024ull;
+    line(!qid.empty() && found && limit == want, "a quota is added and reads back its own limit",
+         qid + " limit=" + std::to_string(limit) + " want=" + std::to_string(want));
+  }
+  {
+    const auto ack = send("{\"id\":\"s5\",\"cmd\":\"quota.topup\",\"id\":\"" + qid + "\",\"mb\":1024}");
+    uint64_t extra = 0;
+    for (const auto& q : now()["quotas"]) {
+      if (q.value("id", std::string()) == qid) extra = q.value("extraBytes", (uint64_t)0);
+    }
+    const uint64_t want = 1024ull * 1024ull * 1024ull;
+    line(!ack.is_discarded() && ack.value("ok", false) && extra == want,
+         "a top-up reads back on the quota it was bought for", std::to_string(extra));
+  }
+  {
+    const auto ack = send("{\"id\":\"s6\",\"cmd\":\"quota.remove\",\"id\":\"" + qid + "\"}");
+    bool still = false;
+    for (const auto& q : now()["quotas"]) {
+      if (q.value("id", std::string()) == qid) still = true;
+    }
+    line(!ack.is_discarded() && ack.value("ok", false) && !still,
+         "a removed quota is gone from the settings the engine enforces", still ? "still listed" : "");
+    cfg.save();
+    Config reread;
+    reread.load();
+    std::lock_guard<std::mutex> lk(reread.m);
+    bool inFile = false;
+    for (const auto& d : reread.quotas) {
+      if (d.id == qid) inFile = true;
+    }
+    line(!inFile, "the removed quota is gone from the saved file too", inFile ? "still in the file" : "");
+  }
+
+  // Save Mode, the guard and the OSD: switches whose state the frame carries.
+  {
+    const auto ack = send(R"({"id":"s7","cmd":"saver.on","mode":1,"slowKB":32})");
+    const auto s = now();
+    line(!ack.is_discarded() && ack.value("ok", false) && s["saver"].value("on", false) &&
+             s["saver"].value("mode", -1) == 1 && s["saver"].value("slowKB", -1) == 32,
+         "Save Mode turns on in the mode that was asked for", s["saver"].dump());
+    const auto off = send(R"({"id":"s8","cmd":"saver.off"})");
+    line(!off.is_discarded() && off.value("ok", false) && !now()["saver"].value("on", true),
+         "Save Mode turns off again", "");
+  }
+  {
+    const auto ack = send(R"({"id":"s9","cmd":"guard.on"})");
+    line(!ack.is_discarded() && ack.value("ok", false) && now()["guard"].value("on", false),
+         "Ping Guard turns on and reads back on", "");
+    const auto off = send(R"({"id":"s10","cmd":"guard.off"})");
+    line(!off.is_discarded() && off.value("ok", false) && !now()["guard"].value("on", true),
+         "Ping Guard turns off again", "");
+  }
+  {
+    const auto ack = send(R"({"id":"s11","cmd":"osd.on","mask":9,"corner":2})");
+    const auto s = now();
+    line(!ack.is_discarded() && ack.value("ok", false) && s["osd"].value("on", false) &&
+             s["osd"].value("mask", -1) == 9 && s["osd"].value("corner", -1) == 2,
+         "the overlay switch carries its readings and its corner", s["osd"].dump());
+  }
+  {
+    const auto ack = send(R"({"id":"s12","cmd":"panic.on"})");
+    line(!ack.is_discarded() && ack.value("ok", false) && back.panic(),
+         "Panic Mute is taken by the engine itself", "");
+    send(R"({"id":"s13","cmd":"panic.off"})");
+    line(!back.panic(), "Panic Mute is off again", "");
+  }
+
+  eng.stop();
+  std::ofstream f(DataDir() / L"webui-settings-selftest.txt", std::ios::trunc);
+  f << report;
+  f.close();
+  printf("%s", report.c_str());
+  return fails ? 1 : 0;
+}
 #endif  // FLOWLOCK_WEB_UI
 
 // --sensors-selftest: which thermal zone, if any, is the CPU's temperature.
@@ -2321,6 +2466,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
     #ifdef FLOWLOCK_WEB_UI
     if (c0.find(L"--webui-feed-selftest") != std::wstring::npos) return SelfTestWebUiFeed();
+    if (c0.find(L"--webui-settings-selftest") != std::wstring::npos) return SelfTestWebUiSettings();
     #endif  // FLOWLOCK_WEB_UI
     if (c0.find(L"--sensors-selftest") != std::wstring::npos) return SelfTestSensors();
     if (c0.find(L"--prio-selftest") != std::wstring::npos) return SelfTestPriority();
