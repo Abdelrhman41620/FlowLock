@@ -176,6 +176,27 @@ try {
   if (!clickText('Limits')) return { ok: false, why: 'no Limits in the rail' };
   await sleep(1200);
 
+  // A fresh profile opens on the welcome card with the engine not started, and
+  // the quota form is disabled until the engine is there. That button is the
+  // app's own way to start it, so the test presses it rather than reaching
+  // around the page.
+  const startBtn = document.querySelector('[data-testid="engine-start"]');
+  if (startBtn) {
+    startBtn.click();
+    await sleep(3000);
+    for (let i = 0; i < 40; i++) {
+      const form = document.querySelector('[data-testid="quota-add"]');
+      if (form && !form.disabled) break;
+      await sleep(1000);
+    }
+    if (!document.querySelector('[data-testid="quota-add"]')) {
+      const rail = [...document.querySelectorAll('button,a,[role="button"]')]
+        .find(e => (e.textContent || '').trim() === 'Limits');
+      if (rail) rail.click();
+      await sleep(1500);
+    }
+  }
+
   const setValue = (el, v) => {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     setter.call(el, v);
