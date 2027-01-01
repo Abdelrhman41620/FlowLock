@@ -2608,6 +2608,48 @@ jobs:
           Remove-Item (Join-Path $dir "config.json") -Force -ErrorAction SilentlyContinue
           Write-Host "TEST block PASS"
 
+      # Which half is broken: the app's cap, or the download the test measures
+      # with. The throttle step's baseline of the same host works and its capped
+      # 80 MB dies at one byte, so the same download is made here with no
+      # FlowLock running at all and from a second host, with curl's own error
+      # kept (the test runs curl with -s, so its failure has no words). Nothing
+      # here can fail the job: it is evidence, printed on the run summary.
+      - name: Download check (the same file with no app running, and from a second host)
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          New-Item -ItemType Directory -Force dist/choke | Out-Null
+          $lines = New-Object System.Collections.Generic.List[string]
+          function Say($m) { $lines.Add($m); Write-Host "DLCHECK $m" }
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Say ("flowlock running before the check: " + [bool](@(Get-Process FlowLock -ErrorAction SilentlyContinue).Count))
+          $tool = Join-Path $env:TEMP "fl-captest.exe"
+          Copy-Item "$env:WINDIR\System32\curl.exe" $tool -Force
+          $cases = @(
+            @("cloudflare 80MB", "https://speed.cloudflare.com/__down?bytes=80000000"),
+            @("cloudflare 8MB", "https://speed.cloudflare.com/__down?bytes=8000000"),
+            @("second host 100MB", "https://speed.hetzner.de/100MB.bin")
+          )
+          foreach ($c in $cases) {
+            $name = $c[0]; $url = $c[1]
+            $file = Join-Path $env:TEMP "dlcheck.bin"
+            $err = Join-Path $env:TEMP "dlcheck-err.txt"
+            Remove-Item $file, $err -Force -ErrorAction SilentlyContinue
+            $t0 = Get-Date
+            $proc = Start-Process $tool -ArgumentList "-o", $file, "--max-time", "60", "--limit-rate", "3000k", $url -PassThru -RedirectStandardError $err
+            $done = $proc.WaitForExit(75000)
+            $secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 2)
+            $size = 0
+            if (Test-Path $file) { $size = (Get-Item $file).Length }
+            $why = "$((Get-Content $err -ErrorAction SilentlyContinue) -join ' ')" -replace '\s+', ' '
+            Say ("$name exit=$($proc.ExitCode) size=$size seconds=$secs curl=$($why.Trim())")
+          }
+          $lines | Set-Content "dist/choke/download-check.txt"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Download check" -Encoding utf8
+          foreach ($l in $lines) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ("- " + $l) -Encoding utf8 }
+
       - name: Throttle test (real traffic through WinDivert)
         shell: pwsh
         timeout-minutes: 8
