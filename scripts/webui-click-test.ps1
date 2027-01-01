@@ -65,7 +65,9 @@ try {
     foreach ($p in @(
         (Join-Path $env:APPDATA 'FlowLock\webui-fallback.txt'),
         (Join-Path $env:APPDATA 'FlowLock\webui.log'),
-        (Join-Path $env:LOCALAPPDATA 'FlowLock\webui.log'))) {
+        (Join-Path $env:LOCALAPPDATA 'FlowLock\webui.log'),
+        (Join-Path (Get-Location) 'build\webui.log'),
+        (Join-Path (Get-Location) 'dist\FlowLock\webui.log'))) {
       if (Test-Path $p) {
         Write-Host "TEST click applog --- $p"
         Get-Content $p -Tail 40 | ForEach-Object { Write-Host "TEST click applog $_" }
