@@ -58,6 +58,15 @@ jobs:
           Get-Content (Join-Path $d "webui-settings-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST settings $_" }
           if ($p.ExitCode -ne 0) { throw "a switch the page drives did not change the engine, or did not read back as set" }
 
+      # The one test that drives the real page: a click on Add, the value read
+      # back out of the row the page drew from the engine's frame, then a click
+      # on Remove and the row gone. Everything before this proves the engine
+      # took a command; this proves the page can give it one.
+      - name: A click in the page changes the engine and the page shows it
+        shell: pwsh
+        run: |
+          ./scripts/webui-click-test.ps1
+
       - name: The page shipped next to the exe
         shell: pwsh
         run: |
