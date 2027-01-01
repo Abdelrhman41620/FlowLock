@@ -2003,10 +2003,27 @@ jobs:
             # it retries Connect forever - the report that started this.
             $talku = Join-Path $env:TEMP "talku.exe"
             Copy-Item "$env:WINDIR\System32\curl.exe" $talku -Force
-            $t = Start-Process $talku -ArgumentList "-s","-o","$env:TEMP\gm-talku.bin","--max-time","25",$url -PassThru -Wait
-            $tsize = (Get-Item "$env:TEMP\gm-talku.bin" -ErrorAction SilentlyContinue).Length
-            Write-Host "TEST gm tunnel-download exit=$($t.ExitCode) size=$tsize of 50000000 (full = the tunnel keeps its network)"
-            if (-not $tsize -or $tsize -lt 40000000) { throw "the tunnel was cut: only $tsize bytes of 50000000" }
+            # This host sometimes answers a big request with one byte and exit 0 -
+            # measured with no app running at all, so it is the host, not the cut.
+            # A one-byte answer is therefore not evidence of a cut tunnel: the
+            # download is retried, and then asked for at a size this host does
+            # serve, before anything is called cut.
+            $tries = @(
+              @("https://speed.cloudflare.com/__down?bytes=50000000", 50000000, 40000000, "25"),
+              @("https://speed.cloudflare.com/__down?bytes=50000000", 50000000, 40000000, "25"),
+              @("https://speed.cloudflare.com/__down?bytes=8000000", 8000000, 7000000, "25")
+            )
+            $whole = $false
+            $lastSize = 0
+            foreach ($a in $tries) {
+              $t = Start-Process $talku -ArgumentList "-s","-o","$env:TEMP\gm-talku.bin","--max-time",$a[3],$a[0] -PassThru -Wait
+              $sz = (Get-Item "$env:TEMP\gm-talku.bin" -ErrorAction SilentlyContinue).Length
+              if ($null -eq $sz) { $sz = 0 }
+              $lastSize = $sz
+              Write-Host "TEST gm tunnel-download $($a[0]) exit=$($t.ExitCode) size=$sz of $($a[1]) (full = the tunnel keeps its network)"
+              if ($sz -ge $a[2]) { $whole = $true; break }
+            }
+            if (-not $whole) { throw "the tunnel was cut: the download never came down whole (last answer $lastSize bytes; this host answers a big request with one byte sometimes, which is not the cut)" }
             # DNS keeps working while the cut is active.
             $dns = $true; try { [void](Resolve-DnsName example.com -ErrorAction Stop) } catch { $dns = $false }
             Write-Host "TEST gm dns-ok=$dns"
