@@ -898,11 +898,15 @@ jobs:
           # keeps one line per attempt on disk, so a name here says whether the
           # app tried the list, the mirrors, or neither.
           $cfgDir = Join-Path $env:APPDATA "FlowLock"
-          $fetchLog = Join-Path $cfgDir "fetch-log.txt"
+          # The relay log lives in the vpn subfolder, not beside the config: it
+          # carries one line per list attempt and now one line per connect and
+          # per relay probe, so it is what names the code that reached out.
+          $fetchLog = Join-Path $cfgDir "vpn\fetch-log.txt"
+          if (-not (Test-Path $fetchLog)) { $fetchLog = Join-Path $cfgDir "fetch-log.txt" }
           if (Test-Path $fetchLog) {
-            Get-Content $fetchLog -Tail 25 | ForEach-Object { Say ("fetch " + $_) }
+            Get-Content $fetchLog -Tail 40 | ForEach-Object { Say ("fetch " + $_) }
           } else {
-            Say "no fetch-log.txt: the relay list was not fetched in this run"
+            Say "no fetch-log.txt: the app did not log a fetch, a connect or a probe"
           }
           if (Test-Path $cfgDir) { Say ("data folder: " + ((Get-ChildItem $cfgDir -Name) -join ',')) }
           $lines | Set-Content "dist/choke/choke-diagnosis.txt"
