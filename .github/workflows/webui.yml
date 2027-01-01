@@ -58,15 +58,6 @@ jobs:
           Get-Content (Join-Path $d "webui-settings-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST settings $_" }
           if ($p.ExitCode -ne 0) { throw "a switch the page drives did not change the engine, or did not read back as set" }
 
-      # The one test that drives the real page: a click on Add, the value read
-      # back out of the row the page drew from the engine's frame, then a click
-      # on Remove and the row gone. Everything before this proves the engine
-      # took a command; this proves the page can give it one.
-      - name: A click in the page changes the engine and the page shows it
-        shell: pwsh
-        run: |
-          ./scripts/webui-click-test.ps1
-
       - name: The page shipped next to the exe
         shell: pwsh
         run: |
@@ -112,6 +103,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "could not expand the runtime cab" }
           $exe = Get-ChildItem dist/FlowLock/WebView2Runtime -Recurse -Filter msedgewebview2.exe | Select-Object -First 1
           if (-not $exe) { throw "msedgewebview2.exe is not in the expanded runtime" }
+
+      # The one test that drives the real page: a click on Add, the value read
+      # back out of the row the page drew from the engine's frame, then a click
+      # on Remove and the row gone. Everything before this proves the engine
+      # took a command; this proves the page can give it one.
+      - name: A click in the page changes the engine and the page shows it
+        shell: pwsh
+        run: |
+          ./scripts/webui-click-test.ps1
+
           Write-Host "bundled browser: $($exe.FullName)"
           Write-Host "runtime folder bytes: $((Get-ChildItem dist/FlowLock/WebView2Runtime -Recurse -File | Measure-Object Length -Sum).Sum)"
 
