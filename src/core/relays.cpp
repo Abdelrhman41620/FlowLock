@@ -123,6 +123,8 @@ void LogLine(const std::string& line) {
   CloseHandle(h);
 }
 
+void Note(const std::string& line) { LogLine(line); }
+
 void Load() {
   {
     std::lock_guard<std::mutex> lk(g_m);
