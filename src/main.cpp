@@ -889,8 +889,12 @@ static int SelfTestWebUiSettings() {
       limit = q.value("limitBytes", (uint64_t)0);
     }
     const uint64_t want = 100ull * 1024ull * 1024ull;
+    // The whole list, so a failure names what is actually there instead of
+    // leaving the next run to guess.
+    line(true, "diagnostic: the quotas the settings carry", now()["quotas"].dump());
     line(!qid.empty() && found && limit == want, "a quota is added and reads back its own limit",
-         qid + " limit=" + std::to_string(limit) + " want=" + std::to_string(want));
+         qid + " found=" + std::to_string((int)found) + " limit=" + std::to_string(limit) +
+             " want=" + std::to_string(want));
   }
   {
     const auto ack = send("{\"id\":\"s5\",\"cmd\":\"quota.topup\",\"id\":\"" + qid + "\",\"mb\":1024}");
