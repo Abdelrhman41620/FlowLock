@@ -1,33 +1,27 @@
 {
+  "version": "2.1.3",
+  "sha256": "ae55f7d7d5a2f6ff1eb1a44953b270de1221b1089cc67d78bd7b8872c1ae5264",
+  "size_text": "5.41 MB",
   "app": {
-    "size": 1686199,
-    "file": "/downloads/FlowLock-App-2.1.2.zip",
-    "sha256": "594f6cf282c7e414331c6d2343ae73147e288e4c2bc66312a8b3d67b99224ae9",
+    "file": "/downloads/FlowLock-App-2.1.3.zip",
+    "size": 1687106,
+    "sha256": "012eb353f769dfbcd5356a75e40750303ac4d05eb8d4d421da1ffd8e7bb1b88f",
     "size_text": "1.61 MB",
-    "sig": "3c2ee93edad0093fab04f4bb5c455791367ec27365a4f0999ec43bce8fbffaa583b61222501a38ed586ad499470e98367a144734f796e62fbb05090c05a4ef71"
+    "sig": "f88867f4cd35cff4ec47a7973ec3290dc15a0259203929c3293f9ee114265790cd9ae688559c19b41433daa8bddc54655492f337b5aed181f75403995148b697"
   },
-  "size_text": "5.39 MB",
-  "file": "https://github.com/Abdelrhman41620/FlowLock/releases/download/v2.1.2/FlowLock-2.1.2-setup.exe",
-  "exe_name": "FlowLock-2.1.2-setup.exe",
-  "mirror": "/downloads/FlowLock-2.1.2-setup.bin",
+  "file": "https://github.com/Abdelrhman41620/FlowLock/releases/download/v2.1.3/FlowLock-2.1.3-setup.exe",
+  "mirror": "/downloads/FlowLock-2.1.3-setup.bin",
   "published": true,
+  "size": 5670266,
+  "exe_name": "FlowLock-2.1.3-setup.exe",
   "notes": [
-    "- This release is the window, rebuilt page by page, and every page in it acts. From the window you can start the engine, turn Game Mode on and off, add a program, block and unblock one, run a line test, run the Connection Doctor, read and export the history, fetch and verify TalkU's official installer, and pick a country and connect the VPN. Everything it shows is the engine's own report.",
-    "- Speed Test runs the engine's own download and upload measurement and shows the two numbers only after a run produced them. Connection Doctor runs the same three-target check the app's own window runs and gives one verdict. History reads the engine's daily record and its connection decisions, and exports both as CSV. Voice Fix fetches TalkU's official installer, checks it against the hash GitHub publishes, deletes it if it does not match, and only then offers to run it. VPN picks a country, connects, and says which step it is on.",
-    "- Every number on every page comes from the engine's own frame. Where the engine has not reported something, the page says which of three states it is in: the engine is not running, the engine is up and nothing has arrived yet, or the engine is up and there is nothing on the line right now. Nothing is filled in with a stand-in figure.",
-    "- Ping Guard no longer shows invented literals. Its readings and its chip are the engine's, and the page says that reading is all it does for now.",
-    "- The rail groups the five pages that measure or drive their own module under one heading, because they are the measuring half of the app rather than the core four.",
-    "- Settings says which settings belong to the engine. Language, palette and motion really do change this window; the engine's own settings are listed as the engine's and read-only here, rather than as switches that change nothing.",
-    "- About names the engine and the interface as two builds with their own numbers, keeps the third-party licences, and says where the app keeps its files.",
-    "- No control looks live when it cannot act: an action that needs the engine is dimmed while there is no engine, and says why.",
-    "- Arabic mirrors the whole layout, page by page, including numbers and units.",
-    "- A page with no engine no longer borrows the preview's sample data to look busy.",
-    "- The app checks for a new version when it starts, as it did before this release. The request is a plain",
-    "GET of this app's own update file on this project's site: nothing about the machine, the install or the",
-    "person is sent, and nothing is collected. It runs in the background and can never hold up the window."
+    "- The window drives the engine now. Save Mode with its two modes and its rate, priority shaping, the in-game overlay with its readings and its corner, Panic Mute, Ping Guard, a ceiling for any program, and quotas you can add, top up, reset and remove: every one of those is a switch that writes the same settings the app's own window writes, and every one of them shows the value the engine reports back rather than the value you asked for.",
+    "- A switch that the engine did not take does not move. The page asks, the engine answers, and the control is drawn from that answer, so nothing on screen can show a setting that is not set.",
+    "- A quota can be removed. The record the tracker kept for it goes with it, and the file the app saves no longer names a quota nobody has.",
+    "- Save Mode's switch reads correctly while it is on. The window used to say it was off a moment after you turned it on, because the switch was being read through the same rule that stops Save Mode coming back on by itself after a restart. The rule still holds for a restart; the window now shows the switch you actually pressed.",
+    "- Settings stops listing the engine's settings as read-only. The four things that belong to this window are still here, and the engine's own switches sit beside them.",
+    "- The overlay's live preview and the setup wizard stay in the app's own window, and there is a button beside the overlay controls that opens it. A page cannot draw a strip over your screen, and it does not pretend to.",
+    "- Everything that was true of 2.1.2 is still true: the numbers are the engine's, a page with no engine says so instead of filling the space, and Arabic mirrors the whole layout."
   ],
-  "sha256": "75aa3bb22230eaae11cc81d165b666cda4f351c16ac3ba3389687944d86bf08e",
-  "version": "2.1.2",
-  "size": 5653901,
-  "sig": "13a873207e57e26b0ac6a5e5035a6f0ed30cf010431f3d37b86f9f5004ee031c58e12cf55ee9e2297d85877703722b1caff476a23f851242053ba368bd0777be"
+  "sig": "a8eb0e3aee9b4f2f4696ccdce14f4c1b74cf2e05f0dc8443d62b882f7ea19d9ed353befe37c5a290335165af2d46524ba60a97b19dccba06bb045bf79d97ed17"
 }
