@@ -21,6 +21,10 @@ namespace relays {
 
 using Country = vpngate::Country;
 
+// One line into the same on-disk log the relay list fetch writes. It exists so
+// a machine we cannot see can say which part of the app reached out, and when.
+void Note(const std::string& line);
+
 struct Snapshot {
   std::vector<Country> countries;
   bool have = false;       // there is a list to show, fresh or cached
