@@ -55,7 +55,24 @@ try {
     }
     Start-Sleep -Milliseconds 800
   }
-  if (-not $targets) { throw "the page's debugging endpoint never answered; the window may not have opened" }
+  if (-not $targets) {
+    # The app keeps its own account of the window in webui.log. On a failure
+    # this is the difference between guessing and reading: it says whether the
+    # runtime was found, whether the data folder was made, and why the browser
+    # stopped if it did.
+    $log = Join-Path $env:APPDATA 'FlowLock\webui.log'
+    if (Test-Path $log) {
+      Get-Content $log -Tail 40 | ForEach-Object { Write-Host "TEST click applog $_" }
+    } else {
+      Write-Host "TEST click applog (no webui.log at $log)"
+    }
+    $cfg = Join-Path $env:APPDATA 'FlowLock\config.json'
+    if (Test-Path $cfg) {
+      $webUi = (Get-Content $cfg -Raw | ConvertFrom-Json).webUi
+      Write-Host "TEST click applog webUi in config: $webUi"
+    }
+    throw "the page's debugging endpoint never answered; the window may not have opened"
+  }
 
   $page = $targets | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
   if (-not $page) { throw "no page target: the window opened without loading its page" }
