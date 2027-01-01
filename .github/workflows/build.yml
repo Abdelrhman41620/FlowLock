@@ -819,6 +819,43 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Say "RESULT PASS"
 
+      # Which part of the app reaches out on its own. The choke test caught a
+      # live connection to a SoftEther relay (softether12.cc.tsukuba.ac.jp, 443)
+      # opened a second after launch. The update check is one of the things that
+      # runs at that moment, so this launch is the same launch with the update
+      # check pointed at a closed loopback port: if the relay connection is
+      # still there, the update check is not what opened it.
+      - name: Which part of the app reaches out (the update check pointed at loopback)
+        if: always()
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = "Continue"
+          New-Item -ItemType Directory -Force dist/choke | Out-Null
+          $out = "dist/choke/net-probe.txt"
+          Set-Content $out "net probe: the same launch with the update check on loopback"
+          $cfgDir = Join-Path $env:APPDATA "FlowLock"
+          New-Item -ItemType Directory -Force $cfgDir | Out-Null
+          Remove-Item (Join-Path $cfgDir "config.json") -ErrorAction SilentlyContinue
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $env:FLOWLOCK_UPDATE_BASE = "http://127.0.0.1:9/"
+          $p = Start-Process -FilePath dist/FlowLock/FlowLock.exe -ArgumentList "--saver-on --saver-mode=1 --tab=9 --limits=3 --no-firstrun" -PassThru
+          Add-Content $out ("pid " + $p.Id + ", update base on loopback")
+          Start-Sleep -Seconds 12
+          $socks = @(Get-NetTCPConnection -OwningProcess $p.Id -ErrorAction SilentlyContinue |
+                     Where-Object { $_.RemoteAddress -notin @("127.0.0.1", "::1", "0.0.0.0", "::") })
+          Add-Content $out ("sockets at 12s: " + $socks.Count)
+          foreach ($c in $socks) {
+            $who = "?"
+            try { $who = (Resolve-DnsName -Name $c.RemoteAddress -Type PTR -ErrorAction Stop | Select-Object -First 1).NameHost } catch { $who = "no ptr" }
+            Add-Content $out ("socket " + $c.RemoteAddress + ":" + $c.RemotePort + " state=" + $c.State + " since=" + $c.CreationTime.ToString('HH:mm:ss') + " ptr=" + $who)
+          }
+          $fetchLog = Join-Path $cfgDir "fetch-log.txt"
+          if (Test-Path $fetchLog) { Get-Content $fetchLog -Tail 10 | ForEach-Object { Add-Content $out ("fetch " + $_) } }
+          Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+
       # The choke step's own output is truncated by the log viewer once it is
       # long enough, and the line that explains a failure is the first thing
       # lost. This step prints the same facts on its own, so its output is a
@@ -833,6 +870,9 @@ jobs:
           $lines = New-Object System.Collections.Generic.List[string]
           function Say($m) { $lines.Add($m); Write-Host "DIAG $m" }
           New-Item -ItemType Directory -Force dist/choke | Out-Null
+          if (Test-Path "dist/choke/net-probe.txt") {
+            Get-Content "dist/choke/net-probe.txt" | ForEach-Object { Say ("probe " + $_) }
+          }
           if (Test-Path "dist/choke/choke-read.txt") {
             Get-Content "dist/choke/choke-read.txt" | ForEach-Object { Say ("read " + $_) }
           } else {
@@ -854,6 +894,17 @@ jobs:
           } else {
             Say "status.json missing"
           }
+          # What the app itself wrote about reaching out: the relay list fetch
+          # keeps one line per attempt on disk, so a name here says whether the
+          # app tried the list, the mirrors, or neither.
+          $cfgDir = Join-Path $env:APPDATA "FlowLock"
+          $fetchLog = Join-Path $cfgDir "fetch-log.txt"
+          if (Test-Path $fetchLog) {
+            Get-Content $fetchLog -Tail 25 | ForEach-Object { Say ("fetch " + $_) }
+          } else {
+            Say "no fetch-log.txt: the relay list was not fetched in this run"
+          }
+          if (Test-Path $cfgDir) { Say ("data folder: " + ((Get-ChildItem $cfgDir -Name) -join ',')) }
           $lines | Set-Content "dist/choke/choke-diagnosis.txt"
           # The job log is truncated once the job is long enough, so this text
           # also goes to the run summary, which is a page of its own and is not
