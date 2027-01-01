@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -88,6 +89,17 @@ class Backend {
   // True only when the flag is really set: the service's answer is read back
   // rather than assumed, so a block that did not save never shows as saved.
   bool setAppRule(const std::string& exe, bool block);
+
+  // Settings the page may change, changed where the app's own window changes
+  // them: on the config the engine enforces, through the same save. `fn` gets
+  // that config under its lock and only sets fields. True when the write is
+  // stored, which for the service means it answered and took it; the caller
+  // answers with the value read back, never with the one it asked for.
+  bool editConfig(const std::function<void(Config&)>& fn);
+  // The settings the page shows, read from that same config. A frame reads
+  // this, so in remote mode the text is kept for a second rather than asking
+  // the service every second for a value the page itself is what changes.
+  void settingsForFrame(Config& out);
   bool pingGuardActive() const;
   double pingMs() const;
   // The match server the game is on: its address, the wire to it, and what the
@@ -172,6 +184,9 @@ class Backend {
   bool call(const std::string& cmd, const std::string& args, std::string& reply);
   void applyStatus(const std::string& reply);
   double nowSec() const;
+  // A change landed: the next frame reads the settings again instead of the
+  // copy kept from before it.
+  void forgetSettings();
 
   Engine* eng_ = nullptr;
   // One lock for the pipe and for the cache behind it: the service answers one
@@ -193,5 +208,8 @@ class Backend {
   std::atomic<bool> stop_{false};
   mutable std::mutex errMu_;
   std::string err_;
+  std::mutex setMu_;
+  std::string setText_;
+  double setTextAt_ = -1;
   std::thread poll_;
 };
