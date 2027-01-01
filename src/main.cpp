@@ -594,6 +594,9 @@ LRESULT CALLBACK TrayProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
           }
         }
+        // A mode on means the app does not touch the network of its own accord,
+        // so the country list stops refreshing until it is off.
+        relays::SetPaused(g_cfg.saverOn || g_cfg.lightMode || (g_back && g_back->chokeOn()));
         if (g_back) WriteStatus(g_cfg, *g_back, true);
         if (g_back) ShowQuotaEvents();
         if (g_cfg.dirty && g_back) g_back->saveConfig(g_cfg);
