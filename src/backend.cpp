@@ -263,6 +263,7 @@ void Backend::loadConfig(Config& cfg) {
 void Backend::saveConfig(Config& cfg) {
   if (eng_) {
     cfg.save();
+    forgetSettings();
     return;
   }
   const std::string text = cfg.saveText();
@@ -278,6 +279,76 @@ void Backend::saveConfig(Config& cfg) {
   // the next save does not send an older version back over it.
   cfg.loadText(text);
   cfg.dirty = false;
+  forgetSettings();
+}
+
+void Backend::forgetSettings() {
+  std::lock_guard<std::mutex> lk(setMu_);
+  setTextAt_ = -1;
+}
+
+bool Backend::editConfig(const std::function<void(Config&)>& fn) {
+  if (eng_) {
+    // Local: the app's own config, the object the engine reads every tick, and
+    // the one the app saves when it sees it dirty. Nothing is copied here, so a
+    // switch the page flips is the switch the engine obeys on its next tick.
+    Config& cfg = eng_->config();
+    {
+      std::lock_guard<std::mutex> lk(cfg.m);
+      fn(cfg);
+      cfg.dirty = true;
+    }
+    forgetSettings();
+    return true;
+  }
+  // The service owns the config: read it, change the one field, write it back
+  // through the same call the settings page uses.
+  Config cfg;
+  loadConfig(cfg);
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    fn(cfg);
+    cfg.dirty = true;
+  }
+  saveConfig(cfg);
+  // True only when the write really landed: saveConfig leaves the flag set when
+  // the service did not answer, and the caller reads the value back anyway.
+  return !cfg.dirty;
+}
+
+void Backend::settingsForFrame(Config& out) {
+  if (eng_) {
+    // saveText takes the config's own lock, so it is called on its own and the
+    // copy is parsed from the text: two locks on one mutex would be a hang.
+    const std::string text = eng_->config().saveText();
+    out.loadText(text);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lk(setMu_);
+    if (setTextAt_ >= 0 && nowSec() - setTextAt_ < 1.0 && !setText_.empty()) {
+      out.loadText(setText_);
+      return;
+    }
+  }
+  std::string reply;
+  if (call(ipc::cmd::kGetConfig, "", reply)) {
+    json r = json::parse(reply, nullptr, false);
+    if (!r.is_discarded() && r.contains("config") && r["config"].is_string()) {
+      const std::string text = r["config"].get<std::string>();
+      {
+        std::lock_guard<std::mutex> lk(setMu_);
+        setText_ = text;
+        setTextAt_ = nowSec();
+      }
+      out.loadText(text);
+      return;
+    }
+  }
+  // The service did not answer: the last settings it did give, so the page
+  // shows what it last knew instead of a row of zeroes dressed as settings.
+  std::lock_guard<std::mutex> lk(setMu_);
+  if (!setText_.empty()) out.loadText(setText_);
 }
 
 // --------------------------------------------------------------- live numbers
