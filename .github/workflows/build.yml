@@ -2419,14 +2419,19 @@ jobs:
             # through: one run measured 790 KB of exactly that and called it a
             # leak. Waiting for the engine's own count keeps the question the one
             # the test asks.
-            $waited = 0
-            for ($w = 0; $w -lt 40; $w++) {
-              $sw = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
-              if ($sw -and ([int]$sw.blockedPackets -gt 0 -or [int]$sw.blockedApps -gt 0)) { break }
-              Start-Sleep -Milliseconds 500
-              $waited += 500
+            # Only the case with a rule waits: the control case has nothing to
+            # enforce, and waiting there just lets its download finish before the
+            # window opens, which is a different failure and not the one asked.
+            if ($blocked) {
+              $waited = 0
+              for ($w = 0; $w -lt 40; $w++) {
+                $sw = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+                if ($sw -and ([int]$sw.blockedPackets -gt 0 -or [int]$sw.blockedApps -gt 0)) { break }
+                Start-Sleep -Milliseconds 500
+                $waited += 500
+              }
+              Write-Host "TEST rule blocked=$blocked enforcing after $([math]::Round($waited/1000,1))s (blockedPackets=$($sw.blockedPackets) blockedApps=$($sw.blockedApps))"
             }
-            Write-Host "TEST rule blocked=$blocked enforcing after $([math]::Round($waited/1000,1))s (blockedPackets=$($sw.blockedPackets) blockedApps=$($sw.blockedApps))"
             $f1 = (Get-Item $file -ErrorAction SilentlyContinue).Length
             if ($null -eq $f1) { $f1 = 0 }
             $d1 = Down (Get-Content $status -Raw | ConvertFrom-Json) "fl-blocktest.exe"
