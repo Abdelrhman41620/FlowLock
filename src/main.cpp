@@ -883,7 +883,11 @@ static int SelfTestWebUiSettings() {
                                                          : ack["state"].value("id", std::string());
     bool found = false;
     uint64_t limit = 0;
-    for (const auto& q : now()["quotas"]) {
+    // A named copy: iterating now()["quotas"] binds a reference into a
+    // temporary that dies at the end of the range expression, which is a loop
+    // over nothing and a check that passes without reading anything.
+    const auto settings = now();
+    for (const auto& q : settings["quotas"]) {
       if (q.value("id", std::string()) != qid) continue;
       found = true;
       limit = q.value("limitBytes", (uint64_t)0);
@@ -899,7 +903,8 @@ static int SelfTestWebUiSettings() {
   {
     const auto ack = send("{\"id\":\"s5\",\"cmd\":\"quota.topup\",\"id\":\"" + qid + "\",\"mb\":1024}");
     uint64_t extra = 0;
-    for (const auto& q : now()["quotas"]) {
+    const auto settings = now();
+    for (const auto& q : settings["quotas"]) {
       if (q.value("id", std::string()) == qid) extra = q.value("extraBytes", (uint64_t)0);
     }
     const uint64_t want = 1024ull * 1024ull * 1024ull;
@@ -909,7 +914,8 @@ static int SelfTestWebUiSettings() {
   {
     const auto ack = send("{\"id\":\"s6\",\"cmd\":\"quota.remove\",\"id\":\"" + qid + "\"}");
     bool still = false;
-    for (const auto& q : now()["quotas"]) {
+    const auto settings = now();
+    for (const auto& q : settings["quotas"]) {
       if (q.value("id", std::string()) == qid) still = true;
     }
     line(!ack.is_discarded() && ack.value("ok", false) && !still,
