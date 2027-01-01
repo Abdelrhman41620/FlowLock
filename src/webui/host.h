@@ -35,6 +35,11 @@ bool WebUiStarted();
 void ShowWebUi();
 void HideWebUi();
 
+// True when the window opened but its page never drew anything: the caller
+// then closes this surface and shows the built-in window, so a page that cannot
+// run is a fallback rather than a dead app. Sticky for the life of the process.
+bool WebUiPageFailed();
+
 // The page's own command path, without a page: one JSON message in, the host's
 // answer out. Used by --webui-settings-selftest so the switches are proven
 // against the engine in a run, and not only compiled.
