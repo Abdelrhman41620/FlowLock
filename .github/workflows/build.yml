@@ -2712,7 +2712,12 @@ jobs:
           $capErr = Join-Path $env:TEMP "cap-err.txt"
           for ($attempt = 1; $attempt -le 2; $attempt++) {
             Remove-Item $capFile -Force -ErrorAction SilentlyContinue
-            $cdl = Start-Process $capTool -ArgumentList "-s","-o",$capFile,"--max-time","180","--limit-rate","3000k","https://speed.cloudflare.com/__down?bytes=80000000" -PassThru -RedirectStandardError $capErr
+            # 8 MB at 300 KB/s lasts about 26 seconds, the same duration the
+            # 80 MB at 3 MB/s was chosen for. The 80 MB request is what was
+            # broken: measured with no app running at all, this host answers it
+            # with one byte and exit code 0, while the 8 MB one comes down whole.
+            # -sS keeps the progress meter quiet but still prints curl's error.
+            $cdl = Start-Process $capTool -ArgumentList "-sS","-o",$capFile,"--max-time","180","--limit-rate","300k","https://speed.cloudflare.com/__down?bytes=8000000" -PassThru -RedirectStandardError $capErr
             Start-Sleep -Seconds 3
             Get-Process FlowLock -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 2
