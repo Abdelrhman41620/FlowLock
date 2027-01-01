@@ -3139,14 +3139,22 @@ jobs:
             # The step before this one may have just uninstalled the service; a
             # reinstall that races the uninstall fails for the wrong reason. If it
             # is already registered, use it.
-            $existing = Get-Service FlowLockSvc -ErrorAction SilentlyContinue
-            if (-not $existing) {
+            # A registration left by an earlier step can point at a copy that has
+            # since been replaced or removed, and starting it then fails with
+            # "cannot start service" - a stale registration, not this test. The
+            # service is put on this build's exe every time, and the install is
+            # retried once so a slow uninstall cannot fail the step for the wrong
+            # reason.
+            Start-Process -FilePath $exe -ArgumentList "--service-uninstall" -PassThru -Wait | Out-Null
+            Start-Sleep -Seconds 2
+            $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
+            Write-Host "TEST tray install-exit=$($i.ExitCode)"
+            if ($i.ExitCode -ne 0) {
+              Start-Sleep -Seconds 3
               $i = Start-Process -FilePath $exe -ArgumentList "--service-install" -PassThru -Wait
-              Write-Host "TEST tray install-exit=$($i.ExitCode)"
-              if ($i.ExitCode -ne 0) { throw "service install failed" }
-            } else {
-              Write-Host "TEST tray service already registered, reusing it"
+              Write-Host "TEST tray install-retry-exit=$($i.ExitCode)"
             }
+            if ($i.ExitCode -ne 0) { throw "service install failed (exit $($i.ExitCode))" }
             # A service the previous step left running makes Start-Service
             # throw "already running", which reads as this test failing when
             # nothing is wrong. Start it only when it is not already up.
