@@ -82,6 +82,14 @@ if(FLOWLOCK_WEB_UI)
     src/core/wsproto.cpp src/core/websocket.cpp src/core/snapshotjson.cpp
     src/webui/host.cpp src/webui/appicon_png.cpp)
   target_compile_definitions(FlowLock PRIVATE FLOWLOCK_WEB_UI=1)
+  # The page's own debugger, for the test that drives a real click. Off by
+  # default and compiled out of every build that does not ask for it: a release
+  # binary contains no code that can open a debug port, whatever is set on the
+  # machine it runs on.
+  option(FLOWLOCK_WEBUI_DEBUGGER "Build the web host with the page's debug port open (tests only)" OFF)
+  if(FLOWLOCK_WEBUI_DEBUGGER)
+    target_compile_definitions(FlowLock PRIVATE FLOWLOCK_WEBUI_DEBUGGER=1)
+  endif()
   target_include_directories(FlowLock PRIVATE ${WV2_DIR}/build/native/include)
   # Static loader: no WebView2Loader.dll to ship beside the exe.
   # windowscodecs: the app icons the host reads from each exe are encoded to PNG
