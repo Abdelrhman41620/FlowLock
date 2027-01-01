@@ -49,6 +49,15 @@ jobs:
           Get-Content (Join-Path $d "webui-feed-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST feed $_" }
           if ($p.ExitCode -ne 0) { throw "the page's frames do not carry the engine's own values" }
 
+      - name: Every switch the page drives changes the engine and reads back
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:APPDATA "FlowLock"
+          $p = Start-Process -FilePath build/FlowLock.exe -ArgumentList "--webui-settings-selftest" -PassThru -Wait
+          Write-Host "webui-settings-selftest exit=$($p.ExitCode)"
+          Get-Content (Join-Path $d "webui-settings-selftest.txt") -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "TEST settings $_" }
+          if ($p.ExitCode -ne 0) { throw "a switch the page drives did not change the engine, or did not read back as set" }
+
       - name: The page shipped next to the exe
         shell: pwsh
         run: |
