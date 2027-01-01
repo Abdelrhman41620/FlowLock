@@ -5,6 +5,16 @@ ready". The build reads the section for the version it is packaging and writes
 it into `version.json` as `notes`, so the update card can say what is new
 before anything is downloaded. One section per version, `## <version>`.
 
+## 2.1.3
+
+- The window drives the engine now. Save Mode with its two modes and its rate, priority shaping, the in-game overlay with its readings and its corner, Panic Mute, Ping Guard, a ceiling for any program, and quotas you can add, top up, reset and remove: every one of those is a switch that writes the same settings the app's own window writes, and every one of them shows the value the engine reports back rather than the value you asked for.
+- A switch that the engine did not take does not move. The page asks, the engine answers, and the control is drawn from that answer, so nothing on screen can show a setting that is not set.
+- A quota can be removed. The record the tracker kept for it goes with it, and the file the app saves no longer names a quota nobody has.
+- Save Mode's switch reads correctly while it is on. The window used to say it was off a moment after you turned it on, because the switch was being read through the same rule that stops Save Mode coming back on by itself after a restart. The rule still holds for a restart; the window now shows the switch you actually pressed.
+- Settings stops listing the engine's settings as read-only. The four things that belong to this window are still here, and the engine's own switches sit beside them.
+- The overlay's live preview and the setup wizard stay in the app's own window, and there is a button beside the overlay controls that opens it. A page cannot draw a strip over your screen, and it does not pretend to.
+- Everything that was true of 2.1.2 is still true: the numbers are the engine's, a page with no engine says so instead of filling the space, and Arabic mirrors the whole layout.
+
 ## 2.1.2
 
 - This release is the window, rebuilt page by page, and every page in it acts. From the window you can start the engine, turn Game Mode on and off, add a program, block and unblock one, run a line test, run the Connection Doctor, read and export the history, fetch and verify TalkU's official installer, and pick a country and connect the VPN. Everything it shows is the engine's own report.
