@@ -173,8 +173,10 @@ try {
     el.click();
     return true;
   };
-  if (!clickText('Limits')) return { ok: false, why: 'no Limits in the rail' };
-  await sleep(1200);
+  const diag = (extra) => Object.assign({
+    startFound: !!document.querySelector('[data-testid="engine-start"]'),
+    body: (document.body.innerText || '').slice(0, 400),
+  }, extra || {});
 
   // A fresh profile opens on the welcome card with the engine not started, and
   // the quota form is disabled until the engine is there. That button is the
@@ -184,18 +186,23 @@ try {
   if (startBtn) {
     startBtn.click();
     await sleep(3000);
-    for (let i = 0; i < 40; i++) {
-      const form = document.querySelector('[data-testid="quota-add"]');
-      if (form && !form.disabled) break;
-      await sleep(1000);
-    }
-    if (!document.querySelector('[data-testid="quota-add"]')) {
+  }
+  for (let i = 0; i < 45; i++) {
+    const form = document.querySelector('[data-testid="quota-add"]');
+    if (form && !form.disabled) break;
+    if (!form) {
       const rail = [...document.querySelectorAll('button,a,[role="button"]')]
         .find(e => (e.textContent || '').trim() === 'Limits');
       if (rail) rail.click();
-      await sleep(1500);
     }
+    await sleep(1000);
   }
+
+  const app = document.querySelector('[data-testid="quota-app"]');
+  const mb = document.querySelector('[data-testid="quota-mb"]');
+  const add = document.querySelector('[data-testid="quota-add"]');
+  if (!app || !mb || !add) return diag({ ok: false, why: 'the quota form is not on the page' });
+  if (add.disabled) return diag({ ok: false, why: 'the form is disabled, so the engine is not connected' });
 
   const setValue = (el, v) => {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
@@ -203,21 +210,15 @@ try {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
-  const app = document.querySelector('[data-testid="quota-app"]');
-  const mb = document.querySelector('[data-testid="quota-mb"]');
-  const add = document.querySelector('[data-testid="quota-add"]');
-  if (!app || !mb || !add) return { ok: false, why: 'the quota form is not on the page' };
-  if (add.disabled) return { ok: false, why: 'the form is disabled, so the engine is not connected' };
-
   setValue(app, 'flowlock-click.exe');
   setValue(mb, '100');
-  await sleep(200);
+  await sleep(300);
   add.click();
-  await sleep(2500);
+  await sleep(3000);
 
   const rows = [...document.querySelectorAll('[data-testid="quota-row"]')];
   const mine = rows.find(r => r.getAttribute('data-quota-app') === 'flowlock-click.exe');
-  if (!mine) return { ok: false, why: 'the quota never appeared in the list', rows: rows.length };
+  if (!mine) return diag({ ok: false, why: 'the quota never appeared in the list', rows: rows.length });
   return {
     ok: mine.getAttribute('data-quota-limit') === '104857600',
     limit: mine.getAttribute('data-quota-limit'),
