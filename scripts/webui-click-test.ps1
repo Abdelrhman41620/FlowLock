@@ -15,11 +15,9 @@ $ErrorActionPreference = 'Stop'
 # --remote-allow-origins is what lets a plain WebSocket client talk to the
 # debugger; without it Chromium refuses the connection and the test would wait
 # on a socket that is never going to open.
-# The app reads this and passes it to WebView2 as its own browser arguments.
-# The plain WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS variable is kept as well: one
-# of the two has to reach the loader, and the app's own path is the reliable one.
-$env:FLOWLOCK_WEBUI_DEBUG_PORT = '9222'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222 --remote-allow-origins=*'
+# No environment variable turns the port on: this job builds the app with
+# -DFLOWLOCK_WEBUI_DEBUGGER=ON, and a build without it has no code that could
+# open a port. The test only has to know where to look.
 
 # The runner has no Evergreen WebView2, which is why the window never opened on
 # the first attempt: the app needs a runtime to build its window on, and the
