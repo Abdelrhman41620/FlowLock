@@ -109,19 +109,31 @@ try {
   $uri = [Uri]$page.webSocketDebuggerUrl
   [void](Await $ws.ConnectAsync($uri, [Threading.CancellationToken]::None) 15000 'the debugger socket')
 
+  $script:CdpId = 0
   function Send-Cdp([string]$method, [string]$params) {
-    $json = "{`"id`":1,`"method`":`"$method`",`"params`":$params}"
+    $script:CdpId++
+    $id = $script:CdpId
+    $json = "{`"id`":$id,`"method`":`"$method`",`"params`":$params}"
     $bytes = [Text.Encoding]::UTF8.GetBytes($json)
     [void](Await $ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true,
                   [Threading.CancellationToken]::None) 15000 'sending a command to the page')
     $buf = New-Object byte[] 65536
-    $sb = New-Object Text.StringBuilder
-    for ($i = 0; $i -lt 40; $i++) {
-      $res = Await $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None) 15000 'the page to answer'
-      [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count))
-      if ($res.EndOfMessage) { break }
+    # The debugger also pushes events (Runtime.enable is all events), so the
+    # answer to this call is the message carrying this id, not the next one to
+    # arrive.
+    for ($m = 0; $m -lt 200; $m++) {
+      $sb = New-Object Text.StringBuilder
+      for ($i = 0; $i -lt 200; $i++) {
+        $res = Await $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None) 15000 'the page to answer'
+        [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count))
+        if ($res.EndOfMessage) { break }
+      }
+      $text = $sb.ToString()
+      $obj = $null
+      try { $obj = $text | ConvertFrom-Json } catch { }
+      if ($obj -and ($obj.PSObject.Properties.Name -contains 'id') -and ($obj.id -eq $id)) { return $text }
     }
-    return $sb.ToString()
+    throw "the page never answered $method"
   }
 
   function Eval([string]$js) {
