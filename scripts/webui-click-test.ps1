@@ -17,6 +17,18 @@ $ErrorActionPreference = 'Stop'
 # on a socket that is never going to open.
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222 --remote-allow-origins=*'
 
+# The runner has no Evergreen WebView2, which is why the window never opened on
+# the first attempt: the app needs a runtime to build its window on, and the
+# only one here is the Fixed Version this build bundles. Point the app at it.
+$wv = Get-ChildItem -Path 'dist/FlowLock/WebView2Runtime' -Recurse -Filter 'msedgewebview2.exe' -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+if ($wv) {
+  $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $wv.Directory.FullName
+  Write-Host "TEST click runtime $($wv.Directory.FullName)"
+} else {
+  Write-Host "TEST click no bundled runtime found under dist/FlowLock/WebView2Runtime"
+}
+
 # Nothing in here may hang: a stuck step holds the runner and tells nobody why.
 $script:Deadline = [DateTime]::UtcNow.AddSeconds(150)
 function Await($task, [int]$ms, [string]$what) {
@@ -33,12 +45,15 @@ try {
   # The page has to be up before anything can be clicked. WebView2's own
   # processes start the endpoint, so this waits for it rather than for the app.
   $targets = $null
-  for ($i = 0; $i -lt 90; $i++) {
+  for ($i = 0; $i -lt 60; $i++) {
     try {
-      $targets = Invoke-RestMethod -Uri 'http://127.0.0.1:9222/json' -TimeoutSec 2
+      $targets = Invoke-RestMethod -Uri 'http://127.0.0.1:9222/json' -TimeoutSec 1
       if ($targets) { break }
     } catch { }
-    Start-Sleep -Milliseconds 500
+    if ($i % 10 -eq 0) {
+      Write-Host "TEST click waiting for the debugger, attempt $i, app running=$(-not $proc.HasExited)"
+    }
+    Start-Sleep -Milliseconds 800
   }
   if (-not $targets) { throw "the page's debugging endpoint never answered; the window may not have opened" }
 
