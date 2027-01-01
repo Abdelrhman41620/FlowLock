@@ -2412,6 +2412,21 @@ jobs:
             }
             Write-Host "TEST rule blocked=$blocked timeline"
             $curve | ForEach-Object { Write-Host "TEST rule blocked=$blocked $_" }
+            # The window this step measures in starts when the engine says it is
+            # enforcing, not when the rule was written. The rule reaches the
+            # engine on its own schedule, and the bytes that move before it does
+            # are the app starting up, not a program the user blocked getting
+            # through: one run measured 790 KB of exactly that and called it a
+            # leak. Waiting for the engine's own count keeps the question the one
+            # the test asks.
+            $waited = 0
+            for ($w = 0; $w -lt 40; $w++) {
+              $sw = Get-Content $status -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+              if ($sw -and ([int]$sw.blockedPackets -gt 0 -or [int]$sw.blockedApps -gt 0)) { break }
+              Start-Sleep -Milliseconds 500
+              $waited += 500
+            }
+            Write-Host "TEST rule blocked=$blocked enforcing after $([math]::Round($waited/1000,1))s (blockedPackets=$($sw.blockedPackets) blockedApps=$($sw.blockedApps))"
             $f1 = (Get-Item $file -ErrorAction SilentlyContinue).Length
             if ($null -eq $f1) { $f1 = 0 }
             $d1 = Down (Get-Content $status -Raw | ConvertFrom-Json) "fl-blocktest.exe"
