@@ -60,12 +60,20 @@ try {
     # this is the difference between guessing and reading: it says whether the
     # runtime was found, whether the data folder was made, and why the browser
     # stopped if it did.
-    $log = Join-Path $env:APPDATA 'FlowLock\webui.log'
-    if (Test-Path $log) {
-      Get-Content $log -Tail 40 | ForEach-Object { Write-Host "TEST click applog $_" }
-    } else {
-      Write-Host "TEST click applog (no webui.log at $log)"
+    # The log falls back to %LOCALAPPDATA% when the exe folder is not writable,
+    # and a window that could not open leaves its reason in webui-fallback.txt.
+    foreach ($p in @(
+        (Join-Path $env:APPDATA 'FlowLock\webui-fallback.txt'),
+        (Join-Path $env:APPDATA 'FlowLock\webui.log'),
+        (Join-Path $env:LOCALAPPDATA 'FlowLock\webui.log'))) {
+      if (Test-Path $p) {
+        Write-Host "TEST click applog --- $p"
+        Get-Content $p -Tail 40 | ForEach-Object { Write-Host "TEST click applog $_" }
+      } else {
+        Write-Host "TEST click applog (missing $p)"
+      }
     }
+    Write-Host "TEST click applog window title: '$($proc.MainWindowTitle)'"
     $cfg = Join-Path $env:APPDATA 'FlowLock\config.json'
     if (Test-Path $cfg) {
       $webUi = (Get-Content $cfg -Raw | ConvertFrom-Json).webUi
