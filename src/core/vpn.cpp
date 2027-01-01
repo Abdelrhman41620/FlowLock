@@ -92,6 +92,7 @@ void ConnectWorker(std::string code) {
   const unsigned long long deadline = GetTickCount64() + kAttemptMs;
   Trace("worker mode=" + Mode() + " ovpn-available=" + (ovpn::Available() ? "1" : "0"));
   vpngate::Relay relay;
+  relays::Note("vpn-start " + code);
   SetStage(Stage::Picking, "");
   if (!relays::PickRelay(code, relay)) {
     SetState(State::Error, "vpn_e_norelay");
