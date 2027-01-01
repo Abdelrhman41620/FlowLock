@@ -137,17 +137,28 @@ try {
   }
 
   function Eval([string]$js) {
-    $payload = @{ expression = $js; awaitPromise = $true; returnByValue = $true } | ConvertTo-Json -Compress -Depth 5
-    $reply = Send-Cdp 'Runtime.evaluate' $payload
-    $obj = $reply | ConvertFrom-Json
-    if ($obj.result.exceptionDetails) {
-      throw "the page threw: $($obj.result.exceptionDetails.exception.description)"
+    # The page replaces its own document while it boots (the SPA takes over from
+    # the first load), and a call that lands in the old context comes back as
+    # "Execution context was destroyed". That is a timing fact, not a failure:
+    # wait and ask the new context the same question.
+    for ($try = 0; $try -lt 8; $try++) {
+      $payload = @{ expression = $js; awaitPromise = $true; returnByValue = $true } | ConvertTo-Json -Compress -Depth 5
+      $reply = Send-Cdp 'Runtime.evaluate' $payload
+      $obj = $reply | ConvertFrom-Json
+      if ($obj.error) {
+        if ($obj.error.code -eq -32000) { Start-Sleep -Milliseconds 700; continue }
+        throw "the page refused the call: $($obj.error.message)"
+      }
+      if ($obj.result.exceptionDetails) {
+        throw "the page threw: $($obj.result.exceptionDetails.exception.description)"
+      }
+      if ($obj.result.result.PSObject.Properties.Name -contains 'value') {
+        return $obj.result.result.value
+      }
+      Write-Host "TEST click raw reply $reply"
+      return $null
     }
-    if ($obj.result -and $obj.result.result -and ($obj.result.result.PSObject.Properties.Name -contains 'value')) {
-      return $obj.result.result.value
-    }
-    Write-Host "TEST click raw reply $reply"
-    return $null
+    throw "the page's context kept being replaced before the call could run"
   }
 
   [void](Send-Cdp 'Runtime.enable' '{}')
