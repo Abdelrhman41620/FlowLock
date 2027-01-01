@@ -1,0 +1,158 @@
+# Drives the real page and checks the engine took it.
+#
+# The web window is a WebView2 control, so the page can be driven the way a
+# person drives it: open the app with a debugging port, click a control in the
+# page, then read the value back out of the page - which is drawn from the
+# engine's frame, not from what the page asked for. A control that changes the
+# page and not the engine fails here.
+#
+# The check is a quota, because it is a value and not a flag: add one for a
+# program with a size, read the size back out of the row the page drew, then
+# remove it and prove the row is gone.
+
+$ErrorActionPreference = 'Stop'
+
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+$exe = Join-Path (Get-Location) 'build/FlowLock.exe'
+if (-not (Test-Path $exe)) { throw "no build/FlowLock.exe to drive" }
+
+$proc = Start-Process -FilePath $exe -PassThru
+try {
+  # The page has to be up before anything can be clicked. WebView2's own
+  # processes start the endpoint, so this waits for it rather than for the app.
+  $targets = $null
+  for ($i = 0; $i -lt 90; $i++) {
+    try {
+      $targets = Invoke-RestMethod -Uri 'http://127.0.0.1:9222/json' -TimeoutSec 2
+      if ($targets) { break }
+    } catch { }
+    Start-Sleep -Milliseconds 500
+  }
+  if (-not $targets) { throw "the page's debugging endpoint never answered; the window may not have opened" }
+
+  $page = $targets | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
+  if (-not $page) { throw "no page target: the window opened without loading its page" }
+  Write-Host "TEST click page $($page.url)"
+
+  # One CDP session, one socket, many evaluations: a socket per call would make
+  # the test slower than the thing it drives.
+  $ws = [System.Net.WebSockets.ClientWebSocket]::new()
+  $uri = [Uri]$page.webSocketDebuggerUrl
+  $ws.ConnectAsync($uri, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+
+  function Send-Cdp([string]$method, [string]$params) {
+    $json = "{`"id`":1,`"method`":`"$method`",`"params`":$params}"
+    $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+    $ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true,
+                  [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    $buf = New-Object byte[] 65536
+    $sb = New-Object Text.StringBuilder
+    for ($i = 0; $i -lt 40; $i++) {
+      $res = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+      [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count))
+      if ($res.EndOfMessage) { break }
+    }
+    return $sb.ToString()
+  }
+
+  function Eval([string]$js) {
+    $payload = @{ expression = $js; awaitPromise = $true; returnByValue = $true } | ConvertTo-Json -Compress -Depth 5
+    $reply = Send-Cdp 'Runtime.evaluate' $payload
+    $obj = $reply | ConvertFrom-Json
+    if ($obj.result.exceptionDetails) {
+      throw "the page threw: $($obj.result.exceptionDetails.exception.description)"
+    }
+    return $obj.result.result.value
+  }
+
+  [void](Send-Cdp 'Runtime.enable' '{}')
+
+  # Wait for the app's own frame: the page says "waiting" until one arrives, and
+  # a click before that lands on a control that is not there yet.
+  $ready = Eval @'
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  for (let i = 0; i < 60; i++) {
+    const rail = [...document.querySelectorAll('button,a,[role="button"]')];
+    if (rail.some(e => (e.textContent || '').trim() === 'Limits')) return 'ok';
+    await sleep(500);
+  }
+  return 'no rail';
+})()
+'@
+  if ($ready -ne 'ok') { throw "the page never drew its rail ($ready)" }
+
+  $added = Eval @'
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const clickText = (txt) => {
+    const el = [...document.querySelectorAll('button,a,[role="button"]')]
+      .find(e => (e.textContent || '').trim() === txt);
+    if (!el) return false;
+    el.click();
+    return true;
+  };
+  if (!clickText('Limits')) return { ok: false, why: 'no Limits in the rail' };
+  await sleep(1200);
+
+  const setValue = (el, v) => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(el, v);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  const app = document.querySelector('[data-testid="quota-app"]');
+  const mb = document.querySelector('[data-testid="quota-mb"]');
+  const add = document.querySelector('[data-testid="quota-add"]');
+  if (!app || !mb || !add) return { ok: false, why: 'the quota form is not on the page' };
+  if (add.disabled) return { ok: false, why: 'the form is disabled, so the engine is not connected' };
+
+  setValue(app, 'flowlock-click.exe');
+  setValue(mb, '100');
+  await sleep(200);
+  add.click();
+  await sleep(2500);
+
+  const rows = [...document.querySelectorAll('[data-testid="quota-row"]')];
+  const mine = rows.find(r => r.getAttribute('data-quota-app') === 'flowlock-click.exe');
+  if (!mine) return { ok: false, why: 'the quota never appeared in the list', rows: rows.length };
+  return {
+    ok: mine.getAttribute('data-quota-limit') === '104857600',
+    limit: mine.getAttribute('data-quota-limit'),
+    id: mine.getAttribute('data-quota-id'),
+    rows: rows.length,
+  };
+})()
+'@
+
+  $limit = $added.limit
+  $qid = $added.id
+  Write-Host "TEST click added id=$qid limit=$limit ok=$($added.ok)"
+  if (-not $added.ok) { throw "a click on Add did not put a 100 MB quota in front of the engine ($($added | ConvertTo-Json -Compress))" }
+
+  $removed = Eval @'
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const id = '__QID__';
+  const row = document.querySelector('[data-testid="quota-row"][data-quota-id="' + id + '"]');
+  if (!row) return { ok: false, why: 'the row is gone before it could be removed' };
+  const btn = row.querySelector('[data-testid="quota-remove"]');
+  if (!btn) return { ok: false, why: 'the row has no Remove' };
+  btn.click();
+  await sleep(2500);
+  const still = document.querySelector('[data-testid="quota-row"][data-quota-id="' + id + '"]');
+  return { ok: !still, gone: !still };
+})()
+'@.Replace('__QID__', $qid)
+
+  Write-Host "TEST click removed id=$qid ok=$($removed.ok)"
+  if (-not $removed.ok) { throw "a click on Remove did not take the quota off the engine ($($removed | ConvertTo-Json -Compress))" }
+
+  $ws.CloseAsync([Net.WebSockets.WebSocketCloseStatus]::NormalClosure, 'done',
+                 [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+  Write-Host "TEST click the page drove the engine: a quota added by a click read back 104857600 bytes, and removed by a click is gone"
+}
+finally {
+  if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+  Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+}
