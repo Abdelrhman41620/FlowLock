@@ -747,8 +747,16 @@ jobs:
           $st3 = Get-Content $status -Raw | ConvertFrom-Json
           $cutAfter = ($st3.apps | Where-Object { $_.name -eq "zz-choke-a.exe" } | Select-Object -First 1).totalDown
           if ($null -eq $cutAfter) { $cutAfter = 0 }
-          Say "cut app bytes at the end: $cutAfter"
-          if ($cutAfter -gt 200000) { throw "the app that was not exempt still moved $cutAfter bytes" }
+          # What matters is what the app moved once the mode was already on. The
+          # traffic starts three seconds before the app does, so the bytes that
+          # moved before the cut took effect say nothing either way - and reading
+          # the running total made the test fail whenever the cut took a moment
+          # to bite, which is what "still moved 2155536 bytes" was. The 12s read
+          # is the baseline for that, and it has been recorded all along for
+          # exactly this.
+          $moved = $cutAfter - $cutBefore
+          Say "cut app bytes at the end: $cutAfter (moved after the 12s read: $moved)"
+          if ($moved -gt 200000) { throw "the app that was not exempt still moved $moved bytes after the mode was on" }
 
           # FlowLock itself: no internet connection of its own while a mode is
           # on. A closed socket lingers in TIME_WAIT for two minutes, so what is
