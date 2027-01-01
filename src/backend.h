@@ -100,6 +100,9 @@ class Backend {
   // this, so in remote mode the text is kept for a second rather than asking
   // the service every second for a value the page itself is what changes.
   void settingsForFrame(Config& out);
+  // Remote only: take the service's config text again right now, on the calling
+  // thread. Used after a write so the read-back is the value that was written.
+  void refreshSettingsNow();
   bool pingGuardActive() const;
   double pingMs() const;
   // The match server the game is on: its address, the wire to it, and what the
