@@ -5,6 +5,14 @@ ready". The build reads the section for the version it is packaging and writes
 it into `version.json` as `notes`, so the update card can say what is new
 before anything is downloaded. One section per version, `## <version>`.
 
+## 2.1.4
+
+- The window can no longer be dead. If the page loads but never draws anything, FlowLock says so in its log, writes the reason beside its config, and opens the window that is built into the same program instead of leaving a window with nothing in it. The same fallback already covered a window that could not open at all; now it covers a page that opens and stays empty.
+- The installed app no longer waits on the service for the window's own settings. The switches the page shows used to be read from the FlowLock service on the window's thread, once a second, so a service busy with real traffic could hold the window up with it. They are read on the thread that already polls the service, and the window draws what that thread last brought back.
+- A switch that was just changed reads back as the value that was written, not the one from before the write: the copy the page reads is taken again right after the save.
+- About names the interface's real build. It was a fixed literal that still said 2.1.2 inside 2.1.3; it now comes from the page's own package version, which the release bumps with the app.
+- Everything that was true of 2.1.3 is still true: the switches write the settings the engine enforces, a control the engine did not take does not move, a page with no engine says so instead of filling the space, and Arabic mirrors the whole layout.
+
 ## 2.1.3
 
 - The window drives the engine now. Save Mode with its two modes and its rate, priority shaping, the in-game overlay with its readings and its corner, Panic Mute, Ping Guard, a ceiling for any program, and quotas you can add, top up, reset and remove: every one of those is a switch that writes the same settings the app's own window writes, and every one of them shows the value the engine reports back rather than the value you asked for.
