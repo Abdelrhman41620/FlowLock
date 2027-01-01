@@ -2743,6 +2743,24 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
       DispatchMessageW(&msg);
     }
     if (quit) break;
+#ifdef FLOWLOCK_WEB_UI
+    if (webSurface && WebUiPageFailed()) {
+      // The window opened but its page never drew anything. Close that surface
+      // and use the window built into this same binary: a page that cannot run
+      // is a fallback, not an app that does not work.
+      StopWebUi();
+      webSurface = false;
+      const bool automation = std::wstring(cmdLine ? cmdLine : L"").find(L"--no-firstrun") != std::wstring::npos;
+      if (!automation) {
+        MessageBoxW(nullptr,
+                    L"FlowLock's new window loaded but never drew its page, so FlowLock opened its built-in "
+                    L"window instead. Everything still works from there.\n\n"
+                    L"The reason is written to webui.log beside FlowLock.exe, or in %LOCALAPPDATA%\\FlowLock.",
+                    L"FlowLock", MB_ICONWARNING | MB_OK);
+      }
+      ShowUi();
+    }
+#endif
     if (g_ui.alive()) {
       if (g_ui.wantsClose()) HideUi();
       else g_ui.frame();
