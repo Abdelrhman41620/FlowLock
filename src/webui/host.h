@@ -35,6 +35,11 @@ bool WebUiStarted();
 void ShowWebUi();
 void HideWebUi();
 
+// The page's own command path, without a page: one JSON message in, the host's
+// answer out. Used by --webui-settings-selftest so the switches are proven
+// against the engine in a run, and not only compiled.
+std::string RunCommandJson(Backend& backend, const std::string& message);
+
 // Stops the page, the command thread and the feed, and destroys the window.
 // Called once, on the way out.
 void StopWebUi();
