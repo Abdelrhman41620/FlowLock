@@ -877,7 +877,10 @@ static int SelfTestWebUiSettings() {
   std::string qid;
   {
     const auto ack = send(R"({"id":"s4","cmd":"quota.add","app":"*","limitMB":100,"action":2,"period":2})");
-    qid = ack.is_discarded() ? std::string() : ack.value("id", std::string());
+    // The answer's own id is the command's; the quota's id is in the state it
+    // reports, which is where the page reads it from too.
+    qid = (ack.is_discarded() || !ack.contains("state")) ? std::string()
+                                                         : ack["state"].value("id", std::string());
     bool found = false;
     uint64_t limit = 0;
     for (const auto& q : now()["quotas"]) {
