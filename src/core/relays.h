@@ -25,6 +25,12 @@ using Country = vpngate::Country;
 // a machine we cannot see can say which part of the app reached out, and when.
 void Note(const std::string& line);
 
+// While a mode is on, FlowLock does not touch the network at all - that is the
+// promise the app makes, and the update check already keeps it. The country
+// list is the other thing that refreshes by itself, so it waits: the cached
+// list stays on the page, and the refresh happens when the mode is off.
+void SetPaused(bool on);
+
 struct Snapshot {
   std::vector<Country> countries;
   bool have = false;       // there is a list to show, fresh or cached
