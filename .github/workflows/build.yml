@@ -3400,6 +3400,17 @@ jobs:
         with:
           name: FlowLock-app
           path: dist/FlowLock-App-*.zip
+      # The setup exe is what a person actually runs, and until now it only
+      # reached anyone through the release, which needs the whole job green. A
+      # red check late in the job then hid a perfectly good installer for another
+      # fifty minutes. It is uploaded whatever happens, so the file exists to be
+      # tested even when a check after it fails.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: FlowLock-installer
+          path: dist/installer
 
       # The release is made by the job that built the files, from the files
       # themselves. Nothing is handed to another job through the artifact
