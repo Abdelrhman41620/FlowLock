@@ -1248,20 +1248,19 @@ bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDi
   LogLine(std::string("bundled runtime: ") +
           (bundled.empty() ? "none (using the installed Evergreen runtime)" : WideToUtf8(bundled)));
   g_startWebView = [distDir, userData, &bundled, err]() {
-    // A test can ask for the page's own debugger by naming a port in the
-    // environment. Nothing in the shipped app sets this variable, so an
-    // ordinary run opens the browser exactly as before: same runtime, same
-    // folder, no listening socket.
+    // The page's own debugger, for the click test. A build without
+    // -DFLOWLOCK_WEBUI_DEBUGGER=ON does not contain this block at all, so no
+    // shipped binary can open a debug port whatever the machine it runs on is
+    // set to. The test job is the only thing that turns it on.
     ComPtr<CoreWebView2EnvironmentOptions> options;
+#if defined(FLOWLOCK_WEBUI_DEBUGGER)
     {
-      const wchar_t* dbg = _wgetenv(L"FLOWLOCK_WEBUI_DEBUG_PORT");
-      if (dbg && *dbg) {
-        const std::wstring args = std::wstring(L"--remote-debugging-port=") + dbg + L" --remote-allow-origins=*";
-        options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
-        if (options) options->put_AdditionalBrowserArguments(args.c_str());
-        LogLine("webview2 debugger: " + WideToUtf8(args));
-      }
+      const std::wstring args = L"--remote-debugging-port=9222 --remote-allow-origins=*";
+      options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+      if (options) options->put_AdditionalBrowserArguments(args.c_str());
+      LogLine("webview2 debugger: " + WideToUtf8(args));
     }
+#endif
     HRESULT envHr = CreateCoreWebView2EnvironmentWithOptions(
       bundled.empty() ? nullptr : bundled.c_str(), userData.c_str(), options.Get(),
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
