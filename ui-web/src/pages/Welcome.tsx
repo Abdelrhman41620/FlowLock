@@ -360,6 +360,7 @@ export default function Welcome() {
           <button
             type="button"
             onClick={onPrimary}
+            data-testid="engine-start"
             className="h-10 rounded-xl px-4 text-[13px] font-medium"
             style={{ background: '#F5F2F2', color: '#1A1013' }}
           >
