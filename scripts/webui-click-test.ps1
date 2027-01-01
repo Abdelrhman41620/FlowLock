@@ -12,7 +12,19 @@
 
 $ErrorActionPreference = 'Stop'
 
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+# --remote-allow-origins is what lets a plain WebSocket client talk to the
+# debugger; without it Chromium refuses the connection and the test would wait
+# on a socket that is never going to open.
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222 --remote-allow-origins=*'
+
+# Nothing in here may hang: a stuck step holds the runner and tells nobody why.
+$script:Deadline = [DateTime]::UtcNow.AddSeconds(150)
+function Await($task, [int]$ms, [string]$what) {
+  $left = [int][Math]::Max(1, ($script:Deadline - [DateTime]::UtcNow).TotalMilliseconds)
+  $use = [Math]::Min($ms, $left)
+  if (-not $task.Wait($use)) { throw "timed out waiting for $what" }
+  return $task.Result
+}
 $exe = Join-Path (Get-Location) 'build/FlowLock.exe'
 if (-not (Test-Path $exe)) { throw "no build/FlowLock.exe to drive" }
 
@@ -38,17 +50,17 @@ try {
   # the test slower than the thing it drives.
   $ws = [System.Net.WebSockets.ClientWebSocket]::new()
   $uri = [Uri]$page.webSocketDebuggerUrl
-  $ws.ConnectAsync($uri, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+  [void](Await $ws.ConnectAsync($uri, [Threading.CancellationToken]::None) 15000 'the debugger socket')
 
   function Send-Cdp([string]$method, [string]$params) {
     $json = "{`"id`":1,`"method`":`"$method`",`"params`":$params}"
     $bytes = [Text.Encoding]::UTF8.GetBytes($json)
-    $ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true,
-                  [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    [void](Await $ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true,
+                  [Threading.CancellationToken]::None) 15000 'sending a command to the page')
     $buf = New-Object byte[] 65536
     $sb = New-Object Text.StringBuilder
     for ($i = 0; $i -lt 40; $i++) {
-      $res = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+      $res = Await $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None) 15000 'the page to answer'
       [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count))
       if ($res.EndOfMessage) { break }
     }
@@ -148,8 +160,8 @@ try {
   Write-Host "TEST click removed id=$qid ok=$($removed.ok)"
   if (-not $removed.ok) { throw "a click on Remove did not take the quota off the engine ($($removed | ConvertTo-Json -Compress))" }
 
-  $ws.CloseAsync([Net.WebSockets.WebSocketCloseStatus]::NormalClosure, 'done',
-                 [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+  try { [void](Await $ws.CloseAsync([Net.WebSockets.WebSocketCloseStatus]::NormalClosure, 'done',
+                 [Threading.CancellationToken]::None) 5000 'closing the socket') } catch { }
   Write-Host "TEST click the page drove the engine: a quota added by a click read back 104857600 bytes, and removed by a click is gone"
 }
 finally {
