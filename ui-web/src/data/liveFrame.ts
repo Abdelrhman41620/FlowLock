@@ -107,6 +107,52 @@ export type LiveVoice = {
   file: string;
 };
 
+// One data quota as the engine has it: the definition from the config, and the
+// usage the tracker has counted against it. The page shows the engine's number,
+// never one it worked out for itself.
+export type LiveQuota = {
+  id: string;
+  app: string;
+  limitBytes: number;
+  used: number;
+  reached: boolean;
+  // 0 notify, 1 throttle, 2 block
+  action: number;
+  // 0 day, 1 week, 2 month
+  period: number;
+  // 0 both directions, 1 down only, 2 up only
+  dir: number;
+  resetDay: number;
+  resetHour: number;
+  enabled: boolean;
+  extraBytes: number;
+  throttleBps: number;
+};
+
+// The switches this page drives, read from the config the engine enforces. Every
+// control below is the value the engine has now, not the value last asked for.
+export type LiveSettings = {
+  saver: {
+    on: boolean;
+    // 0 Soft (a slow rate), 1 Choke (nothing but the exempt list)
+    mode: number;
+    slowKB: number;
+    level: number;
+    app: string;
+    keep: string[];
+    chokeKeep: string[];
+  };
+  guard: { on: boolean };
+  osd: { on: boolean; mask: number; corner: number; theme: number; layout: number; inGame: boolean };
+  prio: { on: boolean; levels: Record<string, number> };
+  // Per-program ceilings, in KB/s. 0 means unlimited, as it does in the config.
+  rules: Record<string, { downKB: number; upKB: number }>;
+  quotas: LiveQuota[];
+  // Panic Mute is the engine's live flag, not a saved setting: it is off again
+  // after a restart, and the page says so where it shows it.
+  panic: boolean;
+};
+
 export type LiveFrame = {
   schema: number;
   ts: number;
@@ -122,6 +168,9 @@ export type LiveFrame = {
     exempt: string[];
   };
   apps: LiveApp[];
+  // The switches the page drives and the values behind them. Absent from a
+  // frame the host built before this existed, which is why it is optional.
+  settings?: LiveSettings;
   speedTest?: LiveSpeedTest;
   vpn?: LiveVpn;
   vpnList?: LiveVpnList;
