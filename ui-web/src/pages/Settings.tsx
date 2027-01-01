@@ -1,13 +1,17 @@
+import { useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
-import { Check } from 'lucide-react';
+import { Check, ExternalLink } from 'lucide-react';
 import Toggle from '../components/ui/Toggle';
 import { Panel, SectionCard } from '../components/ui/Templates';
 import { useApp } from '../lib/app-state';
 import { heroGroup } from '../lib/motion';
+import { hostAvailable, sendCommand } from '../lib/host-bridge';
+import { kbText, runSetting, settingNote, OSD_CORNERS, OSD_READINGS } from '../lib/settings-commands';
 
-// Settings, told honestly: three things this window really changes, and the
-// engine's own settings listed with the plain truth that it does not take them
-// from here yet. A switch that flips nothing is worse than a sentence.
+// Settings, told honestly: the three things that belong to this window, and the
+// engine's own switches, which are the engine's switches because this window now
+// writes the same config the app's own window writes. Every switch here shows
+// the value that came back from the engine, never the one that was asked for.
 
 // The four colourways this build ships, matching the tokens in index.css. The
 // eight redesign palettes are not in this build.
@@ -18,30 +22,65 @@ const PALETTES = [
   { id: 'cream', name: 'Cream', nameAr: 'كريمي', dots: ['#8e2b40', '#d8a3ae', '#efe7db'] },
 ];
 
-const ENGINE_SETTINGS: { en: [string, string]; ar: [string, string] }[] = [
-  { en: ['Start with Windows', 'sign-in and the tray'], ar: ['يبدأ مع ويندوز', 'عند تسجيل الدخول وفي علبة النظام'] },
-  { en: ['Detect games automatically', 'and show the Game Mode button'], ar: ['اكتشاف الألعاب تلقائياً', 'وإظهار زر وضع اللعب'] },
-  { en: ['Notifications', 'quota warnings and updates'], ar: ['الإشعارات', 'تحذيرات الحصص والتحديثات'] },
-  { en: ['In-game overlay', 'FPS, ping and speed over the game'], ar: ['الطبقة داخل اللعبة', 'الإطارات والبينغ والسرعة فوق اللعبة'] },
-  { en: ['When a game starts', 'cut other apps, or slow them'], ar: ['عند بدء لعبة', 'قطع البرامج الأخرى أو إبطاؤها'] },
-  { en: ['Keep it in the tray', 'closing the window keeps shaping'], ar: ['يبقى في علبة النظام', 'إغلاق النافذة يبقي التشكيل'] },
-  { en: ['Hotkey', 'to open the window'], ar: ['اختصار', 'لفتح النافذة'] },
-  { en: ['Start delay', 'before the mode engages'], ar: ['تأخير البدء', 'قبل تفعيل الوضع'] },
-];
+// One engine switch: its name, one line of what it does, and the control.
+function SwitchRow({ title, hint, control, last = false }: { title: string; hint: string; control: ReactNode; last?: boolean }) {
+  return (
+    <div className={`flex items-center justify-between gap-4 ${last ? 'pt-3' : 'py-3'}`}>
+      <div className="min-w-0">
+        <p className="text-[12.5px] text-[var(--text-2)]">{title}</p>
+        <p className="mt-0.5 text-[11px] text-[var(--text-dim)]">{hint}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{control}</div>
+    </div>
+  );
+}
 
 export default function Settings() {
-  const { settings, set } = useApp();
+  const { settings, set, frame, linked, engineState, t } = useApp();
   const ar = settings.lang === 'ar';
+  const s = frame?.settings;
+  // The engine's switches are only real when the engine is there to take them.
+  const canCommand = hostAvailable() && linked && engineState === 'connected' && !!s;
+  const [note, setNote] = useState<string | null>(null);
+  const [slowDraft, setSlowDraft] = useState<string | null>(null);
+
+  const send = async (cmd: string, extra?: Record<string, unknown>) => {
+    if (!canCommand) return;
+    setNote(null);
+    const r = await runSetting(cmd, extra);
+    const why = settingNote(r, ar);
+    if (why) setNote(why);
+  };
+
+  const openBuiltin = async () => {
+    const ack = await sendCommand('app.builtin', 4000);
+    if (!ack.ok) setNote(ar ? 'لم تُفتح نافذة التطبيق' : 'The app window did not open');
+  };
+
+  const saverOn = s?.saver.on ?? false;
+  const saverMode = s?.saver.mode ?? 0;
+  const slowKB = s?.saver.slowKB ?? 64;
+  const prioOn = s?.prio.on ?? false;
+  const osdOn = s?.osd.on ?? false;
+  const osdMask = s?.osd.mask ?? 0;
+  const osdCorner = s?.osd.corner ?? 0;
+  const panic = s?.panic ?? false;
+
+  // The mask is the engine's bits, in the order the app's own window lists them.
+  const toggleBit = (bit: number) => {
+    const next = osdMask ^ (1 << bit);
+    void send(osdOn ? 'osd.on' : 'osd.off', { mask: next });
+  };
 
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
       <motion.div variants={heroGroup} initial="hidden" animate="show" className="grid min-h-0 flex-1 grid-cols-12 gap-3">
         <SectionCard
           edge
-          className="col-span-7 flex min-h-0 flex-col"
+          className="col-span-5 flex min-h-0 flex-col"
           bodyClassName="flex min-h-0 flex-1 flex-col"
           title={ar ? 'هذه النافذة' : 'This window'}
-          hint={ar ? 'ما يتغيّر فعلاً من هنا' : 'what actually changes from here'}
+          hint={ar ? 'ما يتغيّر هنا وحده' : 'what only this window owns'}
         >
           <div className="divide-y divide-[#fff4ea]/[0.06]">
             <div className="flex items-center justify-between gap-4 pb-3">
@@ -114,39 +153,185 @@ export default function Settings() {
               </p>
               <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-dim)]">
                 {ar
-                  ? 'هذه الصفحة لا تغيّر شيئاً في الشبكة: لا تقطع برنامجاً ولا تفتح منفذاً ولا توقف الحارس.'
-                  : 'Nothing on this page changes the network: it cuts no program, opens no port and does not stop the guard.'}
+                  ? 'ومفاتيح المحرك على اليمين تكتب نفس الإعداد الذي تكتبه نافذة التطبيق، فيقرأها المحرك من نفس الملف.'
+                  : 'The engine switches beside this write the same settings the app\u2019s own window writes, so the engine reads them from the same file.'}
               </p>
             </div>
           </div>
         </SectionCard>
 
-        <Panel edge className="col-span-5 flex min-h-0 flex-col p-5">
-          <p className="label">{ar ? 'إعدادات المحرك' : 'The engine settings'}</p>
-          <p className="mt-1 text-[9.5px] uppercase tracking-[0.14em] text-[var(--text-faint)]">
-            {ar ? 'يُدار بواسطة المحرك · للقراءة فقط' : 'Managed by the engine · read-only here'}
-          </p>
-          <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-dim)]">
-            {ar
-              ? 'هذه إعدادات التطبيق نفسه، ولا يأخذها من هذه النافذة بعد. لذلك لا مفاتيح هنا: مفتاح لا يغيّر شيئاً أسوأ من سطر يقول الحقيقة.'
-              : 'These belong to the app itself, and it does not take them from this window yet. So there are no switches here: a switch that changes nothing is worse than a line that tells the truth.'}
-          </p>
-          <div className="mt-3 min-h-0 flex-1 overflow-y-auto scroll-thin pe-1">
-            <ul className="divide-y divide-[#fff4ea]/[0.06]">
-              {ENGINE_SETTINGS.map((row) => {
-                const [k, v] = ar ? row.ar : row.en;
-                return (
-                  <li key={k} className="py-2">
-                    <p className="text-[11.5px] text-[var(--text-2)]">{k}</p>
-                    <p className="text-[10.5px] text-[var(--text-dim)]">{v}</p>
-                  </li>
-                );
-              })}
-            </ul>
+        <Panel edge className="col-span-7 flex min-h-0 flex-col p-5">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="label">{ar ? 'مفاتيح المحرك' : 'The engine switches'}</p>
+            <p className="text-[9.5px] uppercase tracking-[0.14em] text-[var(--text-faint)]">
+              {s ? (ar ? 'كما يقرأها المحرك الآن' : 'as the engine has them now') : ar ? 'المحرك غير متصل' : 'the engine is not connected'}
+            </p>
           </div>
-          <p className="pt-3 text-[10px] text-[var(--text-faint)]">
-            {ar ? 'تُضبط من نافذة التطبيق الأصلية.' : 'Set them in the app\u2019s own window.'}
-          </p>
+
+          {!s ? (
+            <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-dim)]">
+              {engineState === 'connected'
+                ? ar
+                  ? 'المحرك يعمل ولم يصل إعداد بعد. لا مفاتيح هنا حتى تصل قيمه، فلا يظهر مفتاح على حالة ليست حالته.'
+                  : 'The engine is up and no settings have arrived yet. There are no switches until its values arrive, so no switch shows a state that is not its own.'
+                : ar
+                  ? 'لا مفاتيح والمحرك متوقف: المفتاح الذي لا يصل إلى المحرك أسوأ من سطر يقول الحقيقة.'
+                  : 'No switches while the engine is not running: a switch that cannot reach the engine is worse than a line that tells the truth.'}
+            </p>
+          ) : (
+            <div className="mt-1 min-h-0 flex-1 divide-y divide-[#fff4ea]/[0.06] overflow-y-auto scroll-thin pe-1">
+              {/* Save Mode */}
+              <div className="py-3">
+                <SwitchRow
+                  title={ar ? 'وضع التوفير' : 'Save Mode'}
+                  hint={
+                    saverOn
+                      ? saverMode === 1
+                        ? ar ? 'مشتغل: لا شيء غير المستثنى يخرج' : 'On: nothing but the exempt list gets out'
+                        : ar ? `مشتغل: الباقي عند ${kbText(slowKB, ar)}` : `On: everything else held to ${kbText(slowKB, ar)}`
+                      : ar ? 'مقفول، ويبدأ مقفولاً كل مرة' : 'Off, and it starts off every launch'
+                  }
+                  control={<Toggle checked={saverOn} disabled={!canCommand} onChange={(v) => void send(v ? 'saver.on' : 'saver.off', { mode: saverMode, slowKB })} label={ar ? 'وضع التوفير' : 'Save Mode'} />}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { m: 0, en: 'Soft', arLabel: 'هادئ' },
+                    { m: 1, en: 'Choke', arLabel: 'خانق' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.m}
+                      type="button"
+                      disabled={!canCommand}
+                      onClick={() => void send(saverOn ? 'saver.on' : 'saver.off', { mode: opt.m, slowKB })}
+                      className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
+                        saverMode === opt.m
+                          ? 'border-[color-mix(in_srgb,var(--accent-line)_45%,transparent)] bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--text-strong)]'
+                          : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                      }`}
+                    >
+                      {ar ? opt.arLabel : opt.en}
+                    </button>
+                  ))}
+                  {saverMode === 0 && (
+                    <label className="flex items-center gap-1.5 text-[10px] text-[var(--text-dim)]">
+                      <span>{ar ? 'السرعة' : 'Rate'}</span>
+                      <input
+                        type="number"
+                        min={8}
+                        max={1024}
+                        step={8}
+                        dir="ltr"
+                        disabled={!canCommand}
+                        value={slowDraft ?? String(slowKB)}
+                        onChange={(e) => setSlowDraft(e.target.value)}
+                        onBlur={() => {
+                          const v = Number(slowDraft);
+                          setSlowDraft(null);
+                          if (Number.isFinite(v) && v > 0) void send(saverOn ? 'saver.on' : 'saver.off', { mode: 0, slowKB: v });
+                        }}
+                        className="h-6 w-16 rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-1.5 text-center text-[10px] text-[var(--text-2)] disabled:opacity-40"
+                      />
+                      <span>KB/s</span>
+                    </label>
+                  )}
+                </div>
+                <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--text-dim)]">
+                  {ar
+                    ? 'مستوى البرنامج المثبّت وقائمة الاستثناء تُضبطان من نافذة التطبيق، وفيها معاينة الوضع.'
+                    : 'The pinned program and the exempt list are set in the app\u2019s own window, which is also where the mode is previewed.'}
+                </p>
+              </div>
+
+              {/* Priorities */}
+              <SwitchRow
+                title={ar ? 'تشكيل الأولويات' : 'Priority shaping'}
+                hint={prioOn ? (ar ? 'مشتغل: المستويات تحدّ من كل برنامج' : 'On: the levels shape each program') : ar ? 'مقفول: المستويات محفوظة ولا تفعل شيئاً' : 'Off: levels are stored and do nothing'}
+                control={<Toggle checked={prioOn} disabled={!canCommand} onChange={(v) => void send(v ? 'prio.on' : 'prio.off')} label={ar ? 'تشكيل الأولويات' : 'Priority shaping'} />}
+              />
+
+              {/* OSD */}
+              <div className="py-3">
+                <SwitchRow
+                  title={ar ? 'الطبقة داخل اللعبة' : 'In-game overlay'}
+                  hint={osdOn ? (ar ? 'مشتغلة فوق اللعبة' : 'On, drawn over the game') : ar ? 'مقفولة' : 'Off'}
+                  control={<Toggle checked={osdOn} disabled={!canCommand} onChange={(v) => void send(v ? 'osd.on' : 'osd.off', { mask: osdMask, corner: osdCorner })} label={ar ? 'الطبقة داخل اللعبة' : 'In-game overlay'} />}
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {OSD_READINGS[ar ? 'ar' : 'en'].map((label, bit) => {
+                    const on = (osdMask & (1 << bit)) !== 0;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        disabled={!canCommand}
+                        onClick={() => toggleBit(bit)}
+                        className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
+                          on
+                            ? 'border-[#d9c7a3]/40 bg-[#d9c7a3]/[0.14] text-[var(--text-strong)]'
+                            : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.03] text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] text-[var(--text-dim)]">{ar ? 'الزاوية' : 'Corner'}</span>
+                  {OSD_CORNERS[ar ? 'ar' : 'en'].map((label, c) => (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled={!canCommand}
+                      onClick={() => void send(osdOn ? 'osd.on' : 'osd.off', { mask: osdMask, corner: c })}
+                      className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
+                        osdCorner === c
+                          ? 'border-[color-mix(in_srgb,var(--accent-line)_45%,transparent)] bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--text-strong)]'
+                          : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.03] text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => void openBuiltin()}
+                    className="ms-auto flex h-6 items-center gap-1 rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-2 text-[10px] text-[var(--text-dim)] transition-colors hover:text-[var(--text-2)]"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    {ar ? 'المعاينة في نافذة التطبيق' : 'Preview in the app window'}
+                  </button>
+                </div>
+                <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--text-dim)]">
+                  {ar
+                    ? 'المعاينة الحيّة ومعالج الإعداد يبقيان في نافذة التطبيق: الصفحة لا ترسم شريطاً فوق شاشتك.'
+                    : 'The live preview and the setup wizard stay in the app\u2019s own window: a page cannot draw a strip over your screen.'}
+                </p>
+              </div>
+
+              {/* Panic */}
+              <SwitchRow
+                last
+                title={ar ? 'كتم الذعر' : 'Panic Mute'}
+                hint={panic ? (ar ? 'مشتغل: البرامج خارج وضع اللعب مقطوعة' : 'On: everything outside Game Mode is cut') : ar ? 'مقفول، ولا يُحفظ بعد إعادة التشغيل' : 'Off, and it is not kept after a restart'}
+                control={<Toggle checked={panic} disabled={!canCommand} onChange={(v) => void send(v ? 'panic.on' : 'panic.off')} label={ar ? 'كتم الذعر' : 'Panic Mute'} />}
+              />
+
+              {note && <p className="py-2 text-[10.5px] text-[var(--accent-soft)]">{note}</p>}
+              <p className="py-3 text-[10px] text-[var(--text-faint)]">
+                {ar ? 'كل مفتاح هنا يقرأ حالته من المحرك، لا من آخر طلب.' : 'Every switch here reads its state from the engine, not from the last request.'}
+              </p>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void openBuiltin()}
+            className="mt-2 flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] text-[10.5px] text-[var(--text-dim)] transition-colors hover:text-[var(--text-2)]"
+          >
+            <ExternalLink className="h-3 w-3" />
+            {ar ? 'افتح نافذة التطبيق' : 'Open the app\u2019s own window'}
+          </button>
         </Panel>
       </motion.div>
     </div>
