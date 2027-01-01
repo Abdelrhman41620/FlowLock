@@ -123,8 +123,6 @@ void LogLine(const std::string& line) {
   CloseHandle(h);
 }
 
-void Note(const std::string& line) { LogLine(line); }
-
 void Load() {
   {
     std::lock_guard<std::mutex> lk(g_m);
@@ -160,6 +158,10 @@ void Load() {
 }
 
 }  // namespace
+
+// Outside the file's own namespace block so it has external linkage: the point
+// of this one is that another file can say what it is about to dial.
+void Note(const std::string& line) { LogLine(line); }
 
 std::string CachePathText() { return Narrow(CacheW()); }
 
