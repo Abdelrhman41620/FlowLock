@@ -1,7 +1,7 @@
 {
   "name": "flowlock-ui-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.1.4",
   "type": "module",
   "description": "FlowLock's web UI, phase 1: mock data only, hosted later by WebView2.",
   "scripts": {
