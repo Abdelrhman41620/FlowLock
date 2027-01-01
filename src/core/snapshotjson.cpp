@@ -175,10 +175,89 @@ json LiveFrame(Backend& b) {
             {"cutCount", b.chokeCut()},
             {"exempt", exempt}}},
       {"apps", apps},
+      // The switches the page drives and the values behind them, read from the
+      // config the engine enforces. Nothing on the page flips on its own.
+      {"settings", SettingsJson(b)},
   };
 }
 
 }  // namespace
+
+json SettingsJson(Backend& b) {
+  // What the engine's tracker has counted, read before the config is locked so
+  // nothing here holds a lock across another object's call.
+  const auto counted = b.quotaStatus();
+
+  Config cfg;
+  b.settingsForFrame(cfg);
+
+  json rules = json::object();
+  json prio = json::object();
+  json keep = json::array();
+  json chokeKeep = json::array();
+  json quotas = json::array();
+  json out;
+  {
+    std::lock_guard<std::mutex> lk(cfg.m);
+    for (const auto& kv : cfg.rules) {
+      rules[kv.first] = json{{"downKB", kv.second.downKB}, {"upKB", kv.second.upKB}};
+    }
+    for (const auto& kv : cfg.prio) prio[kv.first] = kv.second;
+    for (const auto& k : cfg.saverKeep) keep.push_back(k);
+    for (const auto& k : cfg.chokeKeep) chokeKeep.push_back(k);
+    // The quota as it is defined, plus what the tracker has counted against it:
+    // the page shows the same usage the app's own window shows.
+    for (const auto& d : cfg.quotas) {
+      uint64_t used = 0;
+      bool reached = false;
+      for (const auto& s : counted) {
+        if (s.id == d.id) {
+          used = s.used;
+          reached = s.reached;
+          break;
+        }
+      }
+      quotas.push_back(json{{"id", d.id},
+                            {"app", d.app},
+                            {"limitBytes", d.limitBytes},
+                            {"used", used},
+                            {"reached", reached},
+                            {"action", d.action},
+                            {"period", d.period},
+                            {"dir", d.dir},
+                            {"resetDay", d.resetDay},
+                            {"resetHour", d.resetHour},
+                            {"enabled", d.enabled},
+                            {"extraBytes", d.extraBytes},
+                            {"throttleBps", d.throttleBps}});
+    }
+    out = json{
+        {"saver",
+         json{{"on", cfg.saverOn},
+              {"mode", cfg.saverMode == 1 ? 1 : 0},
+              {"slowKB", cfg.saverSlowKB},
+              {"level", cfg.saverLevel},
+              {"app", cfg.saverApp},
+              {"keep", keep},
+              {"chokeKeep", chokeKeep}}},
+        {"guard", json{{"on", cfg.pingGuard}}},
+        {"osd",
+         json{{"on", cfg.osd},
+              {"mask", cfg.osdMask},
+              {"corner", cfg.osdCorner},
+              {"theme", cfg.osdTheme},
+              {"layout", cfg.osdLayout},
+              {"inGame", cfg.osdInGame}}},
+        {"prio", json{{"on", cfg.prioOn}, {"levels", prio}}},
+        {"rules", rules},
+        {"quotas", quotas},
+    };
+  }
+  // Panic Mute is the engine's own state, not a saved setting: it is off again
+  // after a restart, so it is read from the engine and never from the file.
+  out["panic"] = b.panic();
+  return out;
+}
 
 std::string BuildSnapshotJson(Backend& backend) { return Snapshot(backend).dump(); }
 
