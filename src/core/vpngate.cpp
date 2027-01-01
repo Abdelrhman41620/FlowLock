@@ -5,6 +5,10 @@
 #include <windows.h>
 #include <winhttp.h>
 
+// After the Windows headers: this pulls in the relay types, and the winsock
+// headers have to come first.
+#include "core/relays.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -540,6 +544,9 @@ const Relay* Best(const std::vector<Relay>& relays, const std::string& code) {
 }
 
 bool Probe(const Relay& relay, int timeoutMs) {
+  // A relay probe is a real TCP connection to a volunteer machine. If one shows
+  // up in a run that should not have any, this line is what names it.
+  relays::Note("relay-probe " + relay.ip + ":" + std::to_string(relay.port > 0 ? relay.port : 1194));
   static std::once_flag once;
   std::call_once(once, [] {
     WSADATA w;
