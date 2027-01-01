@@ -1,18 +1,16 @@
 {
-  "published": true,
   "app": {
-    "size": 1655179,
-    "size_text": "1.58 MB",
+    "size": 1686199,
     "file": "/downloads/FlowLock-App-2.1.2.zip",
-    "sha256": "d9b6665bbccac9ef0d12c6473d7a0f60758be572b0a558528946bfa6bbe8ba2b",
-    "sig": "6b5c030bfcb160d56cfb611bcab812002c4cdc7a8cb3c0436decea38251d9d8f09c535e30d30b1dfa97ddb7d68d8b2292819cf1ff0e958d3e75b989d4ce7754a"
+    "sha256": "594f6cf282c7e414331c6d2343ae73147e288e4c2bc66312a8b3d67b99224ae9",
+    "size_text": "1.61 MB",
+    "sig": "3c2ee93edad0093fab04f4bb5c455791367ec27365a4f0999ec43bce8fbffaa583b61222501a38ed586ad499470e98367a144734f796e62fbb05090c05a4ef71"
   },
+  "size_text": "5.39 MB",
   "file": "https://github.com/Abdelrhman41620/FlowLock/releases/download/v2.1.2/FlowLock-2.1.2-setup.exe",
-  "sha256": "d0dc68f782d4180aedaa517bae187201891674104dbdfc4e04873a9d8a774b68",
   "exe_name": "FlowLock-2.1.2-setup.exe",
   "mirror": "/downloads/FlowLock-2.1.2-setup.bin",
-  "size": 5653167,
-  "size_text": "5.39 MB",
+  "published": true,
   "notes": [
     "- This release is the window, rebuilt page by page, and every page in it acts. From the window you can start the engine, turn Game Mode on and off, add a program, block and unblock one, run a line test, run the Connection Doctor, read and export the history, fetch and verify TalkU's official installer, and pick a country and connect the VPN. Everything it shows is the engine's own report.",
     "- Speed Test runs the engine's own download and upload measurement and shows the two numbers only after a run produced them. Connection Doctor runs the same three-target check the app's own window runs and gives one verdict. History reads the engine's daily record and its connection decisions, and exports both as CSV. Voice Fix fetches TalkU's official installer, checks it against the hash GitHub publishes, deletes it if it does not match, and only then offers to run it. VPN picks a country, connects, and says which step it is on.",
@@ -28,6 +26,8 @@
     "GET of this app's own update file on this project's site: nothing about the machine, the install or the",
     "person is sent, and nothing is collected. It runs in the background and can never hold up the window."
   ],
+  "sha256": "75aa3bb22230eaae11cc81d165b666cda4f351c16ac3ba3389687944d86bf08e",
   "version": "2.1.2",
-  "sig": "5922d0dc7d346e4c5fb2c99c4616622af0783cf60a6707f78926cbaab2f084869be3354daa523ada20f2a0c9244cc7b2ee8dffc22bf0969306a8f7e121e68f09"
+  "size": 5653901,
+  "sig": "13a873207e57e26b0ac6a5e5035a6f0ed30cf010431f3d37b86f9f5004ee031c58e12cf55ee9e2297d85877703722b1caff476a23f851242053ba368bd0777be"
 }
