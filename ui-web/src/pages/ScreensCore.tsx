@@ -8,6 +8,8 @@ import { heroGroup, heroItem, secondaryGroup, rowGroup, rowItem } from '../lib/m
 import { BarRow, Bars, ClientCard, Donut, Hero, Kpi, Panel, SectionCard } from '../components/ui/Templates';
 import AnimatedNumber from '../components/ui/AnimatedNumber';
 import LatencyChart, { type PingSample } from '../components/charts/LatencyChart';
+import Toggle from '../components/ui/Toggle';
+import { bytesText, kbText, PRIORITY_NAMES, QUOTA_ACTIONS, QUOTA_PERIODS, runSetting, settingNote } from '../lib/settings-commands';
 
 // The four Core tabs. Every one is one of the reference's three templates.
 
@@ -64,6 +66,13 @@ export function AppsScreen() {
   // not save keeps reading as the engine reports it.
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // The per-program editor: one row open at a time, its draft values seeded
+  // from the engine's own settings when it opens, and its answer read back from
+  // the frame rather than assumed.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [limDown, setLimDown] = useState('0');
+  const [limUp, setLimUp] = useState('0');
+  const [limNote, setLimNote] = useState<string | null>(null);
   // Depth on the hero row: two numbers on the page root, read by the layers.
   // Same listener shape as the Welcome page - one passive handler, one frame,
   // no render. Nothing is scheduled while the app is still.
@@ -96,6 +105,27 @@ export function AppsScreen() {
     };
   }, [still]);
   const canCommand = hostAvailable() && linked && engineState === 'connected';
+  const liveSettings = frame?.settings;
+  const openEditor = (exe: string) => {
+    if (editing === exe) {
+      setEditing(null);
+      return;
+    }
+    const rule = liveSettings?.rules?.[exe];
+    setLimDown(String(rule?.downKB ?? 0));
+    setLimUp(String(rule?.upKB ?? 0));
+    setLimNote(null);
+    setEditing(exe);
+  };
+  const applySetting = async (cmd: string, extra?: Record<string, unknown>) => {
+    if (!canCommand || busy) return;
+    setBusy((extra?.exe as string) ?? null);
+    setLimNote(null);
+    const r = await runSetting(cmd, extra);
+    setBusy(null);
+    const why = settingNote(r, ar);
+    if (why) setLimNote(why);
+  };
   const setBlocked = async (exe: string, on: boolean) => {
     if (busy || !canCommand) return;
     setBusy(exe);
@@ -263,20 +293,109 @@ export function AppsScreen() {
                   value={(a.downBps / total) * 100}
                   tone={a.isGame ? 'wine' : 'sand'}
                   action={
-                    <button
-                      type="button"
-                      onClick={() => setBlocked(a.name, !a.blocked)}
-                      disabled={!canCommand || busy === (a.name)}
-                      className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
-                        a.blocked
-                          ? 'border-[#c4566b]/45 bg-[#c4566b]/[0.16] text-[var(--text-strong)]'
-                          : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] text-[var(--text-dim)] hover:text-[var(--text-2)]'
-                      }`}
-                    >
-                      {busy === (a.name) ? '…' : a.blocked ? (ar ? 'إلغاء الحجب' : 'Unblock') : ar ? 'حجب' : 'Block'}
-                    </button>
+                    <span className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditor(a.name)}
+                        disabled={!canCommand}
+                        className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
+                          editing === a.name
+                            ? 'border-[#d9c7a3]/40 bg-[#d9c7a3]/[0.14] text-[var(--text-strong)]'
+                            : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                        }`}
+                      >
+                        {ar ? 'حدود' : 'Limits'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBlocked(a.name, !a.blocked)}
+                        disabled={!canCommand || busy === (a.name)}
+                        className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
+                          a.blocked
+                            ? 'border-[#c4566b]/45 bg-[#c4566b]/[0.16] text-[var(--text-strong)]'
+                            : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                        }`}
+                      >
+                        {busy === (a.name) ? '…' : a.blocked ? (ar ? 'إلغاء الحجب' : 'Unblock') : ar ? 'حجب' : 'Block'}
+                      </button>
+                    </span>
                   }
                 />
+                {editing === a.name && (
+                  <div className="mb-1 mt-1.5 rounded-lg border border-[#fff4ea]/[0.10] bg-[#fff4ea]/[0.03] p-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="me-1 text-[10px] text-[var(--text-dim)]">{ar ? 'الأولوية' : 'Priority'}</span>
+                      {PRIORITY_NAMES[ar ? 'ar' : 'en'].map((p, lvl) => {
+                        const now = liveSettings?.prio.levels?.[a.name] ?? 2;
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            disabled={!canCommand || busy === a.name}
+                            onClick={() => void applySetting('app.priority', { exe: a.name, level: lvl })}
+                            className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
+                              now === lvl
+                                ? 'border-[color-mix(in_srgb,var(--accent-line)_45%,transparent)] bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--text-strong)]'
+                                : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.03] text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                            }`}
+                          >
+                            {p}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-end gap-2">
+                      <label className="text-[10px] text-[var(--text-dim)]">
+                        {ar ? 'تحميل' : 'Down'}
+                        <input
+                          dir="ltr"
+                          type="number"
+                          min={0}
+                          value={limDown}
+                          disabled={!canCommand}
+                          onChange={(e) => setLimDown(e.target.value)}
+                          className="ms-1 h-6 w-16 rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-1.5 text-center text-[10px] text-[var(--text-2)] disabled:opacity-40"
+                        />
+                        <span className="ms-1">KB/s</span>
+                      </label>
+                      <label className="text-[10px] text-[var(--text-dim)]">
+                        {ar ? 'رفع' : 'Up'}
+                        <input
+                          dir="ltr"
+                          type="number"
+                          min={0}
+                          value={limUp}
+                          disabled={!canCommand}
+                          onChange={(e) => setLimUp(e.target.value)}
+                          className="ms-1 h-6 w-16 rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-1.5 text-center text-[10px] text-[var(--text-2)] disabled:opacity-40"
+                        />
+                        <span className="ms-1">KB/s</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={!canCommand || busy === a.name}
+                        onClick={() =>
+                          void applySetting('app.limit', {
+                            exe: a.name,
+                            downKB: Math.max(0, Math.round(Number(limDown) || 0)),
+                            upKB: Math.max(0, Math.round(Number(limUp) || 0)),
+                          })
+                        }
+                        className="h-6 rounded-md border border-[color-mix(in_srgb,var(--accent-line)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] px-2.5 text-[10px] text-[var(--text-strong)] transition-colors disabled:opacity-40"
+                      >
+                        {ar ? 'تطبيق' : 'Apply'}
+                      </button>
+                    </div>
+                    <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--text-dim)]">
+                      {ar ? 'المحرك الآن: ' : 'The engine has: '}
+                      <span dir="ltr">{kbText(liveSettings?.rules?.[a.name]?.downKB ?? 0, ar)}</span>
+                      {' · '}
+                      <span dir="ltr">{kbText(liveSettings?.rules?.[a.name]?.upKB ?? 0, ar)}</span>
+                      {liveSettings && !liveSettings.prio.on ? (ar ? ' · تشكيل الأولويات مقفول' : ' · priority shaping is off') : ''}
+                    </p>
+                    {limNote && <p className="mt-1 text-[10px] text-[var(--accent-soft)]">{limNote}</p>}
+                  </div>
+                )}
               </motion.div>
             ))}
           </motion.div>
@@ -563,8 +682,20 @@ export function GameScreen() {
 }
 
 export function GuardScreen() {
-  const { settings, frame, live, engineState, still, t } = useApp();
+  const { settings, frame, live, engineState, still, t, linked } = useApp();
   const ar = settings.lang === 'ar';
+  // The switch itself is the engine's own setting, written where the app's own
+  // window writes it and read back from the frame. The Guard KPI stays the
+  // engine's live answer, which is not the same thing as the switch.
+  const canCommand = hostAvailable() && linked && engineState === 'connected' && !!frame?.settings;
+  const [guardNote, setGuardNote] = useState<string | null>(null);
+  const guardToggle = async (on: boolean) => {
+    if (!canCommand) return;
+    setGuardNote(null);
+    const r = await runSetting(on ? 'guard.on' : 'guard.off');
+    const why = settingNote(r, ar);
+    if (why) setGuardNote(why);
+  };
   // Readings the engine actually sent while this page was open. Nothing is
   // seeded, so an empty buffer is an empty chart rather than a drawn one.
   const [samples, setSamples] = useState<PingSample[]>([]);
@@ -627,6 +758,29 @@ export function GuardScreen() {
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
       <motion.div variants={heroGroup} initial="hidden" animate="show" className="flex min-h-0 flex-1 flex-col gap-3">
+        {frame?.settings && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#fff4ea]/[0.08] bg-[#fff4ea]/[0.03] px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-[11.5px] text-[var(--text-2)]">{ar ? 'حماية البينغ' : 'Ping Guard'}</p>
+              <p className="mt-0.5 text-[10px] text-[var(--text-dim)]">
+                {frame.settings.guard.on
+                  ? ar
+                    ? 'مشتغلة: المحرك يبطّئ ما يرفع البينغ'
+                    : 'On: the engine slows what pushes the ping up'
+                  : ar
+                    ? 'مقفولة: لا شيء يُبطّأ'
+                    : 'Off: nothing is slowed'}
+              </p>
+              {guardNote && <p className="mt-0.5 text-[10px] text-[var(--accent-soft)]">{guardNote}</p>}
+            </div>
+            <Toggle
+              checked={frame.settings.guard.on}
+              disabled={!canCommand}
+              onChange={(v) => void guardToggle(v)}
+              label={ar ? 'حماية البينغ' : 'Ping Guard'}
+            />
+          </div>
+        )}
         <div className={`grid grid-cols-4 gap-3 ${still ? '' : 'depth depth-near'}`}>
           <Kpi label={ar ? 'البينغ الآن' : 'Ping now'} value={ping.ms.toFixed(0)} unit="ms" footer={`${ar ? 'الأساس' : 'baseline'} ${ping.baselineMs} ms`} tone="burgundy" />
           <Kpi label={ar ? 'الفقدان' : 'Loss'} value={ping.lossPct.toFixed(1)} unit="%" footer={ar ? 'على الخط' : 'on the line'} />
@@ -715,8 +869,27 @@ export function GuardScreen() {
 }
 
 export function LimitsScreen() {
-  const { snapshot, settings, frame, live } = useApp();
+  const { snapshot, settings, frame, live, linked, engineState } = useApp();
   const ar = settings.lang === 'ar';
+  // The quota editor. Every number it shows is the engine's: the definition from
+  // the config the engine enforces and the usage its tracker has counted.
+  const s = frame?.settings;
+  const canCommand = hostAvailable() && linked && engineState === 'connected' && !!s;
+  const [qApp, setQApp] = useState('*');
+  const [qMb, setQMb] = useState('5120');
+  const [qAction, setQAction] = useState(2);
+  const [qPeriod, setQPeriod] = useState(2);
+  const [qNote, setQNote] = useState<string | null>(null);
+  const [qBusy, setQBusy] = useState(false);
+  const runQuota = async (cmd: string, extra?: Record<string, unknown>) => {
+    if (!canCommand || qBusy) return;
+    setQBusy(true);
+    setQNote(null);
+    const r = await runSetting(cmd, extra);
+    setQBusy(false);
+    const why = settingNote(r, ar);
+    if (why) setQNote(why);
+  };
   // The numbers on this screen are the engine's own: how much each program has
   // moved since the engine started. Nothing is estimated and nothing is capped
   // by a figure the page made up - a program with no cap says so.
@@ -741,7 +914,6 @@ export function LimitsScreen() {
     : upSec >= 3600
       ? `${Math.floor(upSec / 3600)} h ${Math.floor((upSec % 3600) / 60)} m`
       : `${Math.floor(upSec / 60)} m`;
-  const quotas = rows.slice(0, 5).map((r) => ({ name: r.name, moved: r.moved, share: totalMoved > 0 ? Math.round((r.moved / totalMoved) * 100) : 0 }));
 
   return (
     <div className="scroll-thin flex h-full flex-col gap-3 overflow-y-auto pe-1 pb-2 pt-1 ps-0.5">
@@ -789,57 +961,169 @@ export function LimitsScreen() {
           </motion.div>
         </SectionCard>
 
-        <SectionCard className="lim-8" title={ar ? 'الحصص' : 'Quotas'} hint={ar ? 'استخدام كل تطبيق، بلا حدود مفترضة' : 'What each app moved, no assumed caps'}>
-          <motion.div variants={rowGroup} initial="hidden" animate="show" className="divide-y divide-[#fff4ea]/[0.06]">
-            {quotas.map((q) => {
-              const pct = q.share;
-              return (
-                <motion.div key={q.name} variants={rowItem} className="py-2.5">
-                  <div className="flex items-baseline justify-between gap-3 text-[11.5px]">
-                    <span className="truncate text-[var(--text-2)]">{q.name}</span>
-                    <span className="num shrink-0 text-[var(--text-dim)]">
-                      {waiting ? dash : size(q.moved)}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 h-[5px] w-full overflow-hidden rounded-full bg-[#fff4ea]/[0.07]">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{ width: `${Math.min(100, pct)}%` }}
-                      transition={{ type: 'spring', stiffness: 260, damping: 24, mass: 0.9 }}
-                      className={`h-full rounded-full ${pct >= 75 ? 'bg-gradient-to-r from-[var(--accent-mid)] to-[var(--accent-soft)]' : 'bg-[#d9c7a3]/70'}`}
-                    />
-                  </div>
-                  <div className="mt-1 flex items-center justify-between text-[10px] text-[var(--text-dim)]">
-                    <span>
-                      {pct}% {ar ? 'من كل المنقول' : 'of what moved'}
-                    </span>
-                    <span>{ar ? 'بلا حد' : 'no cap set'}</span>
-                  </div>
-                </motion.div>
-              );
-            })}
-          </motion.div>
+        <SectionCard
+          className="lim-8"
+          title={ar ? 'الحصص' : 'Quotas'}
+          hint={s ? (ar ? 'ما يحصيه المحرك' : 'what the engine counts') : ar ? 'المحرك غير متصل' : 'the engine is not connected'}
+        >
+          {(s?.quotas ?? []).length === 0 ? (
+            <p className="py-3 text-[11px] leading-relaxed text-[var(--text-dim)]">
+              {s
+                ? ar
+                  ? 'لا حصة واحدة. أضف واحدة من الجانب، وستقرأها من المحرك هنا.'
+                  : 'No quota yet. Add one beside this and it reads back from the engine here.'
+                : ar
+                  ? 'لا حصص حتى يصل إعداد المحرك'
+                  : 'No quotas until the engine\u2019s settings arrive'}
+            </p>
+          ) : (
+            <motion.div variants={rowGroup} initial="hidden" animate="show" className="divide-y divide-[#fff4ea]/[0.06]">
+              {(s?.quotas ?? []).map((q) => {
+                const limit = q.limitBytes + q.extraBytes;
+                const pct = limit > 0 ? Math.min(100, Math.round((q.used / limit) * 100)) : 0;
+                return (
+                  <motion.div key={q.id} variants={rowItem} className="py-2.5">
+                    <div className="flex items-baseline justify-between gap-3 text-[11.5px]">
+                      <span className="truncate text-[var(--text-2)]">
+                        {q.app === '*' ? (ar ? 'الجهاز كله' : 'The whole machine') : q.app}
+                      </span>
+                      <span className="num shrink-0 text-[var(--text-dim)]" dir="ltr">
+                        {bytesText(q.used)} / {bytesText(limit)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-[5px] w-full overflow-hidden rounded-full bg-[#fff4ea]/[0.07]">
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{ width: `${pct}%` }}
+                        transition={{ type: 'spring', stiffness: 260, damping: 24, mass: 0.9 }}
+                        className={`h-full rounded-full ${q.reached ? 'bg-gradient-to-r from-[#c4566b] to-[var(--accent-soft)]' : pct >= 75 ? 'bg-gradient-to-r from-[var(--accent-mid)] to-[var(--accent-soft)]' : 'bg-[#d9c7a3]/70'}`}
+                      />
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--text-dim)]">
+                      <span>
+                        {QUOTA_ACTIONS[ar ? 'ar' : 'en'][q.action]} · {QUOTA_PERIODS[ar ? 'ar' : 'en'][q.period]}
+                        {q.reached ? (ar ? ' · وصلت' : ' · reached') : ''}
+                        {q.extraBytes > 0 ? (ar ? ` · +${bytesText(q.extraBytes)}` : ` · +${bytesText(q.extraBytes)}`) : ''}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={!canCommand || qBusy}
+                          onClick={() => void runQuota('quota.topup', { id: q.id, mb: 1024 })}
+                          className="h-6 rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-2 text-[10px] text-[var(--text-dim)] transition-colors hover:text-[var(--text-2)] disabled:opacity-40"
+                        >
+                          {ar ? '+١ جيجا' : '+1 GB'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canCommand || qBusy}
+                          onClick={() => void runQuota('quota.reset', { id: q.id })}
+                          className="h-6 rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-2 text-[10px] text-[var(--text-dim)] transition-colors hover:text-[var(--text-2)] disabled:opacity-40"
+                        >
+                          {ar ? 'تصفير' : 'Reset'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canCommand || qBusy}
+                          onClick={() => void runQuota('quota.remove', { id: q.id })}
+                          className="h-6 rounded-md border border-[#c4566b]/35 bg-[#c4566b]/[0.12] px-2 text-[10px] text-[var(--text-2)] transition-colors disabled:opacity-40"
+                        >
+                          {ar ? 'حذف' : 'Remove'}
+                        </button>
+                      </span>
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </motion.div>
+          )}
         </SectionCard>
 
         <Panel className="lim-4 p-5">
-          <p className="label">{ar ? 'الحدود' : 'Caps'}</p>
-          <ul className="mt-2 space-y-1.5">
-            {(ar
-              ? ['الحد يُضبط من نافذة التطبيق، لا من هنا', 'حين يكون حد سارياً يذكر صف البرنامج أنه محجوب أو مخفَّض', 'لا شيء في هذه الصفحة يحدّ من أي شيء']
-              : [
-                  'A cap is set in the app’s own window, not here',
-                  'When the engine has one in force, the app’s row says blocked or throttled',
-                  'Nothing on this page limits anything',
-                ]
-            ).map((it) => (
-              <li key={it} className="flex items-start gap-1.5 text-[10.5px] leading-relaxed text-[var(--text-dim)]">
-                <span className="mt-[5px] h-1 w-1 shrink-0 rounded-full bg-[#fff4ea]/30" />
-                {it}
-              </li>
-            ))}
-          </ul>
+          <p className="label">{ar ? 'أضف حصة' : 'Add a quota'}</p>
+          <div className="mt-2 space-y-2">
+            <label className="block text-[10px] text-[var(--text-dim)]">
+              {ar ? 'البرنامج' : 'Program'}
+              <input
+                dir="ltr"
+                value={qApp}
+                disabled={!canCommand}
+                onChange={(e) => setQApp(e.target.value)}
+                placeholder="*"
+                className="mt-1 h-7 w-full rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-2 text-[11px] text-[var(--text-2)] disabled:opacity-40"
+              />
+            </label>
+            <label className="block text-[10px] text-[var(--text-dim)]">
+              {ar ? 'الحد (ميجابايت)' : 'Limit (MB)'}
+              <input
+                dir="ltr"
+                type="number"
+                min={1}
+                value={qMb}
+                disabled={!canCommand}
+                onChange={(e) => setQMb(e.target.value)}
+                className="mt-1 h-7 w-full rounded-md border border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.04] px-2 text-[11px] text-[var(--text-2)] disabled:opacity-40"
+              />
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {QUOTA_ACTIONS[ar ? 'ar' : 'en'].map((label, a) => (
+                <button
+                  key={label}
+                  type="button"
+                  disabled={!canCommand}
+                  onClick={() => setQAction(a)}
+                  className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
+                    qAction === a
+                      ? 'border-[color-mix(in_srgb,var(--accent-line)_45%,transparent)] bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--text-strong)]'
+                      : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.03] text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {QUOTA_PERIODS[ar ? 'ar' : 'en'].map((label, p) => (
+                <button
+                  key={label}
+                  type="button"
+                  disabled={!canCommand}
+                  onClick={() => setQPeriod(p)}
+                  className={`h-6 rounded-md border px-2 text-[10px] transition-colors disabled:opacity-40 ${
+                    qPeriod === p
+                      ? 'border-[color-mix(in_srgb,var(--accent-line)_45%,transparent)] bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--text-strong)]'
+                      : 'border-[#fff4ea]/[0.12] bg-[#fff4ea]/[0.03] text-[var(--text-dim)] hover:text-[var(--text-2)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={!canCommand || qBusy}
+              onClick={() => {
+                const mb = Number(qMb);
+                if (!Number.isFinite(mb) || mb <= 0) {
+                  setQNote(ar ? 'اكتب حداً بالميجابايت' : 'Give a limit in MB');
+                  return;
+                }
+                void runQuota('quota.add', { app: qApp.trim() || '*', limitMB: Math.round(mb), action: qAction, period: qPeriod });
+              }}
+              className="h-7 w-full rounded-md border border-[color-mix(in_srgb,var(--accent-line)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[10.5px] text-[var(--text-strong)] transition-colors disabled:opacity-40"
+            >
+              {ar ? 'أضف' : 'Add'}
+            </button>
+            {qNote && <p className="text-[10px] text-[var(--accent-soft)]">{qNote}</p>}
+          </div>
           <p className="mt-3 border-t border-[#fff4ea]/[0.08] pt-2 text-[10.5px] leading-relaxed text-[var(--text-dim)]">
-            {ar ? 'الحدود دقيقة إلى ±١٠٪ تقريباً، لأن التشكيل يعمل بالإسقاط.' : 'Limits are accurate to about 10%, because shaping works by dropping packets.'}
+            {canCommand
+              ? ar
+                ? 'الحصة تُكتب في نفس الإعداد الذي تكتبه نافذة التطبيق، وما تراه هنا هو ما يحصيه المحرك. والحدود دقيقة إلى ±١٠٪ تقريباً، لأن التشكيل يعمل بالإسقاط.'
+                : 'A quota is written into the same settings the app\u2019s own window writes, and what you see here is what the engine counts. Limits are accurate to about 10%, because shaping works by dropping packets.'
+              : ar
+                ? 'لا مفاتيح والمحرك متوقف: الحصة لا تصل إلى شيء وهي متوقفة.'
+                : 'No controls while the engine is not running: a quota set now would reach nothing.'}
           </p>
         </Panel>
 
