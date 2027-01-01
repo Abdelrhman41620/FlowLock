@@ -317,17 +317,28 @@ bool Backend::editConfig(const std::function<void(Config&)>& fn) {
 }
 
 void Backend::settingsForFrame(Config& out) {
+  // loadText applies the file's rule that Save Mode never comes back on by
+  // itself, which is right for a file and wrong for a switch the page is
+  // looking at. saveText carries the live value, so it is taken from the text
+  // after the parse, and the page shows the switch the engine actually has.
+  auto apply = [&](const std::string& text) {
+    out.loadText(text);
+    const nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+    if (!j.is_discarded() && j.contains("saverOn") && j["saverOn"].is_boolean()) {
+      out.saverOn = j["saverOn"].get<bool>();
+    }
+  };
   if (eng_) {
     // saveText takes the config's own lock, so it is called on its own and the
     // copy is parsed from the text: two locks on one mutex would be a hang.
     const std::string text = eng_->config().saveText();
-    out.loadText(text);
+    apply(text);
     return;
   }
   {
     std::lock_guard<std::mutex> lk(setMu_);
     if (setTextAt_ >= 0 && nowSec() - setTextAt_ < 1.0 && !setText_.empty()) {
-      out.loadText(setText_);
+      apply(setText_);
       return;
     }
   }
@@ -341,14 +352,14 @@ void Backend::settingsForFrame(Config& out) {
         setText_ = text;
         setTextAt_ = nowSec();
       }
-      out.loadText(text);
+      apply(text);
       return;
     }
   }
   // The service did not answer: the last settings it did give, so the page
   // shows what it last knew instead of a row of zeroes dressed as settings.
   std::lock_guard<std::mutex> lk(setMu_);
-  if (!setText_.empty()) out.loadText(setText_);
+  if (!setText_.empty()) apply(setText_);
 }
 
 // --------------------------------------------------------------- live numbers
