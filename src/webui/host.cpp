@@ -20,10 +20,10 @@
 #include <mutex>
 #include <string>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <thread>
-
 #include <shellapi.h>
 
 #include "backend.h"
@@ -249,9 +249,13 @@ void PumpSnapshots(Backend* backend) {
 struct CommandJob {
   std::string id;
   std::string cmd;
-  // Only app.rule uses these: the program's exe name and the state asked for.
+  // app.rule uses this: the program's exe name, and the state asked for.
   std::string arg;
   bool on = false;
+  // Everything the page sent, for the commands that carry more than one value
+  // (a limit's two directions, a quota's period and action). Read through the
+  // Arg* helpers below, which answer a wrong type instead of throwing.
+  nlohmann::json args;
 };
 
 std::mutex g_cmdMu;
@@ -394,6 +398,39 @@ nlohmann::json VoiceFrame() {
 void LogCommand(const CommandJob& job, const std::string& reply) {
   LogLine("cmd=" + job.cmd + " id=" + job.id + " reply=" + reply);
 }
+
+// The page sends plain JSON, and a value of the wrong type is answered rather
+// than thrown: a malformed argument is a refusal the page can show, not a
+// command thread that ends on an exception.
+std::string ArgStr(const nlohmann::json& a, const char* key, const std::string& def = std::string()) {
+  if (!a.is_object() || !a.contains(key)) return def;
+  const auto& v = a[key];
+  if (v.is_string()) return v.get<std::string>();
+  if (v.is_number_integer()) return std::to_string(v.get<long long>());
+  return def;
+}
+
+int ArgInt(const nlohmann::json& a, const char* key, int def) {
+  if (!a.is_object() || !a.contains(key)) return def;
+  const auto& v = a[key];
+  if (v.is_boolean()) return v.get<bool>() ? 1 : 0;
+  if (!v.is_number()) return def;
+  const double d = v.get<double>();
+  if (!(d == d)) return def;  // NaN is not a number we take
+  if (d > 1000000.0) return 1000000;
+  if (d < -1000000.0) return -1000000;
+  return (int)d;
+}
+
+bool ArgBool(const nlohmann::json& a, const char* key, bool def) {
+  if (!a.is_object() || !a.contains(key)) return def;
+  const auto& v = a[key];
+  if (v.is_boolean()) return v.get<bool>();
+  if (v.is_number()) return v.get<double>() != 0.0;
+  return def;
+}
+
+int ClampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 // The only commands that exist. Adding one here is the only way to make the
 // host act on anything the page sends.
@@ -663,6 +700,256 @@ std::string RunCommand(Backend& b, const CommandJob& job) {
     if (!file.empty()) DeleteFileW(file.c_str());
     g_vfState = VfDl::Idle;
     out["ok"] = true;
+  } else if (job.cmd == "settings.read") {
+    // The switches the page drives and the values behind them, read from the
+    // config the engine enforces. The frame carries the same block every
+    // second, so the page reads this once and then follows the frame.
+    out["ok"] = true;
+    out["state"] = nlohmann::json{{"settings", SettingsJson(b)}};
+  } else if (job.cmd == "app.limit") {
+    // One program's ceiling, written where the app's own window writes it, and
+    // answered with the value read back: a limit that did not save never shows
+    // as set. 0 in either direction means unlimited, as it does in the config.
+    const std::string exe = ArgStr(job.args, "exe");
+    const int downKB = ClampInt(ArgInt(job.args, "downKB", 0), 0, 1000000);
+    const int upKB = ClampInt(ArgInt(job.args, "upKB", 0), 0, 1000000);
+    if (exe.empty()) {
+      out["error"] = "no program was named";
+    } else {
+      const bool stored = b.editConfig([&](Config& cfg) {
+        cfg.rules[exe].downKB = downKB;
+        cfg.rules[exe].upKB = upKB;
+      });
+      const nlohmann::json now = SettingsJson(b);
+      const auto& rules = now["rules"];
+      const int gotDown = rules.contains(exe) ? rules[exe].value("downKB", 0) : 0;
+      const int gotUp = rules.contains(exe) ? rules[exe].value("upKB", 0) : 0;
+      out["ok"] = stored && gotDown == downKB && gotUp == upKB;
+      out["state"] = nlohmann::json{{"exe", exe}, {"downKB", gotDown}, {"upKB", gotUp}};
+      if (!out["ok"].get<bool>()) out["error"] = "the limit did not save";
+    }
+  } else if (job.cmd == "app.priority") {
+    // 0 Critical, 1 High, 2 Normal, 3 Low. A program at Normal is not stored at
+    // all, so the read-back for one that was never given a level is Normal.
+    const std::string exe = ArgStr(job.args, "exe");
+    const int level = ClampInt(ArgInt(job.args, "level", 2), 0, 3);
+    if (exe.empty()) {
+      out["error"] = "no program was named";
+    } else {
+      const bool stored = b.editConfig([&](Config& cfg) { cfg.prio[exe] = level; });
+      const nlohmann::json now = SettingsJson(b);
+      const auto& levels = now["prio"]["levels"];
+      const int got = levels.contains(exe) ? levels[exe].get<int>() : 2;
+      out["ok"] = stored && got == level;
+      out["state"] = nlohmann::json{{"exe", exe}, {"level", got}};
+      if (!out["ok"].get<bool>()) out["error"] = "the priority did not save";
+    }
+  } else if (job.cmd == "prio.on" || job.cmd == "prio.off") {
+    // The switch that makes a level do anything: a level set while shaping is
+    // off would be a control that half works, so the page has both.
+    const bool want = job.cmd == "prio.on";
+    const bool stored = b.editConfig([&](Config& cfg) { cfg.prioOn = want; });
+    const nlohmann::json now = SettingsJson(b);
+    const bool got = now["prio"].value("on", false);
+    out["ok"] = stored && got == want;
+    out["state"] = nlohmann::json{{"prio", got}};
+    if (!out["ok"].get<bool>()) out["error"] = "the switch did not save";
+  } else if (job.cmd == "quota.add") {
+    const std::string app = ArgStr(job.args, "app", "*");
+    const int mb = ArgInt(job.args, "limitMB", 0);
+    const int action = ClampInt(ArgInt(job.args, "action", 2), 0, 2);  // 0 notify, 1 throttle, 2 block
+    const int period = ClampInt(ArgInt(job.args, "period", 2), 0, 2);  // 0 day, 1 week, 2 month
+    const int dir = ClampInt(ArgInt(job.args, "dir", 0), 0, 2);        // 0 both, 1 down, 2 up
+    const int resetHour = ClampInt(ArgInt(job.args, "resetHour", 0), 0, 23);
+    // A day past the 28th is the 28th: a monthly quota that only resets in some
+    // months is worse than one that resets a little early.
+    const int resetDay = ClampInt(ArgInt(job.args, "resetDay", 1), 1, 28);
+    const int throttleKBps = ClampInt(ArgInt(job.args, "throttleKBps", 64), 8, 1000000);
+    if (mb <= 0) {
+      out["error"] = "no limit was given";
+    } else {
+      std::string id;
+      const bool stored = b.editConfig([&](Config& cfg) {
+        // An id nothing else is using, so a quota added twice is two quotas and
+        // the usage counted for the first one is never handed to the second.
+        for (int n = 1;; ++n) {
+          id = "q" + std::to_string(n);
+          bool taken = false;
+          for (const auto& d : cfg.quotas) {
+            if (d.id == id) {
+              taken = true;
+              break;
+            }
+          }
+          if (!taken) break;
+        }
+        quota::Def d;
+        d.id = id;
+        d.app = app.empty() ? "*" : app;
+        d.limitBytes = (uint64_t)mb * 1024ull * 1024ull;
+        d.dir = dir;
+        d.period = period;
+        d.resetDay = resetDay;
+        d.resetHour = resetHour;
+        d.action = action;
+        d.throttleBps = action == 1 ? (uint64_t)throttleKBps * 1024ull : 0;
+        cfg.quotas.push_back(d);
+      });
+      const uint64_t want = (uint64_t)mb * 1024ull * 1024ull;
+      const nlohmann::json now = SettingsJson(b);
+      bool found = false;
+      uint64_t limit = 0;
+      std::string gotApp;
+      for (const auto& q : now["quotas"]) {
+        if (q.value("id", std::string()) != id) continue;
+        found = true;
+        limit = q.value("limitBytes", (uint64_t)0);
+        gotApp = q.value("app", std::string());
+      }
+      out["ok"] = stored && found && limit == want;
+      out["state"] = nlohmann::json{{"id", id}, {"app", gotApp}, {"limitBytes", limit}};
+      if (!out["ok"].get<bool>()) out["error"] = "the quota did not save";
+    }
+  } else if (job.cmd == "quota.remove") {
+    // Removing the definition is the whole removal: the tracker rebuilds itself
+    // from this list every tick, so the usage record and the warning state go
+    // with it, and the file it saves next no longer names a quota nobody has.
+    const std::string id = ArgStr(job.args, "id");
+    if (id.empty()) {
+      out["error"] = "no quota was named";
+    } else {
+      const bool stored = b.editConfig([&](Config& cfg) {
+        for (auto it = cfg.quotas.begin(); it != cfg.quotas.end(); ++it) {
+          if (it->id != id) continue;
+          cfg.quotas.erase(it);
+          break;
+        }
+      });
+      const nlohmann::json now = SettingsJson(b);
+      bool still = false;
+      for (const auto& q : now["quotas"]) {
+        if (q.value("id", std::string()) == id) still = true;
+      }
+      out["ok"] = stored && !still;
+      out["state"] = nlohmann::json{{"id", id}, {"removed", !still}};
+      if (!out["ok"].get<bool>()) out["error"] = "the quota is still there";
+    }
+  } else if (job.cmd == "quota.topup") {
+    // A top-up raises the limit for the period it was bought in, which is what
+    // extraBytes means to the tracker: it clears when the period rolls.
+    const std::string id = ArgStr(job.args, "id");
+    const int mb = ArgInt(job.args, "mb", 0);
+    if (id.empty() || mb <= 0) {
+      out["error"] = "no quota or no amount was named";
+    } else {
+      bool found = false;
+      uint64_t extra = 0;
+      const bool stored = b.editConfig([&](Config& cfg) {
+        for (auto& d : cfg.quotas) {
+          if (d.id != id) continue;
+          d.extraBytes += (uint64_t)mb * 1024ull * 1024ull;
+          extra = d.extraBytes;
+          found = true;
+          break;
+        }
+      });
+      out["ok"] = stored && found;
+      out["state"] = nlohmann::json{{"id", id}, {"extraBytes", extra}};
+      if (!out["ok"].get<bool>()) out["error"] = "no quota has that id";
+    }
+  } else if (job.cmd == "quota.reset") {
+    // The same reset the app's own window calls, so the count goes back to zero
+    // where the tracker keeps it rather than in a copy the page made up.
+    const std::string id = ArgStr(job.args, "id");
+    if (id.empty()) {
+      out["error"] = "no quota was named";
+    } else {
+      b.resetQuota(id);
+      out["ok"] = true;
+      out["state"] = nlohmann::json{{"id", id}};
+    }
+  } else if (job.cmd == "saver.on" || job.cmd == "saver.off") {
+    // Save Mode, in the mode the page picked. The switch is never restored as
+    // on: the config load turns it off every launch, so it is only ever the
+    // person who turns it on.
+    const bool want = job.cmd == "saver.on";
+    const int mode = ArgInt(job.args, "mode", -1);  // 0 soft, 1 choke
+    const int slowKB = ClampInt(ArgInt(job.args, "slowKB", 64), 8, 1024);
+    const bool stored = b.editConfig([&](Config& cfg) {
+      cfg.saverOn = want;
+      if (mode == 0 || mode == 1) cfg.saverMode = mode;
+      cfg.saverSlowKB = slowKB;
+    });
+    const nlohmann::json now = SettingsJson(b);
+    const bool got = now["saver"].value("on", false);
+    out["ok"] = stored && got == want;
+    out["state"] = now["saver"];
+    if (!out["ok"].get<bool>()) out["error"] = "Save Mode did not take the switch";
+  } else if (job.cmd == "saver.keep") {
+    // The exempt list, on the list that belongs to the mode in use: Soft keeps
+    // programs at the slow rate, Choke lets them through entirely, and the
+    // app's own window keeps them apart. `mode` says which list, and it falls
+    // back to the mode the config is in now.
+    const std::string exe = ArgStr(job.args, "exe");
+    const bool on = ArgBool(job.args, "on", true);
+    const int mode = ArgInt(job.args, "mode", -1);
+    if (exe.empty()) {
+      out["error"] = "no program was named";
+    } else {
+      const bool stored = b.editConfig([&](Config& cfg) {
+        const int m = (mode == 0 || mode == 1) ? mode : (cfg.saverMode == 1 ? 1 : 0);
+        std::vector<std::string>& list = (m == 1) ? cfg.chokeKeep : cfg.saverKeep;
+        auto it = std::find(list.begin(), list.end(), exe);
+        if (on && it == list.end()) list.push_back(exe);
+        if (!on && it != list.end()) list.erase(it);
+      });
+      const nlohmann::json now = SettingsJson(b);
+      const int m = (mode == 0 || mode == 1) ? mode : (now["saver"].value("mode", 0) == 1 ? 1 : 0);
+      const nlohmann::json& list = (m == 1) ? now["saver"]["chokeKeep"] : now["saver"]["keep"];
+      bool there = false;
+      for (const auto& k : list) {
+        if (k.is_string() && k.get<std::string>() == exe) there = true;
+      }
+      out["ok"] = stored && there == on;
+      out["state"] = nlohmann::json{{"exe", exe}, {"on", there}, {"mode", m}};
+      if (!out["ok"].get<bool>()) out["error"] = "the list did not save";
+    }
+  } else if (job.cmd == "guard.on" || job.cmd == "guard.off") {
+    const bool want = job.cmd == "guard.on";
+    const bool stored = b.editConfig([&](Config& cfg) { cfg.pingGuard = want; });
+    const nlohmann::json now = SettingsJson(b);
+    const bool got = now["guard"].value("on", false);
+    out["ok"] = stored && got == want;
+    out["state"] = nlohmann::json{{"guard", got}};
+    if (!out["ok"].get<bool>()) out["error"] = "the switch did not save";
+  } else if (job.cmd == "panic.on" || job.cmd == "panic.off") {
+    // Panic Mute is the engine's own flag, not a saved setting: it goes through
+    // the same call the tray menu uses and is read back from the engine.
+    const bool want = job.cmd == "panic.on";
+    b.setPanic(want);
+    const bool got = b.panic();
+    out["ok"] = got == want;
+    out["state"] = nlohmann::json{{"panic", got}};
+    if (!out["ok"].get<bool>()) out["error"] = "the engine did not take it";
+  } else if (job.cmd == "osd.on" || job.cmd == "osd.off") {
+    // The OSD settings the page can honestly set. The live preview and the setup
+    // wizard stay in the built-in window, which the page reaches with
+    // app.builtin: a page cannot draw a strip over a real screen.
+    const bool want = job.cmd == "osd.on";
+    const int mask = ArgInt(job.args, "mask", -1);
+    const int corner = ArgInt(job.args, "corner", -1);
+    const int theme = ArgInt(job.args, "theme", -1);
+    const bool stored = b.editConfig([&](Config& cfg) {
+      cfg.osd = want;
+      if (mask >= 0) cfg.osdMask = ClampInt(mask, 0, 127);
+      if (corner >= 0) cfg.osdCorner = ClampInt(corner, 0, 3);
+      if (theme >= 0) cfg.osdTheme = ClampInt(theme, 0, 3);
+    });
+    const nlohmann::json now = SettingsJson(b);
+    const bool got = now["osd"].value("on", false);
+    out["ok"] = stored && got == want;
+    out["state"] = now["osd"];
+    if (!out["ok"].get<bool>()) out["error"] = "the OSD switch did not save";
   } else {
     out["error"] = "unknown command";
   }
@@ -699,8 +986,9 @@ void QueueCommand(const std::string& json) {
   CommandJob job;
   job.id = in.value("id", std::string());
   job.cmd = in.value("cmd", std::string());
-    job.arg = in.value("arg", std::string());
-    job.on = in.value("on", false);
+  job.arg = in.value("arg", std::string());
+  job.on = in.value("on", false);
+  job.args = in;
   if (job.cmd.empty()) return;
   {
     std::lock_guard<std::mutex> lk(g_cmdMu);
