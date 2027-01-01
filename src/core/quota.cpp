@@ -60,11 +60,18 @@ int64_t PeriodId(const LocalTime& t, int period, int resetDay, int resetHour) {
 void Tracker::configure(const std::vector<Def>& defs) {
   defs_ = defs;
   std::map<std::string, State> keep;
+  std::map<std::string, uint64_t> keepExtra;
   for (const Def& d : defs_) {
     auto it = st_.find(d.id);
     if (it != st_.end()) keep[d.id] = it->second;
+    // A quota that was removed takes its top-up record with it: a quota added
+    // back under the same id must hand out its top-up again, and a file that
+    // still names a quota nobody has would be a record of a quota that is gone.
+    auto ux = usedExtra_.find(d.id);
+    if (ux != usedExtra_.end()) keepExtra[d.id] = ux->second;
   }
   st_.swap(keep);
+  usedExtra_.swap(keepExtra);
 }
 
 void Tracker::add(const std::string& app, uint64_t down, uint64_t up) {
