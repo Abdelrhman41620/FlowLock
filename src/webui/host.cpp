@@ -7,6 +7,7 @@
 #include <wrl.h>
 
 #include <WebView2.h>
+#include <WebView2EnvironmentOptions.h>
 #include <shlobj.h>
 
 #include "nlohmann/json.hpp"
@@ -1247,8 +1248,22 @@ bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDi
   LogLine(std::string("bundled runtime: ") +
           (bundled.empty() ? "none (using the installed Evergreen runtime)" : WideToUtf8(bundled)));
   g_startWebView = [distDir, userData, &bundled, err]() {
+    // A test can ask for the page's own debugger by naming a port in the
+    // environment. Nothing in the shipped app sets this variable, so an
+    // ordinary run opens the browser exactly as before: same runtime, same
+    // folder, no listening socket.
+    ComPtr<CoreWebView2EnvironmentOptions> options;
+    {
+      const wchar_t* dbg = _wgetenv(L"FLOWLOCK_WEBUI_DEBUG_PORT");
+      if (dbg && *dbg) {
+        const std::wstring args = std::wstring(L"--remote-debugging-port=") + dbg + L" --remote-allow-origins=*";
+        options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+        if (options) options->put_AdditionalBrowserArguments(args.c_str());
+        LogLine("webview2 debugger: " + WideToUtf8(args));
+      }
+    }
     HRESULT envHr = CreateCoreWebView2EnvironmentWithOptions(
-      bundled.empty() ? nullptr : bundled.c_str(), userData.c_str(), nullptr,
+      bundled.empty() ? nullptr : bundled.c_str(), userData.c_str(), options.Get(),
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
           [distDir](HRESULT result, ICoreWebView2Environment* env) -> HRESULT {
             if (FAILED(result) || !env) return result;
