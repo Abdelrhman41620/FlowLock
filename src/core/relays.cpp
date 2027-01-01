@@ -16,6 +16,11 @@
 namespace relays {
 namespace {
 
+// Set from the app's own loop: true while a mode is on. It starts paused so a
+// launch can never fetch the list before the app has looked at its own modes -
+// the loop clears it as soon as it knows nothing is on.
+std::atomic<bool> g_paused{true};
+
 std::mutex g_m;
 Snapshot g_snap;
 std::vector<vpngate::Relay> g_relays;
@@ -163,6 +168,8 @@ void Load() {
 // of this one is that another file can say what it is about to dial.
 void Note(const std::string& line) { LogLine(line); }
 
+void SetPaused(bool on) { g_paused.store(on); }
+
 std::string CachePathText() { return Narrow(CacheW()); }
 
 Snapshot Current() {
@@ -240,6 +247,7 @@ bool RefreshNow() {
 
 void Tick() {
   Load();
+  if (g_paused.load()) return;  // a mode is on: no list refresh of our own
   if (g_busy) return;
   {
     std::lock_guard<std::mutex> lk(g_m);
