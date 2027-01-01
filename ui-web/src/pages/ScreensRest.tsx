@@ -848,7 +848,9 @@ export function FeaturesScreen() {
 // ---- About ---------------------------------------------------------------
 // The interface ships with the engine today, but the two version on separate
 // cycles, so the page names both instead of showing one number for two things.
-const UI_BUILD = '2.1.2';
+// Injected from package.json at build time: a literal here shipped 2.1.3 with
+// an About page that called itself 2.1.2.
+const UI_BUILD: string = __UI_BUILD__;
 
 export function AboutScreen() {
   const { ar, frame, gate, engineState } = useEngineGate();
