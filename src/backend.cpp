@@ -131,6 +131,20 @@ void Backend::pollLoop() {
         }
       }
     }
+    // The settings the page shows, on this thread and never on the window's:
+    // once a second is enough for switches, and the window thread only ever
+    // reads the answer this one left behind.
+    if (tick % 4 == 1) {
+      std::string cfgReply;
+      if (call(ipc::cmd::kGetConfig, "", cfgReply)) {
+        json r = json::parse(cfgReply, nullptr, false);
+        if (!r.is_discarded() && r.contains("config") && r["config"].is_string()) {
+          std::lock_guard<std::mutex> lk(setMu_);
+          setText_ = r["config"].get<std::string>();
+          setTextAt_ = nowSec();
+        }
+      }
+    }
     tick++;
     for (int i = 0; i < 5 && !stop_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
@@ -280,6 +294,20 @@ void Backend::saveConfig(Config& cfg) {
   cfg.loadText(text);
   cfg.dirty = false;
   forgetSettings();
+  // The write went through the service, so the copy the page reads is taken
+  // again here, on this thread: a read-back that showed the value from before
+  // the write would tell the page its switch did not save.
+  refreshSettingsNow();
+}
+
+void Backend::refreshSettingsNow() {
+  std::string reply;
+  if (!call(ipc::cmd::kGetConfig, "", reply)) return;
+  json r = json::parse(reply, nullptr, false);
+  if (r.is_discarded() || !r.contains("config") || !r["config"].is_string()) return;
+  std::lock_guard<std::mutex> lk(setMu_);
+  setText_ = r["config"].get<std::string>();
+  setTextAt_ = nowSec();
 }
 
 void Backend::forgetSettings() {
@@ -335,29 +363,12 @@ void Backend::settingsForFrame(Config& out) {
     apply(text);
     return;
   }
-  {
-    std::lock_guard<std::mutex> lk(setMu_);
-    if (setTextAt_ >= 0 && nowSec() - setTextAt_ < 1.0 && !setText_.empty()) {
-      apply(setText_);
-      return;
-    }
-  }
-  std::string reply;
-  if (call(ipc::cmd::kGetConfig, "", reply)) {
-    json r = json::parse(reply, nullptr, false);
-    if (!r.is_discarded() && r.contains("config") && r["config"].is_string()) {
-      const std::string text = r["config"].get<std::string>();
-      {
-        std::lock_guard<std::mutex> lk(setMu_);
-        setText_ = text;
-        setTextAt_ = nowSec();
-      }
-      apply(text);
-      return;
-    }
-  }
-  // The service did not answer: the last settings it did give, so the page
-  // shows what it last knew instead of a row of zeroes dressed as settings.
+  // Remote: the poll thread is the only thing that asks the service for the
+  // settings, and this reads what it last brought back. This function runs on
+  // the window thread once a frame; asking the pipe here meant the window
+  // waited for the service's answer every second, and a service busy with real
+  // traffic turned that into a window that did not paint. Nothing about what is
+  // shown changes: it is the same text, one second older at worst.
   std::lock_guard<std::mutex> lk(setMu_);
   if (!setText_.empty()) apply(setText_);
 }
