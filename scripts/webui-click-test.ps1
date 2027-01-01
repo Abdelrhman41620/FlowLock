@@ -143,7 +143,11 @@ try {
     if ($obj.result.exceptionDetails) {
       throw "the page threw: $($obj.result.exceptionDetails.exception.description)"
     }
-    return $obj.result.result.value
+    if ($obj.result -and $obj.result.result -and ($obj.result.result.PSObject.Properties.Name -contains 'value')) {
+      return $obj.result.result.value
+    }
+    Write-Host "TEST click raw reply $reply"
+    return $null
   }
 
   [void](Send-Cdp 'Runtime.enable' '{}')
@@ -154,11 +158,14 @@ try {
 (async () => {
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   for (let i = 0; i < 60; i++) {
-    const rail = [...document.querySelectorAll('button,a,[role="button"]')];
-    if (rail.some(e => (e.textContent || '').trim() === 'Limits')) return 'ok';
+    const els = [...document.querySelectorAll('button,a,[role="button"]')];
+    if (els.some(e => (e.textContent || '').trim() === 'Limits')) return 'ok';
+    // The welcome card is the first screen on a fresh profile: it is a page, not
+    // a failure, and the next step presses its start button.
+    if (document.querySelector('[data-testid="engine-start"]')) return 'ok';
     await sleep(500);
   }
-  return 'no rail';
+  return 'no rail and no start button; text: ' + (document.body.innerText || '').slice(0, 200);
 })()
 '@
   if ($ready -ne 'ok') { throw "the page never drew its rail ($ready)" }
