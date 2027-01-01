@@ -997,26 +997,6 @@ void QueueCommand(const std::string& json) {
   g_cmdCv.notify_one();
 }
 
-// The page's command path without a page: the same parse and the same handler
-// the window thread runs, called straight through. It exists so a run can prove
-// that a command changes the engine and reads back, not just that it compiles.
-std::string RunCommandJson(Backend& backend, const std::string& message) {
-  nlohmann::json in = nlohmann::json::parse(message, nullptr, false);
-  if (in.is_discarded() || !in.is_object()) {
-    return nlohmann::json{{"id", ""}, {"ok", false}, {"error", "not a command"}}.dump();
-  }
-  CommandJob job;
-  job.id = in.value("id", std::string());
-  job.cmd = in.value("cmd", std::string());
-  job.arg = in.value("arg", std::string());
-  job.on = in.value("on", false);
-  job.args = in;
-  if (job.cmd.empty()) {
-    return nlohmann::json{{"id", job.id}, {"ok", false}, {"error", "no command was named"}}.dump();
-  }
-  return RunCommand(backend, job);
-}
-
 void Resize() {
   if (!g_controller || !g_hwnd) return;
   RECT rc{};
@@ -1121,6 +1101,26 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 }  // namespace
+
+// The page's command path without a page: the same parse and the same handler
+// the window thread runs, called straight through. It exists so a run can prove
+// that a command changes the engine and reads back, not just that it compiles.
+std::string RunCommandJson(Backend& backend, const std::string& message) {
+  nlohmann::json in = nlohmann::json::parse(message, nullptr, false);
+  if (in.is_discarded() || !in.is_object()) {
+    return nlohmann::json{{"id", ""}, {"ok", false}, {"error", "not a command"}}.dump();
+  }
+  CommandJob job;
+  job.id = in.value("id", std::string());
+  job.cmd = in.value("cmd", std::string());
+  job.arg = in.value("arg", std::string());
+  job.on = in.value("on", false);
+  job.args = in;
+  if (job.cmd.empty()) {
+    return nlohmann::json{{"id", job.id}, {"ok", false}, {"error", "no command was named"}}.dump();
+  }
+  return RunCommand(backend, job);
+}
 
 bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDir,
                 std::function<bool(std::string&)> startEngine, std::string* err) {
