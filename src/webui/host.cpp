@@ -53,6 +53,19 @@ bool g_closed = false;
 // so the page is fed while the tray, the OSD and the hotkeys run.
 Backend* g_backend = nullptr;
 std::function<void()> g_tick;
+
+// The page has to prove it drew something. A window whose page never runs is a
+// window with nothing in it, and that is the one failure a person cannot
+// describe beyond "it does not work". So the page is watched: a probe reads the
+// page's own root element once a second, and if it stays empty past the grace
+// period the reason is written to the log and the flag below tells the caller
+// to fall back to the built-in window instead of leaving him with a dead one.
+std::atomic<bool> g_pageReady{false};
+std::atomic<bool> g_pageFailed{false};
+std::atomic<int> g_probeEmpty{0};
+ULONGLONG g_pageAt = 0;
+constexpr ULONGLONG kPageGraceMs = 12000;
+constexpr int kProbeEmptyLimit = 3;
 bool g_webStarted = false;
 
 // ---- the log -------------------------------------------------------------
@@ -1123,13 +1136,61 @@ std::string RunCommandJson(Backend& backend, const std::string& message) {
   return RunCommand(backend, job);
 }
 
+// Runs once a second on the window thread. It never blocks: the probe's answer
+// arrives on its own callback, and the decision is taken from what the answers
+// said, not from waiting for one.
+void CheckPageAlive() {
+  if (g_pageReady.load() || g_pageFailed.load() || !g_pageAt) return;
+  const ULONGLONG now = GetTickCount64();
+  const ULONGLONG waited = now - g_pageAt;
+  if (waited < 2000) return;
+  ComPtr<ICoreWebView2> web;
+  if (g_controller && SUCCEEDED(g_controller->get_CoreWebView2(&web)) && web) {
+    web->ExecuteScript(
+        L"(function(){try{var r=document.getElementById('root');"
+        L"return !!(r&&r.children&&r.children.length>0);}catch(e){return false;}})()",
+        Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+            [](HRESULT hr, LPCWSTR result) -> HRESULT {
+              if (SUCCEEDED(hr) && result) {
+                const std::wstring said(result);
+                if (said == L"true") {
+                  if (!g_pageReady.load()) LogLine("page drew its first screen");
+                  g_pageReady.store(true);
+                } else {
+                  g_probeEmpty.fetch_add(1);
+                }
+              }
+              return S_OK;
+            })
+            .Get());
+  }
+  if (waited >= kPageGraceMs && g_probeEmpty.load() >= kProbeEmptyLimit) {
+    // Said once, in the log and in a file beside the config, so a screenshot of
+    // a dead window is never the only evidence of what happened.
+    LogLine("page never drew anything after " + std::to_string(kPageGraceMs / 1000) +
+            "s; falling back to the built-in window");
+    const wchar_t* appData = _wgetenv(L"APPDATA");
+    const std::filesystem::path marker =
+        std::filesystem::path(appData ? appData : L".") / L"FlowLock" / L"webui-fallback.txt";
+    std::error_code ec;
+    std::filesystem::create_directories(marker.parent_path(), ec);
+    std::ofstream(marker) << "the page loaded but never drew anything; FlowLock switched to the built-in window\n";
+    g_pageFailed.store(true);
+  }
+}
+
+bool WebUiPageFailed() { return g_pageFailed.load(); }
+
 bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDir,
                 std::function<bool(std::string&)> startEngine, std::string* err) {
   g_startEngine = std::move(startEngine);
   // The window reads one frame a second from this engine, and the frame is
   // pumped by this window's own timer, which the app's message loop delivers.
   g_backend = &backend;
-  g_tick = [&backend] { PumpSnapshots(&backend); };
+  g_tick = [&backend] {
+    PumpSnapshots(&backend);
+    CheckPageAlive();
+  };
   OpenLog();
   LogLine("--- FlowLock web UI ---");
   LogLine("build: " + std::string(FLOWLOCK_VERSION));
@@ -1395,6 +1456,7 @@ bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDi
 
                       const std::wstring url = mapped ? L"https://flowlock.local/index.html" : FileUrl(indexPath);
                       LogLine("navigate: " + WideToUtf8(url));
+                      g_pageAt = GetTickCount64();
                       web->Navigate(url.c_str());
                       return S_OK;
                     })
