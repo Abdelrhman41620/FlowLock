@@ -103,28 +103,30 @@ try {
   }
   Write-Host "TEST click page $($page.url)"
 
-  # One CDP session, one socket, many evaluations: a socket per call would make
-  # the test slower than the thing it drives.
-  $ws = [System.Net.WebSockets.ClientWebSocket]::new()
-  $uri = [Uri]$page.webSocketDebuggerUrl
-  [void](Await $ws.ConnectAsync($uri, [Threading.CancellationToken]::None) 15000 'the debugger socket')
-
+  # The debugger socket is re-made whenever it dies. The page replaces its own
+  # document while it boots, and a target that is replaced takes its socket with
+  # it: that is a fact about a window that is still starting, not a failure of
+  # the thing being tested.
+  $script:Ws = $null
   $script:CdpId = 0
+
   function Send-Cdp([string]$method, [string]$params) {
+    if (-not $script:Ws -or $script:Ws.State -ne [Net.WebSockets.WebSocketState]::Open) {
+      throw "the debugger socket is closed"
+    }
     $script:CdpId++
     $id = $script:CdpId
     $json = "{`"id`":$id,`"method`":`"$method`",`"params`":$params}"
     $bytes = [Text.Encoding]::UTF8.GetBytes($json)
-    [void](Await $ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true,
+    [void](Await $script:Ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true,
                   [Threading.CancellationToken]::None) 15000 'sending a command to the page')
     $buf = New-Object byte[] 65536
     # The debugger also pushes events (Runtime.enable is all events), so the
-    # answer to this call is the message carrying this id, not the next one to
-    # arrive.
+    # answer to this call is the message carrying this id, not the next one.
     for ($m = 0; $m -lt 200; $m++) {
       $sb = New-Object Text.StringBuilder
-      for ($i = 0; $i -lt 200; $i++) {
-        $res = Await $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None) 15000 'the page to answer'
+      for ($k = 0; $k -lt 200; $k++) {
+        $res = Await $script:Ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None) 15000 'the page to answer'
         [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count))
         if ($res.EndOfMessage) { break }
       }
@@ -136,17 +138,43 @@ try {
     throw "the page never answered $method"
   }
 
+  function Connect-Debugger() {
+    for ($i = 0; $i -lt 25; $i++) {
+      try {
+        $t = Invoke-RestMethod -Uri 'http://127.0.0.1:9222/json' -TimeoutSec 2
+        $pg = $t | Where-Object { $_.type -eq 'page' -and $_.url -like '*flowlock.local*' } | Select-Object -First 1
+        if ($pg) {
+          $w = [System.Net.WebSockets.ClientWebSocket]::new()
+          [void](Await $w.ConnectAsync([Uri]$pg.webSocketDebuggerUrl, [Threading.CancellationToken]::None) 10000 'the debugger socket')
+          $script:Ws = $w
+          try { [void](Send-Cdp 'Runtime.enable' '{}') } catch { }
+          Write-Host "TEST click attached to $($pg.url)"
+          return $true
+        }
+      } catch { }
+      Start-Sleep -Milliseconds 800
+    }
+    return $false
+  }
+
   function Eval([string]$js) {
-    # The page replaces its own document while it boots (the SPA takes over from
-    # the first load), and a call that lands in the old context comes back as
-    # "Execution context was destroyed". That is a timing fact, not a failure:
-    # wait and ask the new context the same question.
-    for ($try = 0; $try -lt 8; $try++) {
+    for ($try = 0; $try -lt 10; $try++) {
+      if (-not $script:Ws -or $script:Ws.State -ne [Net.WebSockets.WebSocketState]::Open) {
+        if (-not (Connect-Debugger)) { Start-Sleep -Milliseconds 700; continue }
+      }
       $payload = @{ expression = $js; awaitPromise = $true; returnByValue = $true } | ConvertTo-Json -Compress -Depth 5
-      $reply = Send-Cdp 'Runtime.evaluate' $payload
+      try {
+        $reply = Send-Cdp 'Runtime.evaluate' $payload
+      } catch {
+        # A closed socket or a destroyed context: the page is still starting.
+        Write-Host "TEST click retry after: $($_.Exception.Message)"
+        $script:Ws = $null
+        Start-Sleep -Milliseconds 900
+        continue
+      }
       $obj = $reply | ConvertFrom-Json
       if ($obj.error) {
-        if ($obj.error.code -eq -32000) { Start-Sleep -Milliseconds 700; continue }
+        if ($obj.error.code -eq -32000) { $script:Ws = $null; Start-Sleep -Milliseconds 900; continue }
         throw "the page refused the call: $($obj.error.message)"
       }
       if ($obj.result.exceptionDetails) {
@@ -158,10 +186,10 @@ try {
       Write-Host "TEST click raw reply $reply"
       return $null
     }
-    throw "the page's context kept being replaced before the call could run"
+    throw "the page kept replacing itself before the call could run"
   }
 
-  [void](Send-Cdp 'Runtime.enable' '{}')
+  if (-not (Connect-Debugger)) { throw "the debugger never accepted a connection" }
 
   # Wait for the app's own frame: the page says "waiting" until one arrives, and
   # a click before that lands on a control that is not there yet.
