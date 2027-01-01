@@ -86,8 +86,21 @@ try {
     throw "the page's debugging endpoint never answered; the window may not have opened"
   }
 
-  $page = $targets | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
-  if (-not $page) { throw "no page target: the window opened without loading its page" }
+  # WebView2 answers with an about:blank target before the app's own page is
+  # there, so the target is chosen by the address the app navigates to and not
+  # by being the first page in the list.
+  $page = $null
+  for ($i = 0; $i -lt 40 -and -not $page; $i++) {
+    $page = $targets | Where-Object { $_.type -eq 'page' -and $_.url -like '*flowlock.local*' } | Select-Object -First 1
+    if (-not $page) {
+      Start-Sleep -Milliseconds 500
+      try { $targets = Invoke-RestMethod -Uri 'http://127.0.0.1:9222/json' -TimeoutSec 2 } catch { }
+    }
+  }
+  if (-not $page) {
+    $targets | ForEach-Object { Write-Host "TEST click target $($_.type) $($_.url)" }
+    throw "the window never navigated to its own page; the targets above are everything it offered"
+  }
   Write-Host "TEST click page $($page.url)"
 
   # One CDP session, one socket, many evaluations: a socket per call would make
