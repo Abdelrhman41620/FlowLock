@@ -32,7 +32,7 @@ jobs:
           npm run build
 
       - name: Configure with the web UI on
-        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_WEB_UI=ON -DFLOWLOCK_BUILD=${{ github.sha }}
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DFLOWLOCK_WEB_UI=ON -DFLOWLOCK_WEBUI_DEBUGGER=ON -DFLOWLOCK_BUILD=${{ github.sha }}
 
       - name: Build
         run: cmake --build build --config Release
