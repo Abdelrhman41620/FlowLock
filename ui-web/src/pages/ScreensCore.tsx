@@ -982,7 +982,7 @@ export function LimitsScreen() {
                 const limit = q.limitBytes + q.extraBytes;
                 const pct = limit > 0 ? Math.min(100, Math.round((q.used / limit) * 100)) : 0;
                 return (
-                  <motion.div key={q.id} variants={rowItem} className="py-2.5">
+                  <motion.div key={q.id} variants={rowItem} className="py-2.5" data-testid="quota-row" data-quota-id={q.id} data-quota-app={q.app} data-quota-limit={limit} data-quota-used={q.used}>
                     <div className="flex items-baseline justify-between gap-3 text-[11.5px]">
                       <span className="truncate text-[var(--text-2)]">
                         {q.app === '*' ? (ar ? 'الجهاز كله' : 'The whole machine') : q.app}
@@ -1024,6 +1024,7 @@ export function LimitsScreen() {
                         </button>
                         <button
                           type="button"
+                          data-testid="quota-remove"
                           disabled={!canCommand || qBusy}
                           onClick={() => void runQuota('quota.remove', { id: q.id })}
                           className="h-6 rounded-md border border-[#c4566b]/35 bg-[#c4566b]/[0.12] px-2 text-[10px] text-[var(--text-2)] transition-colors disabled:opacity-40"
@@ -1045,6 +1046,7 @@ export function LimitsScreen() {
             <label className="block text-[10px] text-[var(--text-dim)]">
               {ar ? 'البرنامج' : 'Program'}
               <input
+                data-testid="quota-app"
                 dir="ltr"
                 value={qApp}
                 disabled={!canCommand}
@@ -1056,6 +1058,7 @@ export function LimitsScreen() {
             <label className="block text-[10px] text-[var(--text-dim)]">
               {ar ? 'الحد (ميجابايت)' : 'Limit (MB)'}
               <input
+                data-testid="quota-mb"
                 dir="ltr"
                 type="number"
                 min={1}
@@ -1101,6 +1104,7 @@ export function LimitsScreen() {
             </div>
             <button
               type="button"
+              data-testid="quota-add"
               disabled={!canCommand || qBusy}
               onClick={() => {
                 const mb = Number(qMb);
