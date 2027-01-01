@@ -144,6 +144,11 @@ class Engine {
   double totalDownBps() const { return totDown_; }
   double totalUpBps() const { return totUp_; }
   bool running() const { return running_; }
+
+  // The settings this engine runs on. The web window changes the same config
+  // the built-in window changes, so one file decides what both surfaces show,
+  // and a switch on the page is the switch the engine obeys.
+  Config& config() { return cfg_; }
   // Priorities. lineDownBps/lineUpBps: the capacity the scheduler works with
   // (typed in, else measured or learned; 0 = not known yet, nothing is slowed).
   double lineDownBps() const { return lineDown_; }
