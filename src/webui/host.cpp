@@ -1331,7 +1331,9 @@ bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDi
   const std::wstring bundled = BundledRuntime();
   LogLine(std::string("bundled runtime: ") +
           (bundled.empty() ? "none (using the installed Evergreen runtime)" : WideToUtf8(bundled)));
-  g_startWebView = [distDir, userData, &bundled, err]() {
+  // bundled by value: this lambda is stored in a global and can run after this
+  // function has returned, so a reference to a local here would outlive it.
+  g_startWebView = [distDir, userData, bundled, err]() {
     // The page's own debugger, for the click test. A build without
     // -DFLOWLOCK_WEBUI_DEBUGGER=ON does not contain this block at all, so no
     // shipped binary can open a debug port whatever the machine it runs on is
