@@ -358,6 +358,19 @@ try {
   Write-Host "TEST click the page drove the engine: a quota added by a click read back 104857600 bytes, and removed by a click is gone"
 }
 finally {
+  # Every failure carries the app's own account of the window with it. A test
+  # that fails with only its own opinion cannot be diagnosed from the log, and
+  # that is exactly what happened tonight.
+  foreach ($p in @(
+      (Join-Path (Get-Location) 'build\webui.log'),
+      (Join-Path (Get-Location) 'dist\FlowLock\webui.log'),
+      (Join-Path $env:LOCALAPPDATA 'FlowLock\webui.log'))) {
+    if (Test-Path $p) {
+      Write-Host "TEST click applog --- $p"
+      Get-Content $p -Tail 40 | ForEach-Object { Write-Host "TEST click applog $_" }
+    }
+  }
+  Write-Host "TEST click applog app exited: $($proc.HasExited) code: $(if ($proc.HasExited) { $proc.ExitCode } else { 'still running' })"
   if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
   Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
 }
