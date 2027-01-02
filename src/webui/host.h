@@ -35,6 +35,11 @@ bool WebUiStarted();
 void ShowWebUi();
 void HideWebUi();
 
+// Writes one line to the same log the window keeps, from anywhere in the app
+// (the app's own exit paths included), so a process that ends without saying
+// why is never the only evidence of what happened.
+void WebUiLog(const std::string& what);
+
 // True when the window opened but its page never drew anything: the caller
 // then closes this surface and shows the built-in window, so a page that cannot
 // run is a fallback rather than a dead app. Sticky for the life of the process.
