@@ -522,7 +522,7 @@ void OsdTick(HINSTANCE inst, Config& cfg, Backend& eng) {
     std::wstring n = fgExe;
     const size_t dot = n.rfind(L'.');
     if (dot != std::wstring::npos && dot > 0) n = n.substr(0, dot);
-    std::string a(n.begin(), n.end());
+    std::string a = Narrow(n);
     det = a;
   }
   if (!OsdGateShow(det, inGame, inFront, forced, fgGame)) {
