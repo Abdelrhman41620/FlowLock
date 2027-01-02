@@ -32,7 +32,11 @@ if ($wv) {
 }
 
 # Nothing in here may hang: a stuck step holds the runner and tells nobody why.
-$script:Deadline = [DateTime]::UtcNow.AddSeconds(150)
+# The scripts this drives are the page's own: one of them waits for the rail
+# and another for a quota row to appear, each with its own bounded loop. The
+# harness has to outlive them, or it reports a timeout for work that was
+# still running.
+$script:Deadline = [DateTime]::UtcNow.AddSeconds(360)
 function Await($task, [int]$ms, [string]$what) {
   $left = [int][Math]::Max(1, ($script:Deadline - [DateTime]::UtcNow).TotalMilliseconds)
   $use = [Math]::Min($ms, $left)
@@ -126,7 +130,10 @@ try {
     for ($m = 0; $m -lt 200; $m++) {
       $sb = New-Object Text.StringBuilder
       for ($k = 0; $k -lt 200; $k++) {
-        $res = Await $script:Ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None) 15000 'the page to answer'
+        # Long enough for the page's own bounded loops to finish. Fifteen seconds
+        # was shorter than the wait-for-the-rail script and turned a page that was
+        # still working into "the page never answered".
+        $res = Await $script:Ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None) 120000 'the page to answer'
         [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $res.Count))
         if ($res.EndOfMessage) { break }
       }
