@@ -1209,6 +1209,17 @@ bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDi
     static unsigned long long ticks = 0;
     ++ticks;
     const bool say = ticks <= 10 || ticks % 30 == 0;
+    // One line each time the page opens or drops the feed. A page that says it
+    // is not connected is either a page with no socket or a frame saying so, and
+    // this is the one place that tells them apart.
+    {
+      static int lastClients = -1;
+      const int now = g_feed.clients();
+      if (now != lastClients) {
+        lastClients = now;
+        LogLine("feed clients: " + std::to_string(now));
+      }
+    }
     if (say) LogLine("tick " + std::to_string(ticks) + " begin");
     PumpSnapshots(&backend);
     if (say) LogLine("tick " + std::to_string(ticks) + " end");
