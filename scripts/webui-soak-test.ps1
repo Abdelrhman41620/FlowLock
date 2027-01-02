@@ -28,6 +28,8 @@ if (-not (Test-Path $exe)) { throw "no build/FlowLock.exe to run" }
 # profile left behind by an earlier test would let this one pass without ever
 # exercising the start at all - a green run that proves nothing. The log is
 # emptied for the same reason: the assertion below has to be about this launch.
+Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
 foreach ($p in @(
     (Join-Path (Get-Location) 'build/webui.log'),
     (Join-Path $env:LOCALAPPDATA 'FlowLock/WebView2'))) {
@@ -74,16 +76,22 @@ try {
       }
     }
     if (-not $fail) {
-      # Staying up is not enough on its own: the app has to have done the thing
-      # that used to kill it. The page asks the host to start the engine on its
-      # first screen, and that command is the one that ended the process with
-      # 0xC0000409. A window that stays up because it never asked is not a pass.
+      # A window that stays up with nothing in it is not the property either: the
+      # page has to have drawn, and the engine this launch starts has to have
+      # come up. Both are read from the app's own log, not from the fact that a
+      # process exists.
       $logPath = Join-Path (Get-Location) 'build/webui.log'
       $log = if (Test-Path $logPath) { Get-Content $logPath -Raw } else { '' }
-      if ($log -match 'cmd begin: engine\.start') {
-        Write-Host "TEST soak the page asked to start the engine and the app stayed up"
+      if ($log -match 'page drew its first screen') {
+        Write-Host "TEST soak the page drew its first screen and the app stayed up"
       } else {
-        Write-Host "TEST soak FAIL the window stayed up but the page never asked to start the engine"
+        Write-Host "TEST soak FAIL the process stayed up but the page never drew"
+        $fail = $true
+      }
+      if ($log -match 'engine thread:|engine start:') {
+        Write-Host "TEST soak the engine started in this launch"
+      } else {
+        Write-Host "TEST soak FAIL the engine never started in this launch"
         $fail = $true
       }
     }
