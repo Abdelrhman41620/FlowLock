@@ -193,7 +193,7 @@ DoctorSnapshot Doctor::snapshot() {
     *dst[i] = t_[i];
     Stats(*dst[i], rtt_[i]);
   }
-  s.verdict = s.done ? Judge(s.in) : (s.running ? Verdict::None : Verdict::None);
+  s.verdict = s.done ? Judge(s.in) : Verdict::None;
   return s;
 }
 
