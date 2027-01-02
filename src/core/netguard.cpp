@@ -216,7 +216,10 @@ bool Repair(const Snapshot& snapshot, std::string& note) {
       row.dwForwardDest = 0;
       row.dwForwardMask = 0;
       row.dwForwardPolicy = 0;
-      row.dwForwardNextHop = inet_addr(gw.c_str());
+      // inet_addr answers INADDR_NONE (255.255.255.255) for anything it cannot
+      // parse, which would install a route to a broadcast address. InetPtonA says
+      // whether it parsed, so an unreadable gateway is skipped instead.
+      if (InetPtonA(AF_INET, gw.c_str(), &row.dwForwardNextHop) != 1) continue;
       row.dwForwardIfIndex = ifIndex;
       row.dwForwardType = MIB_IPROUTE_TYPE_INDIRECT;
       row.dwForwardProto = MIB_IPPROTO_NETMGMT;
