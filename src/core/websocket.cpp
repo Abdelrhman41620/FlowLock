@@ -35,7 +35,7 @@ bool SendAll(SOCKET s, const std::string& data) {
 // One client at a time. A second connection waits in the listen backlog rather
 // than opening a second stream: there is only ever one window.
 void ServeClient(SOCKET c, const std::string& token, const WebSocketFeed::Provider& provider,
-                 const std::atomic<bool>& stopping) {
+                 const std::atomic<bool>& stopping, std::atomic<int>& clients) {
   // Read the request head, bounded: a page that never sends \r\n\r\n is not a
   // page we are waiting for.
   // Bounded in time as well as size: a local process that connects and then
@@ -67,7 +67,7 @@ void ServeClient(SOCKET c, const std::string& token, const WebSocketFeed::Provid
     std::atomic<int>& n;
     explicit Counted(std::atomic<int>& a) : n(a) { ++n; }
     ~Counted() { --n; }
-  } counted(clients_);
+  } counted(clients);
 
   // Non-blocking from here: the loop sends, then listens for a close or a ping
   // for the rest of the interval.
@@ -151,7 +151,7 @@ bool WebSocketFeed::start(Provider provider, std::string* err) {
         if (stopping_.load()) break;
         continue;
       }
-      ServeClient(c, token_, provider_, stopping_);
+      ServeClient(c, token_, provider_, stopping_, clients_);
       shutdown(c, SD_BOTH);
       closesocket(c);
     }
