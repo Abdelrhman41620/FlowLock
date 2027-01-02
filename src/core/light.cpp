@@ -358,7 +358,10 @@ int LightRules::countQos() {
     size_t p = a.find_first_of("0123456789");
     if (p != std::string::npos) result = atoi(a.c_str() + p);
   } else {
-    CloseHandle(rd);
+    // rd is closed once, below: closing it here too was a double close on the
+    // path where the process never started, which cppcheck flagged as
+    // [doubleFree] and which can free a handle number Windows has already
+    // handed to something else.
     CloseHandle(wr);
   }
   CloseHandle(rd);
