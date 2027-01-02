@@ -5,6 +5,15 @@ ready". The build reads the section for the version it is packaging and writes
 it into `version.json` as `notes`, so the update card can say what is new
 before anything is downloaded. One section per version, `## <version>`.
 
+## 2.1.5
+
+- The window no longer dies seconds after it opens. This program starts its engine when it launches, and the page asks it to start the engine on its first screen. The second start was being run as if it were a first one, and starting one engine twice ended the process. A start asked of an engine that is already running now answers yes, because it is running.
+- The page no longer calls a running engine offline. The frame the page reads took the engine's connected state from the service pipe alone, and there is no pipe when this program is itself the engine, so the rail printed the engine's version and driver while every control that drives it stayed disabled. The frame now asks the same question the app's own window asks: is the engine running, and reachable when a service owns it.
+- A failed test now fails in seconds and carries the app's own log with it, instead of retrying a process that died ten minutes earlier.
+- Two real faults found by static analysis are gone: a handle that was closed twice in light mode, and a path taken from a string that had already been destroyed.
+- The audit also fixed a wide-character string being cut down to one byte per character in the start-up log and in the overlay's program name, a backslash lost from a message the app shows, a gateway the app could not parse being written as a broadcast address, and every compiler warning the build was producing.
+- Everything that was true of 2.1.4 is still true: a page that loads and never draws falls back to the window built into the same program, the switches write the settings the engine enforces, a control the engine did not take does not move, a page with no engine says so instead of filling the space, and Arabic mirrors the whole layout.
+
 ## 2.1.4
 
 - The window can no longer be dead. If the page loads but never draws anything, FlowLock says so in its log, writes the reason beside its config, and opens the window that is built into the same program instead of leaving a window with nothing in it. The same fallback already covered a window that could not open at all; now it covers a page that opens and stays empty.
