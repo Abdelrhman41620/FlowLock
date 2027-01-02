@@ -1287,7 +1287,6 @@ static int ExportStats(const std::wstring& dir) {
       while (std::getline(in, line)) {
         stats::Entry en;
         if (!stats::ParseEntry(line, &en)) continue;
-        SYSTEMTIME st;
         time_t tt = (time_t)en.ts;
         struct tm tmv {};
         localtime_s(&tmv, &tt);
@@ -2439,7 +2438,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   {
     const std::wstring c0 = cmdLine ? cmdLine : L"";
     WebUiLog("start: pid=" + std::to_string((long)GetCurrentProcessId()) + " build=" + std::string(FLOWLOCK_VERSION) +
-             " args=" + std::string(c0.begin(), c0.end()));
+             " args=" + Narrow(c0));
   }
   std::set_terminate([] {
     WebUiLog("exit: std::terminate - an exception escaped a thread");
