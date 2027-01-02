@@ -671,6 +671,7 @@ int Run() {
 }
 
 bool Start(std::string& err) {
+  if (g_engineStartTrace) g_engineStartTrace("svc: Start entered");
   if (ServiceRunning()) return true;
   SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
   if (!scm) {
