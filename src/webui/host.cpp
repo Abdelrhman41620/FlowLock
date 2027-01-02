@@ -29,6 +29,7 @@
 
 #include "backend.h"
 #include "core/doctor.h"
+#include "core/engine.h"
 #include "core/relays.h"
 #include "core/snapshotjson.h"
 #include "core/vpn.h"
@@ -1190,6 +1191,10 @@ void WebUiLog(const std::string& what) {
 bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDir,
                 std::function<bool(std::string&)> startEngine, std::string* err) {
   g_startEngine = std::move(startEngine);
+  // The engine's own start path reports each step through this writer, so a
+  // machine with no console still gets a log line naming the last step that ran
+  // before a fast-fail.
+  g_engineStartTrace = [](const char* what) { LogLine(std::string("engine ") + what); };
   // The window reads one frame a second from this engine, and the frame is
   // pumped by this window's own timer, which the app's message loop delivers.
   g_backend = &backend;
