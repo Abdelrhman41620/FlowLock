@@ -121,6 +121,15 @@ jobs:
         run: |
           ./scripts/webui-click-test.ps1
 
+      # Opening is not the property that matters; staying open is. Two releases
+      # went out tonight looking green while the app died seconds after the
+      # window appeared, so this one is gating: the process has to still be up,
+      # with its page still there, ninety seconds later.
+      - name: The window stays up for a real session
+        shell: pwsh
+        run: |
+          ./scripts/webui-soak-test.ps1
+
       - name: Stage the installer input
         shell: pwsh
         run: |
