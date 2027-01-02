@@ -159,6 +159,14 @@ try {
 
   function Eval([string]$js) {
     for ($try = 0; $try -lt 10; $try++) {
+      # A process that is already gone cannot answer, and retrying against it
+      # costs minutes and tells nobody anything: the crash that ends the app also
+      # closes the debugger socket, so every retry looks like "the page is still
+      # starting". Say it once, then go straight to the log.
+      if ($proc.HasExited) {
+        Write-Host "TEST click the app exited before this call could run: code $($proc.ExitCode)"
+        break
+      }
       if (-not $script:Ws -or $script:Ws.State -ne [Net.WebSockets.WebSocketState]::Open) {
         if (-not (Connect-Debugger)) { Start-Sleep -Milliseconds 700; continue }
       }
