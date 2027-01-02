@@ -1,27 +1,25 @@
 {
-  "version": "2.1.3",
-  "sha256": "ae55f7d7d5a2f6ff1eb1a44953b270de1221b1089cc67d78bd7b8872c1ae5264",
-  "size_text": "5.41 MB",
-  "app": {
-    "file": "/downloads/FlowLock-App-2.1.3.zip",
-    "size": 1687106,
-    "sha256": "012eb353f769dfbcd5356a75e40750303ac4d05eb8d4d421da1ffd8e7bb1b88f",
-    "size_text": "1.61 MB",
-    "sig": "f88867f4cd35cff4ec47a7973ec3290dc15a0259203929c3293f9ee114265790cd9ae688559c19b41433daa8bddc54655492f337b5aed181f75403995148b697"
-  },
-  "file": "https://github.com/Abdelrhman41620/FlowLock/releases/download/v2.1.3/FlowLock-2.1.3-setup.exe",
-  "mirror": "/downloads/FlowLock-2.1.3-setup.bin",
-  "published": true,
-  "size": 5670266,
-  "exe_name": "FlowLock-2.1.3-setup.exe",
   "notes": [
-    "- The window drives the engine now. Save Mode with its two modes and its rate, priority shaping, the in-game overlay with its readings and its corner, Panic Mute, Ping Guard, a ceiling for any program, and quotas you can add, top up, reset and remove: every one of those is a switch that writes the same settings the app's own window writes, and every one of them shows the value the engine reports back rather than the value you asked for.",
-    "- A switch that the engine did not take does not move. The page asks, the engine answers, and the control is drawn from that answer, so nothing on screen can show a setting that is not set.",
-    "- A quota can be removed. The record the tracker kept for it goes with it, and the file the app saves no longer names a quota nobody has.",
-    "- Save Mode's switch reads correctly while it is on. The window used to say it was off a moment after you turned it on, because the switch was being read through the same rule that stops Save Mode coming back on by itself after a restart. The rule still holds for a restart; the window now shows the switch you actually pressed.",
-    "- Settings stops listing the engine's settings as read-only. The four things that belong to this window are still here, and the engine's own switches sit beside them.",
-    "- The overlay's live preview and the setup wizard stay in the app's own window, and there is a button beside the overlay controls that opens it. A page cannot draw a strip over your screen, and it does not pretend to.",
-    "- Everything that was true of 2.1.2 is still true: the numbers are the engine's, a page with no engine says so instead of filling the space, and Arabic mirrors the whole layout."
+    "- The window can no longer be dead. If the page loads but never draws anything, FlowLock says so in its log, writes the reason beside its config, and opens the window that is built into the same program instead of leaving a window with nothing in it. The same fallback already covered a window that could not open at all; now it covers a page that opens and stays empty.",
+    "- The installed app no longer waits on the service for the window's own settings. The switches the page shows used to be read from the FlowLock service on the window's thread, once a second, so a service busy with real traffic could hold the window up with it. They are read on the thread that already polls the service, and the window draws what that thread last brought back.",
+    "- A switch that was just changed reads back as the value that was written, not the one from before the write: the copy the page reads is taken again right after the save.",
+    "- About names the interface's real build. It was a fixed literal that still said 2.1.2 inside 2.1.3; it now comes from the page's own package version, which the release bumps with the app.",
+    "- Everything that was true of 2.1.3 is still true: the switches write the settings the engine enforces, a control the engine did not take does not move, a page with no engine says so instead of filling the space, and Arabic mirrors the whole layout."
   ],
-  "sig": "a8eb0e3aee9b4f2f4696ccdce14f4c1b74cf2e05f0dc8443d62b882f7ea19d9ed353befe37c5a290335165af2d46524ba60a97b19dccba06bb045bf79d97ed17"
+  "file": "https://github.com/Abdelrhman41620/FlowLock/releases/download/v2.1.4/FlowLock-2.1.4-setup.exe",
+  "version": "2.1.4",
+  "sha256": "92a10b4e4004b3168ab129f0f3331f4f23ca57c89610928f6aab2f8afe0d9539",
+  "exe_name": "FlowLock-2.1.4-setup.exe",
+  "size_text": "5.41 MB",
+  "mirror": "/downloads/FlowLock-2.1.4-setup.bin",
+  "app": {
+    "sha256": "330fe62c828be50c5a48293150ed1429b4e88163145b70e4dcee671f6438c508",
+    "size": 1675899,
+    "file": "/downloads/FlowLock-App-2.1.4.zip",
+    "size_text": "1.60 MB",
+    "sig": "1d3dec8dfdd95cc97d914220987edb953dcd12539f170528c5b0543ccabe2b27bb6744f127105f79c61f7c8235189098bbc947463eedf6a296a4e209fe0c9e50"
+  },
+  "size": 5672074,
+  "published": true,
+  "sig": "9234dbc433c69bba2e5e6c2ddc17a6217263d4c3b69e3262ed4141770581daa547fb26cb8a15dfe47db4d26f888c8f3c679e0d24f88b92459a7169f8006c0fe1"
 }
