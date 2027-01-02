@@ -1,25 +1,26 @@
 {
+  "exe_name": "FlowLock-2.1.5-setup.exe",
+  "version": "2.1.5",
+  "size": 5672641,
+  "file": "https://github.com/Abdelrhman41620/FlowLock/releases/download/v2.1.5/FlowLock-2.1.5-setup.exe",
   "notes": [
-    "- The window can no longer be dead. If the page loads but never draws anything, FlowLock says so in its log, writes the reason beside its config, and opens the window that is built into the same program instead of leaving a window with nothing in it. The same fallback already covered a window that could not open at all; now it covers a page that opens and stays empty.",
-    "- The installed app no longer waits on the service for the window's own settings. The switches the page shows used to be read from the FlowLock service on the window's thread, once a second, so a service busy with real traffic could hold the window up with it. They are read on the thread that already polls the service, and the window draws what that thread last brought back.",
-    "- A switch that was just changed reads back as the value that was written, not the one from before the write: the copy the page reads is taken again right after the save.",
-    "- About names the interface's real build. It was a fixed literal that still said 2.1.2 inside 2.1.3; it now comes from the page's own package version, which the release bumps with the app.",
-    "- Everything that was true of 2.1.3 is still true: the switches write the settings the engine enforces, a control the engine did not take does not move, a page with no engine says so instead of filling the space, and Arabic mirrors the whole layout."
+    "- The window no longer dies seconds after it opens. This program starts its engine when it launches, and the page asks it to start the engine on its first screen. The second start was being run as if it were a first one, and starting one engine twice ended the process. A start asked of an engine that is already running now answers yes, because it is running.",
+    "- The page no longer calls a running engine offline. The frame the page reads took the engine's connected state from the service pipe alone, and there is no pipe when this program is itself the engine, so the rail printed the engine's version and driver while every control that drives it stayed disabled. The frame now asks the same question the app's own window asks: is the engine running, and reachable when a service owns it.",
+    "- A failed test now fails in seconds and carries the app's own log with it, instead of retrying a process that died ten minutes earlier.",
+    "- Two real faults found by static analysis are gone: a handle that was closed twice in light mode, and a path taken from a string that had already been destroyed.",
+    "- The audit also fixed a wide-character string being cut down to one byte per character in the start-up log and in the overlay's program name, a backslash lost from a message the app shows, a gateway the app could not parse being written as a broadcast address, and every compiler warning the build was producing.",
+    "- Everything that was true of 2.1.4 is still true: a page that loads and never draws falls back to the window built into the same program, the switches write the settings the engine enforces, a control the engine did not take does not move, a page with no engine says so instead of filling the space, and Arabic mirrors the whole layout."
   ],
-  "file": "https://github.com/Abdelrhman41620/FlowLock/releases/download/v2.1.4/FlowLock-2.1.4-setup.exe",
-  "version": "2.1.4",
-  "sha256": "92a10b4e4004b3168ab129f0f3331f4f23ca57c89610928f6aab2f8afe0d9539",
-  "exe_name": "FlowLock-2.1.4-setup.exe",
-  "size_text": "5.41 MB",
-  "mirror": "/downloads/FlowLock-2.1.4-setup.bin",
+  "mirror": "/downloads/FlowLock-2.1.5-setup.bin",
   "app": {
-    "sha256": "330fe62c828be50c5a48293150ed1429b4e88163145b70e4dcee671f6438c508",
-    "size": 1675899,
-    "file": "/downloads/FlowLock-App-2.1.4.zip",
-    "size_text": "1.60 MB",
-    "sig": "1d3dec8dfdd95cc97d914220987edb953dcd12539f170528c5b0543ccabe2b27bb6744f127105f79c61f7c8235189098bbc947463eedf6a296a4e209fe0c9e50"
+    "file": "/downloads/FlowLock-App-2.1.5.zip",
+    "size_text": "1.63 MB",
+    "size": 1706354,
+    "sha256": "f0ec52b8b51d966f37af1527b1e059a502ff632529a32bc788dbb19f7f227044",
+    "sig": "5229a4273d4923f4a958b2e723aec1dadb527cd235e44e2b6d6397d9b99fa16660fcef39dbdd91b5689a3c24427c8b1c7cc269cf7535a07014c57a565ecc3c7d"
   },
-  "size": 5672074,
+  "size_text": "5.41 MB",
+  "sha256": "288d9b26e07d2f17186d90de72a4aa117aaa664c67a2e31991bea326ed7e66d2",
   "published": true,
-  "sig": "9234dbc433c69bba2e5e6c2ddc17a6217263d4c3b69e3262ed4141770581daa547fb26cb8a15dfe47db4d26f888c8f3c679e0d24f88b92459a7169f8006c0fe1"
+  "sig": "53b4fd68ed7aa5cf5e46c3a7dbf1527d143079fe70c414fdd9d9b65056cc46f96df3947266fbde2f3bfa7ee7ef2b955873b2178d3291da3bb1fd8a154d4ecb3d"
 }
