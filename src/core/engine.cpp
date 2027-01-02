@@ -469,6 +469,17 @@ void Engine::restoreSaverDoOnStart() {
 
 bool Engine::start(std::string& err) {
   st("start: enter");
+  // A start asked of an engine that is already running is not a second engine.
+  // This app starts the engine at launch and the page asks it to start again on
+  // its first screen, so the same Engine got start() twice. The second call
+  // spawned a second set of threads over the first, and assigning over a
+  // joinable std::thread ends the process: that is the 0xC0000409 that killed
+  // the window a few hundred milliseconds after the page drew. The answer to a
+  // start on a running engine is yes, because it is running.
+  if (running_.load()) {
+    st("start: already running");
+    return true;
+  }
   // A launch that finds Save Mode's marker puts the Delivery Optimization value
   // back before anything else runs: a limiter that outlives the window it was
   // switched on from is not acceptable, crash or no crash.
@@ -518,7 +529,9 @@ bool Engine::start(std::string& err) {
   st("start: refreshing fallback table");
   refreshFallback();
   st("start: fallback refreshed, spawning threads");
-  sniffThread_ = std::thread(&Engine::sniffLoop, this);
+  // Belt and braces: a joinable thread here would end the process rather than
+  // fail, so it is never assigned over.
+  if (!sniffThread_.joinable()) sniffThread_ = std::thread(&Engine::sniffLoop, this);
   threads_.emplace_back(&Engine::flowLoop, this);
   threads_.emplace_back(&Engine::pumpLoop, this);
   threads_.emplace_back(&Engine::controlLoop, this);
@@ -586,6 +599,8 @@ void Engine::stop() {
 }
 
 bool Engine::startLight(std::string& err) {
+  // Same rule as start(): an engine that is already running stays as it is.
+  if (running_.load()) return true;
   light_ = true;
   restoreSaverDoOnStart();
   // Check up front that Windows Firewall can be used, so the interface can say
