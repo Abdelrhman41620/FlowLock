@@ -456,7 +456,10 @@ std::string RunCommand(Backend& b, const CommandJob& job) {
     // launch would have started, and reports what the engine did. The page
     // shows "starting" only when this answer says it started.
     std::string err;
+    LogLine("engine.start: calling the start handler");
     const bool started = g_startEngine ? g_startEngine(err) : false;
+    LogLine(std::string("engine.start: handler returned ") + (started ? "true" : "false") +
+            (err.empty() ? "" : (" err=" + err)));
     out["ok"] = started;
     out["state"] = nlohmann::json{{"started", started}, {"engine", b.running()}};
     if (!started) out["error"] = err.empty() ? "the engine did not start" : err;
