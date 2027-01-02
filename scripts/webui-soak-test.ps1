@@ -23,6 +23,17 @@ if ($wv) {
 $exe = Join-Path (Get-Location) 'build/FlowLock.exe'
 if (-not (Test-Path $exe)) { throw "no build/FlowLock.exe to run" }
 
+# A fresh window profile and a fresh log. The page keeps its own marker in the
+# WebView2 profile and stops asking to start the engine once it has asked, so a
+# profile left behind by an earlier test would let this one pass without ever
+# exercising the start at all - a green run that proves nothing. The log is
+# emptied for the same reason: the assertion below has to be about this launch.
+foreach ($p in @(
+    (Join-Path (Get-Location) 'build/webui.log'),
+    (Join-Path $env:LOCALAPPDATA 'FlowLock/WebView2'))) {
+  if (Test-Path $p) { Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue }
+}
+
 $seconds = 90
 $fail = $false
 $proc = Start-Process -FilePath $exe -PassThru
@@ -60,6 +71,20 @@ try {
         Write-Host "TEST soak FAIL the page's target was gone after ${t}s while the process was still up"
         $fail = $true
         break
+      }
+    }
+    if (-not $fail) {
+      # Staying up is not enough on its own: the app has to have done the thing
+      # that used to kill it. The page asks the host to start the engine on its
+      # first screen, and that command is the one that ended the process with
+      # 0xC0000409. A window that stays up because it never asked is not a pass.
+      $logPath = Join-Path (Get-Location) 'build/webui.log'
+      $log = if (Test-Path $logPath) { Get-Content $logPath -Raw } else { '' }
+      if ($log -match 'cmd begin: engine\.start') {
+        Write-Host "TEST soak the page asked to start the engine and the app stayed up"
+      } else {
+        Write-Host "TEST soak FAIL the window stayed up but the page never asked to start the engine"
+        $fail = $true
       }
     }
     if (-not $fail) { Write-Host "TEST soak PASS the window and its page stayed up for $seconds seconds" }
