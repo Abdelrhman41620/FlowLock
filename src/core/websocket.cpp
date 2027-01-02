@@ -63,6 +63,11 @@ void ServeClient(SOCKET c, const std::string& token, const WebSocketFeed::Provid
   const size_t keyEnd = head.find("\r\n", keyAt);
   const std::string key = head.substr(keyAt + 19, keyEnd - keyAt - 19);
   if (!SendAll(c, wsproto::HandshakeResponse(key))) return;
+  struct Counted {
+    std::atomic<int>& n;
+    explicit Counted(std::atomic<int>& a) : n(a) { ++n; }
+    ~Counted() { --n; }
+  } counted(clients_);
 
   // Non-blocking from here: the loop sends, then listens for a close or a ping
   // for the rest of the interval.
