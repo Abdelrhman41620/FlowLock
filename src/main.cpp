@@ -2732,8 +2732,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     dist = dist.substr(0, dist.find_last_of(L"\\")) + L"\\ui-web";
     std::string webErr;
     auto startEngine = [&](std::string& err) -> bool {
+      // Which way this launch starts the engine, written down before the call:
+      // a fast-fail inside the call leaves no exception and no reply line.
+      if (g_engineStartTrace) g_engineStartTrace(remoteMode ? "host: remote mode" : "host: local mode");
       if (remoteMode) return svc::Start(err);
-      return localEngine ? localEngine->start(err) : false;
+      if (!localEngine) {
+        if (g_engineStartTrace) g_engineStartTrace("host: no local engine");
+        return false;
+      }
+      return localEngine->start(err);
     };
     webSurface = StartWebUi(inst, back, dist, startEngine, &webErr);
     if (!webSurface) {
