@@ -147,8 +147,14 @@ try {
           $w = [System.Net.WebSockets.ClientWebSocket]::new()
           [void](Await $w.ConnectAsync([Uri]$pg.webSocketDebuggerUrl, [Threading.CancellationToken]::None) 10000 'the debugger socket')
           $script:Ws = $w
+          Write-Host "TEST click attached to $($pg.url) target=$($pg.id) ws=$($pg.webSocketDebuggerUrl)"
+          # A trivial round trip before anything that matters: if the page cannot
+          # answer 1+1, the problem is the debugger link, not the page's own code,
+          # and the log should say which.
+          $probe = $null
+          try { $probe = Send-Cdp 'Runtime.evaluate' '{"expression":"1+1","returnByValue":true}' } catch { $probe = "probe failed: $($_.Exception.Message)" }
+          Write-Host "TEST click probe $probe"
           try { [void](Send-Cdp 'Runtime.enable' '{}') } catch { }
-          Write-Host "TEST click attached to $($pg.url)"
           return $true
         }
       } catch { }
