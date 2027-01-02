@@ -258,8 +258,25 @@ try {
     el.click();
     return true;
   };
+  // What the page was handed when it loaded, and whether the feed it is meant to
+  // read answers. Without this, "the form is disabled" says nothing about why.
+  const boot = window.__FLOWLOCK_BOOT__ || null;
+  let feed = 'no boot object';
+  if (boot) {
+    feed = await new Promise((res) => {
+      try {
+        const s = new WebSocket('ws://127.0.0.1:' + boot.port + '/?token=' + boot.token);
+        const done = (v) => { try { s.close(); } catch (e) {} res(v); };
+        s.onopen = () => done('open');
+        s.onerror = () => done('error');
+        setTimeout(() => done('timeout'), 4000);
+      } catch (e) { res('threw ' + e.message); }
+    });
+  }
   const diag = (extra) => Object.assign({
     startFound: !!document.querySelector('[data-testid="engine-start"]'),
+    boot: boot ? { port: boot.port, tokenLen: (boot.token || '').length } : null,
+    feed,
     body: (document.body.innerText || '').slice(0, 400),
   }, extra || {});
 
