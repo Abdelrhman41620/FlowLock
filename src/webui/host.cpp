@@ -1,4 +1,5 @@
 #include "webui/host.h"
+#include "util.h"
 
 #include <windows.h>
 #include <commdlg.h>
@@ -1318,9 +1319,9 @@ bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDi
     MessageBoxW(g_hwnd,
                 (L"FlowLock could not create its browser data folder at:\n\n" + userData +
                  L"\n\n" + std::wstring(dataEc ? L"Windows said: " : L"") +
-                 (dataEc ? std::wstring(dataEc.message().begin(), dataEc.message().end()) : L"the path is empty") +
+                 (dataEc ? Widen(dataEc.message()) : L"the path is empty") +
                  L"\n\nThat folder has to be writable by your Windows account. Fix the permissions on "
-                 L"%LOCALAPPDATA%\FlowLock, or free up space on that drive, then open FlowLock again.")
+                 L"%LOCALAPPDATA%\\FlowLock, or free up space on that drive, then open FlowLock again.")
                     .c_str(),
                 L"FlowLock could not start its browser", MB_ICONWARNING | MB_OK);
     if (err) *err = "WebView2 data folder could not be created";
