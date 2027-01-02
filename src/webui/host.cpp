@@ -988,6 +988,7 @@ void CommandLoop(Backend* backend) {
     }
     // Outside the lock and off the window thread: a slow engine answer delays
     // only this thread, never the page's frame or the window's message loop.
+    LogLine("cmd begin: " + job.cmd + " id=" + job.id);
     const std::string reply = RunCommand(*backend, job);
     LogCommand(job, reply);
     PostReply(reply);
@@ -1193,7 +1194,15 @@ bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDi
   // pumped by this window's own timer, which the app's message loop delivers.
   g_backend = &backend;
   g_tick = [&backend] {
+    // A heartbeat around the frame, because the app dying with no line at all
+    // says nothing about where. The first ten ticks are logged, then every
+    // thirtieth, so the log stays readable over a long run.
+    static unsigned long long ticks = 0;
+    ++ticks;
+    const bool say = ticks <= 10 || ticks % 30 == 0;
+    if (say) LogLine("tick " + std::to_string(ticks) + " begin");
     PumpSnapshots(&backend);
+    if (say) LogLine("tick " + std::to_string(ticks) + " end");
     CheckPageAlive();
   };
   OpenLog();
