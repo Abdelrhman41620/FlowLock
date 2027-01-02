@@ -1181,6 +1181,11 @@ void CheckPageAlive() {
 
 bool WebUiPageFailed() { return g_pageFailed.load(); }
 
+void WebUiLog(const std::string& what) {
+  OpenLog();
+  LogLine(what);
+}
+
 bool StartWebUi(HINSTANCE instance, Backend& backend, const std::wstring& distDir,
                 std::function<bool(std::string&)> startEngine, std::string* err) {
   g_startEngine = std::move(startEngine);
