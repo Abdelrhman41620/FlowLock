@@ -27,6 +27,10 @@ class WebSocketFeed {
 
   uint16_t port() const { return port_; }
   const std::string& token() const { return token_; }
+  // How many clients the feed is serving right now. The host writes it to the
+  // log when it changes: "the page says it is not connected" and "the page never
+  // opened the feed" look identical on screen, and this is the difference.
+  int clients() const { return clients_.load(); }
 
  private:
   void run();
@@ -35,5 +39,6 @@ class WebSocketFeed {
   std::string token_;
   uint16_t port_ = 0;
   std::atomic<bool> stopping_{false};
+  std::atomic<int> clients_{0};
   std::thread thread_;
 };
