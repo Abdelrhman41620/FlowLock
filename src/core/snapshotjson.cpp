@@ -155,7 +155,13 @@ json LiveFrame(Backend& b) {
       {"schema", 1},
       {"ts", nowMs},
       {"engine",
-       json{{"connected", b.connected()},
+       // Running, and reachable when a service owns it. This frame is the one the
+       // page reads, and it used to ask only the pipe: on a machine where this
+       // process is the engine there is no pipe, so the page was told "offline"
+       // over a running engine and disabled every control that drives it. The
+       // page's own words for it were "Engine offline" while the rail beside it
+       // printed the engine's version and driver from the same frame.
+       json{{"connected", b.running() && (!b.remote() || b.connected())},
             {"version", FLOWLOCK_VERSION},
             {"driver", light ? "Windows Firewall" : "WinDivert"},
             {"mode", light ? "light" : "full"},
