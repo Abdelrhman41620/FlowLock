@@ -186,6 +186,24 @@ try {
       Write-Host "TEST click raw reply $reply"
       return $null
     }
+    # The app keeps its own account of the window, and by now it is the only
+    # thing that can say whether the process is still alive or ended without a
+    # word. Dumped here, in the step log, so the next run is read rather than
+    # guessed at.
+    Write-Host "TEST click applog: the page kept being replaced; the app's own log follows"
+    foreach ($p in @(
+        (Join-Path (Get-Location) 'dist\FlowLock\webui.log'),
+        (Join-Path (Get-Location) 'build\webui.log'),
+        (Join-Path $env:LOCALAPPDATA 'FlowLock\webui.log'),
+        (Join-Path $env:APPDATA 'FlowLock\webui-fallback.txt'))) {
+      if (Test-Path $p) {
+        Write-Host "TEST click applog --- $p"
+        Get-Content $p -Tail 60 | ForEach-Object { Write-Host "TEST click applog $_" }
+      } else {
+        Write-Host "TEST click applog (missing $p)"
+      }
+    }
+    Write-Host "TEST click applog app exited: $($proc.HasExited) code: $(if ($proc.HasExited) { $proc.ExitCode } else { 'still running' })"
     throw "the page kept replacing itself before the call could run"
   }
 
