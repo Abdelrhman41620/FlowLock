@@ -2819,6 +2819,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   KillTimer(g_tray, TIMER_TICK);
   KillTimer(g_tray, TIMER_OSD);
   Shell_NotifyIconW(NIM_DELETE, &g_nid);
+  // The tray, the timers and the hotkeys are gone, so nothing can reach the
+  // backend through the global any more: drop the pointer here, before this
+  // frame is unwound and the object it points at is destroyed. Destroying the
+  // backend also stops its polling thread, which has to happen while the engine
+  // it polls is still alive, so the object stays a local of this function.
+  g_back = nullptr;
   if (localEngine) localEngine->stop();
   g_cfg.save();
   if (mutex) CloseHandle(mutex);
