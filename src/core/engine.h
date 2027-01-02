@@ -66,6 +66,12 @@ bool IsEssentialName(const std::string& name);
 // Game mode and panic mute never cut these. Name is a lowercase exe name.
 bool IsGameCompanion(const std::string& name);
 
+// Start tracing. A machine with no console cannot show why Engine::start
+// dies partway, and a fast-fail leaves no exception to catch. The host
+// installs a writer here and the start path reports each step, so the last
+// line in the log names the last step that ran.
+extern void (*g_engineStartTrace)(const char*);
+
 class Engine {
  public:
   explicit Engine(Config& cfg);
