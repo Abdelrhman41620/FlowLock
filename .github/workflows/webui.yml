@@ -112,11 +112,9 @@ jobs:
       # on Remove and the row gone. Everything before this proves the engine
       # took a command; this proves the page can give it one.
       - name: A click in the page changes the engine and the page shows it
-        # Not gating yet: the harness drives a real WebView2 page over its
-        # debugger, and it is still being made reliable on a runner. It reports
-        # what it found without holding the artifact hostage. Remove this line
-        # the moment it passes, so it starts gating.
-        continue-on-error: true
+        # Gating. It drove the page for real on 2027-01-02: a click on Add put a
+        # 100 MB quota in front of the engine, the row read back 104857600 from
+        # the page, and a click on Remove took it off again.
         shell: pwsh
         run: |
           ./scripts/webui-click-test.ps1
