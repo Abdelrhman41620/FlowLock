@@ -15,7 +15,9 @@
 #include <memory>
 #include <string>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <thread>
 #include <vector>
 #include "config.h"
@@ -2429,6 +2431,33 @@ int RunOsdCost() {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   g_inst = inst;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+#ifdef FLOWLOCK_WEB_UI
+  // The app says when it starts and when it stops. A process that ends without
+  // either is a crash, and the difference between "the window closed" and "the
+  // process vanished" is the whole diagnosis. Every line goes to the same log
+  // the window keeps, opened and closed per line so a crash cannot lose it.
+  {
+    const std::wstring c0 = cmdLine ? cmdLine : L"";
+    WebUiLog("start: pid=" + std::to_string((long)GetCurrentProcessId()) + " build=" + std::string(FLOWLOCK_VERSION) +
+             " args=" + std::string(c0.begin(), c0.end()));
+  }
+  std::set_terminate([] {
+    WebUiLog("exit: std::terminate - an exception escaped a thread");
+    std::_Exit(3);
+  });
+  SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* info) -> LONG {
+    char buf[96]{};
+    if (info && info->ExceptionRecord) {
+      sprintf_s(buf, sizeof(buf), "exit: unhandled exception 0x%08lX at %p",
+                (unsigned long)info->ExceptionRecord->ExceptionCode,
+                (void*)info->ExceptionRecord->ExceptionAddress);
+    } else {
+      sprintf_s(buf, sizeof(buf), "exit: unhandled exception");
+    }
+    WebUiLog(buf);
+    return EXCEPTION_EXECUTE_HANDLER;
+  });
+#endif
   // The service is the one shaping traffic when it is installed and running, so
   // the window becomes its client instead of starting a second engine over the
   // same packets. A run with a "--" switch is a test and keeps its own engine.
@@ -2531,6 +2560,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND other = FindWindowW(L"FlowLockTrayWnd", nullptr);
     if (other) PostMessageW(other, WM_SHOWUI, 0, 0);
+#ifdef FLOWLOCK_WEB_UI
+    WebUiLog("exit: another instance is already running, asked it to show its window");
+#endif
     return 0;
   }
   bool startInTray = std::wstring(cmdLine ? cmdLine : L"").find(L"--tray") != std::wstring::npos;
@@ -2771,6 +2803,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
 
 #ifdef FLOWLOCK_WEB_UI
   StopWebUi();
+  WebUiLog("exit: message loop ended, shutting down normally");
 #endif
   g_ui.destroy();
   OsdShutdown();
@@ -2783,5 +2816,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
   if (localEngine) localEngine->stop();
   g_cfg.save();
   if (mutex) CloseHandle(mutex);
+#ifdef FLOWLOCK_WEB_UI
+  WebUiLog("exit: wWinMain returning 0");
+#endif
   return 0;
 }
