@@ -24,6 +24,15 @@
 #include <shlobj.h>
 #include "windivert.h"
 
+// Start tracing: see the declaration in engine.h.
+void (*g_engineStartTrace)(const char*) = nullptr;
+namespace {
+void st(const char* what) {
+  if (g_engineStartTrace) g_engineStartTrace(what);
+}
+}  // namespace
+
+
 static const char* kPlainFilter = "!loopback and (tcp or udp)";
 
 // A receive that keeps failing means the handle is gone, not that the line is
@@ -459,11 +468,14 @@ void Engine::restoreSaverDoOnStart() {
 }
 
 bool Engine::start(std::string& err) {
+  st("start: enter");
   // A launch that finds Save Mode's marker puts the Delivery Optimization value
   // back before anything else runs: a limiter that outlives the window it was
   // switched on from is not acceptable, crash or no crash.
   restoreSaverDoOnStart();
+  st("start: saver restored");
   DWORD openErr = 0;
+  st("start: opening flow tap");
   HANDLE f = OpenWithRetry("true", WINDIVERT_LAYER_FLOW, -1000,
                            WINDIVERT_FLAG_SNIFF | WINDIVERT_FLAG_RECV_ONLY, openErr);
   if (f == INVALID_HANDLE_VALUE) {
@@ -472,6 +484,7 @@ bool Engine::start(std::string& err) {
           (e == 5 ? " (run as Administrator)" : e == 2 ? " (WinDivert64.sys missing next to the exe)" : "");
     return false;
   }
+  st("start: flow tap open");
   // Passive tap only: copies of packets for the speed counters. Real packets
   // never wait for FlowLock here, so an idle app cannot add ping. The
   // intercept handle opens only while there is narrowing to enforce (game
@@ -485,9 +498,11 @@ bool Engine::start(std::string& err) {
     return false;
   }
   flow_ = f;
+  st("start: network tap open");
   SetParamChecked(s, WINDIVERT_PARAM_QUEUE_LENGTH, 4096);
   SetParamChecked(s, WINDIVERT_PARAM_QUEUE_TIME, 200);
   running_ = true;
+  st("start: params set, running");
   timeBeginPeriod(1);  // 1ms scheduling granularity for the pacing threads
   // Keep Windows from parking this process on slow E-cores: packet handling
   // must not inherit background scheduling.
@@ -500,7 +515,9 @@ bool Engine::start(std::string& err) {
   }
   sniff_ = s;
   sniffOn_ = true;
+  st("start: refreshing fallback table");
   refreshFallback();
+  st("start: fallback refreshed, spawning threads");
   sniffThread_ = std::thread(&Engine::sniffLoop, this);
   threads_.emplace_back(&Engine::flowLoop, this);
   threads_.emplace_back(&Engine::pumpLoop, this);
@@ -508,6 +525,7 @@ bool Engine::start(std::string& err) {
   threads_.emplace_back(&Engine::pingLoop, this);
   threads_.emplace_back(&Engine::resolveLoop, this);
   hookThread_ = std::thread(&Engine::winEventLoop, this);
+  st("start: threads spawned");
   return true;
 }
 
@@ -753,6 +771,7 @@ static bool PidAlive(uint32_t pid) {
 }
 
 void Engine::flowLoop() {
+  st("thread: flowLoop");
   WINDIVERT_ADDRESS addr;
   while (running_) {
     if (!WinDivertRecv((HANDLE)flow_, nullptr, 0, nullptr, &addr)) {
@@ -865,6 +884,7 @@ void Engine::queueResolve(uint32_t pid) {
 // what made game detection lag. The hook is out-of-context, so it delivers to
 // this thread's queue and never runs our code inside another process.
 void Engine::winEventLoop() {
+  st("thread: winEventLoop");
   hookTid_ = GetCurrentThreadId();
   HWINEVENTHOOK h = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
                                    OnForegroundWinEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -881,6 +901,7 @@ void Engine::winEventLoop() {
 // Event-driven identification: flow events and first packets land here within
 // milliseconds, so a new background app is classified almost immediately.
 void Engine::resolveLoop() {
+  st("thread: resolveLoop");
   while (running_) {
     uint32_t pid = 0;
     {
@@ -1074,6 +1095,7 @@ void Engine::netLoop() {
 }
 
 void Engine::sniffLoop() {
+  st("thread: sniffLoop");
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   std::vector<char> buf(65535 + 128);
   WINDIVERT_ADDRESS addr;
@@ -1429,6 +1451,7 @@ void Engine::handlePacket(char* data, unsigned len, void* vaddr) {
 }
 
 void Engine::pumpLoop() {
+  st("thread: pumpLoop");
   // A send that waits here is a packet waiting, so this thread stays above the
   // rest of the process without competing with the receive loop.
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -2224,6 +2247,7 @@ void Engine::updatePriorities(const std::vector<std::shared_ptr<Proc>>& list, co
 }
 
 void Engine::controlLoop() {
+  st("thread: controlLoop");
   auto lastFallback = Clock::now();
   auto lastSensors = Clock::now();
   bool sensorsStarted = false;
@@ -2870,6 +2894,7 @@ std::vector<float> Engine::pingHistory() {
 }
 
 void Engine::pingLoop() {
+  st("thread: pingLoop");
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
   HANDLE icmp = IcmpCreateFile();
