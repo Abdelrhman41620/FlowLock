@@ -404,7 +404,12 @@ bool InstallBest(const std::wstring& zipPath, const std::wstring& installDir, co
   sei.cbSize = sizeof(sei);
   sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
   sei.lpVerb = L"runas";
-  sei.lpFile = SelfPath().c_str();
+  // SelfPath() returns a std::wstring by value, so taking c_str() from the
+  // temporary left lpFile pointing at freed memory by the time ShellExecuteExW
+  // read it (cppcheck [danglingTemporaryLifetime]). The string is held here for
+  // as long as the call needs it.
+  const std::wstring selfPath = SelfPath();
+  sei.lpFile = selfPath.c_str();
   sei.lpParameters = L"--apply-update";
   sei.nShow = SW_HIDE;
   if (!ShellExecuteExW(&sei) || !sei.hProcess) {
